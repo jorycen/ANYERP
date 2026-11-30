@@ -148,7 +148,12 @@ async function select(ctx, orderId, input = null, transaction = null, includeInv
   if (!input) return { options: optionsList, invoiceAmount: snapshot.invoice_amount === null || snapshot.invoice_amount === undefined ? null : Number(snapshot.invoice_amount), invoiceStatus: order.invoice_status };
   if (input.type === INVOICE_TYPE) {
     if (GP.validPrice(input.invoiceAmount) === null) fail('开票金额必须为非负有限金额', 400);
-    if (GP.validPrice(order.invoice_amount) === null || money(order.invoice_amount) !== money(snapshot.invoice_amount)) fail('订单开票金额与归档快照不一致，请先核实原单');
+    const originalInvoiceAmount = String(order.invoice_status || '').trim() === '不开票'
+      ? 0
+      : GP.validPrice(order.invoice_amount);
+    const archivedInvoiceAmount = GP.validPrice(snapshot.invoice_amount);
+    if (originalInvoiceAmount === null || archivedInvoiceAmount === null
+      || money(originalInvoiceAmount) !== money(archivedInvoiceAmount)) fail('订单开票金额与归档快照不一致，请先核实原单');
     const invoiceStatus = input.invoiceStatus || order.invoice_status;
     if (!ISSUED_INVOICE_TYPES.has(invoiceStatus)) fail('请选择补开后的开票类型；已开票不能改为不开票', 400);
     if (order.invoice_status !== '不开票' && invoiceStatus !== order.invoice_status) fail('已开票订单仅支持金额调整，开票类型保持不变', 400);

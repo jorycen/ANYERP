@@ -262,7 +262,7 @@ test('补开票保留原归档毛利，仅在审批月记录一次税费差额',
   const f = invoiceFixture(t);
   f.order.invoice_status = '不开票';
   f.order.invoice_amount = 6000;
-  f.snapshot.invoice_amount = 6000;
+  f.snapshot.invoice_amount = 0;
   t.mock.method(M.ExpenseAccountingPeriod, 'findOne', async () => null);
   const events = [];
   t.mock.method(M.PerformanceProfitAdjustment, 'create', async (value, options) => { assert.equal(options.transaction, tx); events.push(value); return value; });
@@ -270,6 +270,8 @@ test('补开票保留原归档毛利，仅在审批月记录一次税费差额',
   const ctx = context();
   const preview = await C.select(ctx,'O',input);
   assert.equal(preview.result.beforeInvoiceStatus,'不开票');
+  assert.equal(preview.result.beforeInvoiceAmount,0);
+  assert.equal(preview.result.before.order.invoice_amount,6000);
   assert.equal(preview.result.afterInvoiceStatus,'普通发票');
   assert.equal(preview.result.vatAfter,65);
   assert.equal(preview.result.salesDelta,-65);
