@@ -21,7 +21,8 @@ function salesInvoiceDefaults(body = {}) {
   };
   const national = body.subsidyStatus === '国补' || cents(body.nationalSubsidy) > 0
     || payments.some(row => method(row).includes('国补') && cents(row.amount) > 0);
-  const coupon = payments.filter(row => /^(联想优惠券|联想券|商场优惠券|商场券)/.test(method(row))
+  const lenovoCoupons = payments.filter(row => /^(联想优惠券|联想券)/.test(method(row)));
+  const mallCoupon = payments.some(row => /^(商场优惠券|商场券)/.test(method(row))
     || row?.couponGroup === '商场优惠券');
   const recovery = payments.some(row => ['旧机回收抵扣', '二手回收抵扣'].includes(method(row)));
   const educationPayment = payments.filter(row => method(row) === '教育补贴')
@@ -32,8 +33,8 @@ function salesInvoiceDefaults(body = {}) {
     || !Number.isFinite(Number(body.totalAmount)) || Number(body.totalAmount) < 0) {
     return corporateInvoiceDefaults(body);
   }
-  if (!national && !education && !coupon.length && !recovery) return corporateInvoiceDefaults(body);
-  const couponAmount = coupon.reduce((sum, row) => sum + cents(row.amount), 0);
+  if (!national && !education && !lenovoCoupons.length && !mallCoupon && !recovery) return corporateInvoiceDefaults(body);
+  const couponAmount = lenovoCoupons.reduce((sum, row) => sum + cents(row.amount), 0);
   const amount = Math.max(0, cents(body.totalAmount) - cents(body.discountAmount) - education - couponAmount);
   const corporate = payments.some(row => method(row) === '对公转账');
   return {

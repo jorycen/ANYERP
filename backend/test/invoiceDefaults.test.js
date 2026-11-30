@@ -26,7 +26,7 @@ test('national subsidy defaults to pre-subsidy sale after other discounts', () =
     totalAmount: 5000, nationalSubsidy: 500, discountAmount: 100, educationSubsidy: 100,
     payments: [{ method: '国补OMO', amount: 3500 }, { method: '商场优惠券', amount: 200 },
       { method: '教育补贴', amount: 100 }, { method: '对公转账', amount: 600 }]
-  }), { applies: true, invoiceStatus: '开普票', invoiceAmount: '4600.00' });
+  }), { applies: true, invoiceStatus: '开普票', invoiceAmount: '4800.00' });
 });
 
 test('coupon amounts reduce the default and trade-in credit stays in the sale value', () => {
@@ -34,8 +34,16 @@ test('coupon amounts reduce the default and trade-in credit stays in the sale va
     totalAmount: 5000, payments: [{ method: '联想优惠券', amount: 300 },
       { method: '集团商场300抵500', couponGroup: '商场优惠券', amount: 500 },
       { method: '二手回收抵扣', amount: 800 }]
-  }), { applies: true, invoiceAmount: '4200.00' });
+  }), { applies: true, invoiceAmount: '4700.00' });
   assert.equal(salesInvoiceDefaults({
     totalAmount: 5000, payments: [{ method: '旧机回收抵扣', amount: 800 }]
   }).invoiceAmount, '5000.00');
+});
+
+test('one or more mall coupons activate the pre-coupon amount without deducting face values', () => {
+  const one = { method: '商场优惠券', amount: 300 };
+  const two = { method: '周末抵扣方案', couponGroup: '商场优惠券', amount: 500 };
+  for (const payments of [[one], [one, two], [one, two, { method: '国补POS', amount: 4100 }]]) {
+    assert.equal(salesInvoiceDefaults({ totalAmount: 5000, discountAmount: 100, payments }).invoiceAmount, '4900.00');
+  }
 });
