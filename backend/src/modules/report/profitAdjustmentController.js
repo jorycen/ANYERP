@@ -78,7 +78,7 @@ async function createProfitAdjustment(ctx) {
   if (!correction.isCorrection(type)) ctx.throw(400, '不再支持手工增加或减少毛利，请按实际业务来源申请纠错');
   const input = correction.validate(body);
   const evidence = String(body.evidence || '').trim();
-  if (evidence.length < 2 || evidence.length > 2000) ctx.throw(400, type === correction.INVOICE_TYPE ? '请填写2至2000字的开票依据或凭据编号' : '请填写2至2000字的定价依据或凭据编号');
+  if (evidence.length < 2 || evidence.length > 2000) ctx.throw(400, correction.isInvoiceCorrection(type) ? '请填写2至2000字的票税依据或凭据编号' : '请填写2至2000字的定价依据或凭据编号');
   if (!body.previewHash) ctx.throw(400, '请先预览本次纠错影响');
   if (!trimmedReason) ctx.throw(400, '请填写调整原因');
   if (trimmedReason.length > 1000) ctx.throw(400, '调整原因不能超过1000字');
@@ -149,7 +149,7 @@ async function createProfitAdjustment(ctx) {
     throw error;
   }
 
-  ctx.body = { code: 0, message: type === correction.INVOICE_TYPE ? '开票金额纠错申请已提交，审批通过后更新订单开票金额及毛利' : '结算定价纠错申请已提交，审批通过后同步销售端和产品端毛利', data: { adjustmentId } };
+  ctx.body = { code: 0, message: type === correction.HISTORICAL_TAX_TYPE ? '历史税费差额申请已提交，审批通过后单独计入毛利' : type === correction.INVOICE_TYPE ? '开票金额纠错申请已提交，审批通过后更新订单开票金额及毛利' : '结算定价纠错申请已提交，审批通过后同步销售端和产品端毛利', data: { adjustmentId } };
 }
 
 async function getCorrectionOptions(ctx) {

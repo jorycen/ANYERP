@@ -10,7 +10,7 @@ const tx = { LOCK: { UPDATE: 'UPDATE' } };
 test('开票纠错下拉值与后台类型一致，切换后必须手填金额，空值不能预览或提交', async () => {
   const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
   const view = fs.readFileSync(path.join(__dirname, '../../frontend/web/src/views/Reports.vue'), 'utf8');
-  const selectedType = view.match(/label="补开票／开票金额调整" value="([^"]+)"/)[1];
+  const selectedType = view.match(/补开票' : '开票金额更正'" value="([^"]+)"/)[1];
   assert.equal(selectedType, C.INVOICE_TYPE);
   assert.match(view, new RegExp(`v-if="adjustmentForm.adjustmentType === '${selectedType}'" label="正确开票金额" required`));
   const warnings = [];
@@ -403,7 +403,7 @@ test('开票最终审批更新实际开票信息，原快照不变，差额单�
   assert.equal(JSON.stringify(f.settlement.toJSON()),productBefore);assert.equal(JSON.stringify(f.item.toJSON()),itemBefore);assert.equal(JSON.stringify(f.original.toJSON()),orderItemBefore);
   assert.equal(f.logs.length,1);assert.equal(a.correction_data.result.before.order.invoice_amount,0);
   const view=C.display(a.toJSON(),ctx.state.user);
-  assert.equal(view.correction_type_name,'补开票／开票金额调整');assert.equal(view.correction_after_invoice_amount,6000);
+  assert.equal(view.correction_type_name,'开票金额更正');assert.equal(view.correction_after_invoice_amount,6000);
   assert.equal(view.correction_before_price,undefined);assert.equal(view.correction_data,undefined);
 });
 
@@ -523,4 +523,36 @@ test('有待审批申请时，费用补录接口锁定订单后阻止清空补�
   await assert.rejects(sales.updateSupplements(ctx), { status: 409, message: /PPA-PENDING/ });
   assert.deepEqual(events, ['locked', 'checked']);
   assert.equal(write.mock.callCount(), 0);
+});
+
+test('historical tax posts only the tax difference, without modifying the sale or archive', async t => {
+  const f = invoiceFixture(t);
+  f.order.invoice_amount = 6000;
+  f.snapshot.invoice_amount = 6000;
+  f.snapshot.product_pricing_details[0].purchaseTaxBasis = {
+    version: require('../src/modules/sales/purchaseVat').VERSION,
+    status: 'confirmed', invoiceType: '专票13%', purchaseAmount: 5000
+  };
+  t.mock.method(M.ExpenseAccountingPeriod, 'findOne', async () => null);
+  const input = C.validate({ adjustmentType: C.HISTORICAL_TAX_TYPE });
+  const ctx = context();
+  const preview = await C.select(ctx, 'O', input);
+  assert.ok(preview.result.salesDelta < 0);
+  assert.equal(preview.result.salesDelta, -preview.result.vatAfter);
+  assert.equal(preview.result.after.order, undefined);
+  const adjustment = row({ adjustment_id: 'TAX', adjustment_no: 'TAX-1', order_id: 'O',
+    adjustment_type: input.type, reason: '核实历史税费',
+    correction_data: { input, previewHash: preview.previewHash, result: preview.result } });
+  await C.apply(ctx, adjustment, tx);
+  assert.equal(adjustment.signed_amount, preview.result.salesDelta);
+  assert.equal(f.order.invoice_amount, 6000);
+  assert.equal(f.snapshot.vat_amount, 0);
+  assert.equal(f.snapshot.gross_profit_amount, 500);
+  f.approved.push({ ...adjustment, status: 'approved' });
+  await assert.rejects(C.select(ctx, 'O', input), /没有待调整的历史税费差额/);
+  const next = await C.select(ctx, 'O', C.validate({ adjustmentType: C.INVOICE_TYPE, invoiceAmount: 6100 }));
+  assert.equal(next.result.vatBefore, preview.result.vatAfter);
+  assert.equal(next.result.salesDelta, -13);
+  f.order.invoice_status = '不开票';
+  await assert.rejects(C.select(ctx, 'O', input), /请通过补开票处理/);
 });

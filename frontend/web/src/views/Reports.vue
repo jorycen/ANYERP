@@ -423,7 +423,7 @@
           <span>{{ adjustmentOrder?.orderNo }} / {{ adjustmentOrder?.employeeName }}</span>
         </el-form-item>
         <el-form-item label="基础毛利">¥{{ formatMoney(adjustmentOrder?.baseGrossProfit) }}</el-form-item>
-        <el-form-item label="纠错类型"><el-select v-model="adjustmentForm.adjustmentType" @change="onCorrectionTypeChange"><el-option label="结算定价错误" value="price_correction" /><el-option label="补开票／开票金额调整" value="invoice_amount" /></el-select></el-form-item>
+        <el-form-item label="纠错类型"><el-select v-model="adjustmentForm.adjustmentType" @change="onCorrectionTypeChange"><el-option label="结算定价错误" value="price_correction" /><el-option :label="correctionInvoiceStatus === '不开票' ? '补开票' : '开票金额更正'" value="invoice_amount" /><el-option v-if="correctionInvoiceStatus && correctionInvoiceStatus !== '不开票'" label="历史税费差额调整" value="historical_tax" /></el-select></el-form-item>
         <el-alert v-if="correctionError" :title="correctionError" type="warning" :closable="false" />
         <el-alert v-if="adjustmentForm.adjustmentType === 'price_correction' && !correctionLoading && !correctionError && !correctionOptions.length" title="本订单无可纠错的公司结算定价商品；可按实际情况选择开票金额纠错。" type="warning" :closable="false" />
         <el-form-item v-if="adjustmentForm.adjustmentType === 'price_correction'" label="订单商品" required>
@@ -439,7 +439,7 @@
         <el-form-item v-if="adjustmentForm.adjustmentType === 'invoice_amount'" label="原开票金额"><span v-if="correctionInvoiceAmount !== null">¥{{ formatMoney(correctionInvoiceAmount) }}</span><span v-else>待核实</span></el-form-item>
         <el-form-item v-if="adjustmentForm.adjustmentType === 'invoice_amount'" label="正确开票金额" required><el-input-number v-model="adjustmentForm.invoiceAmount" :min="0" :max="999999999.99" :precision="2" placeholder="请输入新的开票金额" controls-position="right" style="width:220px" /></el-form-item>
         <el-form-item v-if="(adjustmentForm.adjustmentType === 'price_correction' && adjustmentForm.unitPrice === 0) || (adjustmentForm.adjustmentType === 'invoice_amount' && adjustmentForm.invoiceAmount === 0)" label="零元确认"><el-checkbox v-model="adjustmentForm.confirmZero">{{ adjustmentForm.adjustmentType === 'invoice_amount' ? '确认本订单开票金额为零元，开票类型保持不变' : '确认本商品结算定价为零元' }}</el-checkbox></el-form-item>
-        <el-form-item :label="adjustmentForm.adjustmentType === 'invoice_amount' ? '开票依据' : '定价依据'" required>
+        <el-form-item :label="adjustmentForm.adjustmentType === 'price_correction' ? '定价依据' : '票税依据'" required>
           <el-input v-model="adjustmentForm.evidence" type="textarea" :rows="2" maxlength="2000" show-word-limit placeholder="填写发票、合同、已批准通知等凭据编号及内容" />
         </el-form-item>
         <el-form-item label="错误说明" required>
@@ -451,9 +451,9 @@
         <el-descriptions v-if="correctionPreview" :column="1" border>
           <el-descriptions-item v-if="adjustmentForm.adjustmentType === 'price_correction'" label="结算定价">¥{{ formatMoney(correctionPreview.beforeUnitPrice) }} → ¥{{ formatMoney(correctionPreview.afterUnitPrice) }}</el-descriptions-item>
           <el-descriptions-item v-else label="开票金额">¥{{ formatMoney(correctionPreview.beforeInvoiceAmount) }} → ¥{{ formatMoney(correctionPreview.afterInvoiceAmount) }}</el-descriptions-item>
-          <el-descriptions-item v-if="adjustmentForm.adjustmentType === 'invoice_amount'" label="开票类型">{{ correctionPreview.beforeInvoiceStatus }} → {{ correctionPreview.afterInvoiceStatus }}</el-descriptions-item>
+          <el-descriptions-item v-if="adjustmentForm.adjustmentType !== 'price_correction'" label="开票类型">{{ correctionPreview.beforeInvoiceStatus }} → {{ correctionPreview.afterInvoiceStatus }}</el-descriptions-item>
           <el-descriptions-item label="差额归属月份">以最终审批通过月份为准</el-descriptions-item>
-          <el-descriptions-item v-if="adjustmentForm.adjustmentType === 'invoice_amount'" label="税费扣减">¥{{ formatMoney(correctionPreview.vatBefore) }} → ¥{{ formatMoney(correctionPreview.vatAfter) }}</el-descriptions-item>
+          <el-descriptions-item v-if="adjustmentForm.adjustmentType !== 'price_correction'" label="税费扣减">¥{{ formatMoney(correctionPreview.vatBefore) }} → ¥{{ formatMoney(correctionPreview.vatAfter) }}</el-descriptions-item>
           <el-descriptions-item label="销售端毛利">¥{{ formatMoney(correctionPreview.salesBefore) }} → ¥{{ formatMoney(correctionPreview.salesAfter) }}（变化 ¥{{ formatMoney(correctionPreview.salesDelta) }}）</el-descriptions-item>
           <el-descriptions-item label="处理说明">{{ correctionPreview.note }}</el-descriptions-item>
         </el-descriptions>
@@ -486,7 +486,7 @@
         <el-table-column prop="applicant_name" label="申请人" width="90" />
         <el-table-column label="纠错内容 / 历史调整" min-width="260">
           <template #default="{ row }">
-            <div v-if="['price_correction', 'invoice_amount'].includes(row.adjustment_type)">
+            <div v-if="['price_correction', 'invoice_amount', 'historical_tax'].includes(row.adjustment_type)">
               <div>{{ row.correction_type_name }}</div>
               <div>{{ row.correction_product }}</div>
               <div v-if="row.adjustment_type === 'price_correction'">结算定价：¥{{ formatMoney(row.correction_before_price) }} → ¥{{ formatMoney(row.correction_after_price) }}</div>
@@ -875,6 +875,7 @@ const resetAdjustmentForm = () => {
   correctionOptionsRequestVersion += 1
   Object.assign(adjustmentForm, { adjustmentType: 'price_correction', itemId: '', unitPrice: undefined, invoiceAmount: undefined, invoiceStatus: '', periodMode: 'current', confirmZero: false, evidence: '', reason: '' })
   correctionInvoiceAmount.value = null
+  correctionInvoiceStatus.value = ''
   correctionOptions.value = []
   correctionPreview.value = null
   correctionError.value = ''

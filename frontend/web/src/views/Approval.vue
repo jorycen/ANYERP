@@ -190,7 +190,7 @@
                 <el-form-item label="备注"><el-input v-model="productApplicationEdit.remark" type="textarea" :rows="2" /></el-form-item>
               </el-form>
             </div>
-            <template v-if="['price_correction', 'invoice_amount'].includes(currentInstance.moduleData.adjustment_type)">
+            <template v-if="['price_correction', 'invoice_amount', 'historical_tax'].includes(currentInstance.moduleData.adjustment_type)">
               <div v-for="section in correctionReviewSections(currentInstance.moduleData)" :key="section.title" class="detail-section">
                 <div class="detail-section-title">{{ section.title }}</div>
                 <el-descriptions :column="2" border><el-descriptions-item v-for="field in section.fields" :key="field.key" :label="field.label" :span="field.span">{{ field.value }}</el-descriptions-item></el-descriptions>
@@ -209,7 +209,7 @@
               <el-table :data="section.rows" stripe border size="small">
                 <el-table-column v-for="column in section.columns" :key="column.key" :label="column.label" min-width="120">
                   <template #default="{ row }">
-                    <el-link v-if="column.key === 'attachment_id' && row[column.key] && ['price_correction', 'invoice_amount'].includes(currentInstance.moduleData?.adjustment_type)" type="primary" @click="downloadCorrectionAttachment(row)">下载附件</el-link>
+                    <el-link v-if="column.key === 'attachment_id' && row[column.key] && ['price_correction', 'invoice_amount', 'historical_tax'].includes(currentInstance.moduleData?.adjustment_type)" type="primary" @click="downloadCorrectionAttachment(row)">下载附件</el-link>
                     <el-link v-else-if="column.key === 'url' && row[column.key]" type="primary" @click="openApprovalAttachment(row[column.key])">打开附件</el-link>
                     <span v-else>{{ formatDetailValue(row[column.key]) }}</span>
                   </template>
@@ -603,7 +603,7 @@ async function loadOtherApprovalTasks() {
   }))
 }
 function businessAmountText(data = {}) {
-  if (['price_correction', 'invoice_amount'].includes(data.adjustment_type)) return moneyText(data.correction_sales_delta)
+  if (['price_correction', 'invoice_amount', 'historical_tax'].includes(data.adjustment_type)) return moneyText(data.correction_sales_delta)
   const candidates = [data.actual_total, data.actualTotal, data.total_amount, data.totalAmount, data.refund_amount, data.refundAmount, data.amount, data.change_amount, data.signed_amount]
   const value = candidates.find(item => item !== undefined && item !== null && item !== '' && Number(item) !== 0)
     ?? candidates.find(item => item !== undefined && item !== null && item !== '')
@@ -914,7 +914,7 @@ function formatJson(value) {
 }
 function detailScalarFields(data = {}) {
   return Object.entries(data)
-    .filter(([key]) => !['price_correction', 'invoice_amount'].includes(data.adjustment_type) || !['amount', 'signed_amount', 'base_gross_profit'].includes(key))
+    .filter(([key]) => !['price_correction', 'invoice_amount', 'historical_tax'].includes(data.adjustment_type) || !['amount', 'signed_amount', 'base_gross_profit'].includes(key))
     .filter(([key, value]) => detailAllowedKeys.has(key) && !hiddenDetailKeys.has(key) && !Array.isArray(value) && (value === null || ['string', 'number', 'boolean'].includes(typeof value)))
     .filter(([key, value]) => key.startsWith('correction_') || (value !== null && value !== ''))
     .map(([key, value]) => ({ key, label: detailLabel(key), value: formatDetailValue(value), span: ['remark', 'reason', 'return_reason', 'review_comment', 'policy_content', 'po_policy_at_sale', 'so_policy_at_sale', 'other_policy_at_sale', 'policy_remark'].includes(key) ? 2 : 1 }))
@@ -1044,7 +1044,7 @@ async function loadModuleDetail(row) {
     return { ...source, original_order_no: order?.order_no || source.order_no, original_order_customer_name: order?.customer_name || '', originalOrder: order, originalOrderItems: order?.OrderItems || order?.items || [] }
   }
   if (row.moduleType === 'profit' && source.order_id) {
-    if (['price_correction', 'invoice_amount'].includes(source.adjustment_type)) return source
+    if (['price_correction', 'invoice_amount', 'historical_tax'].includes(source.adjustment_type)) return source
     const order = responseData(await api.getSalesDetail(source.order_id))
     return { ...source, original_order_no: order?.order_no || source.order_no, original_order_customer_name: order?.customer_name || '', originalOrder: order, originalOrderItems: order?.OrderItems || order?.items || [] }
   }

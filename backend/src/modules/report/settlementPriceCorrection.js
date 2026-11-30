@@ -8,9 +8,11 @@ const {fingerprint}=require('./correctionFingerprint');
 
 const TYPE = 'price_correction';
 const INVOICE_TYPE = 'invoice_amount';
+const HISTORICAL_TAX_TYPE = 'historical_tax';
+const isInvoiceCorrection = type => [INVOICE_TYPE, HISTORICAL_TAX_TYPE].includes(type);
 // 保留销售订单已存的类型原文；金额纠错不能借兼容映射改变票种。
 const ISSUED_INVOICE_TYPES = new Set(['普通发票', '开普票', '增值税发票', '开专票', '专票13%']);
-const isCorrection = type => [TYPE, INVOICE_TYPE].includes(type);
+const isCorrection = type => type === TYPE || isInvoiceCorrection(type);
 const money = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 const plain = row => row?.toJSON ? row.toJSON() : { ...row };
 function fail(message, status = 409) { throw Object.assign(new Error(message), { status }); }
@@ -20,6 +22,7 @@ function json(value, fallback = {}) {
 }
 function validate(body) {
   if (body.adjustmentType && !isCorrection(body.adjustmentType)) fail('不支持的业务纠错类型', 400);
+  if (body.adjustmentType === HISTORICAL_TAX_TYPE) return { type: HISTORICAL_TAX_TYPE, periodMode: 'current' };
   if (body.adjustmentType === INVOICE_TYPE) {
     if (!['number', 'string'].includes(typeof body.invoiceAmount) || !/^\d{1,9}(\.\d{1,2})?$/.test(String(body.invoiceAmount ?? ''))) fail('开票金额须为非负金额，最多两位小数', 400);
     if (Number(body.invoiceAmount) === 0 && body.confirmZero !== true && body.confirmZero !== 'true') fail('零元开票金额须明确确认', 400);
@@ -32,7 +35,7 @@ function validate(body) {
   if (Number(body.unitPrice) === 0 && body.confirmZero !== true && body.confirmZero !== 'true') fail('零元结算定价须明确确认', 400);
   return { itemId, unitPrice: money(body.unitPrice) };
 }
-function snapshotPatch(snapshot, itemId, unitPrice, adjustmentId = null, invoiceInput = null, originalInvoiceStatus = undefined) {
+function snapshotPatch(snapshot, itemId, unitPrice, adjustmentId = null, invoiceInput = null, originalInvoiceStatus = undefined, historicalTax = false) {
   const amountKeys = ['receivable_amount', 'product_pricing_amount', 'payment_fee_amount', 'invoice_amount',
     'vat_taxable_amount', 'vat_amount', 'supplement_amount', 'freight_cost_amount', 'gross_profit_amount'];
   if (amountKeys.some(key => snapshot[key] === null || snapshot[key] === undefined || typeof snapshot[key] === 'boolean' || String(snapshot[key]).trim() === '' || !Number.isFinite(Number(snapshot[key])))
@@ -73,6 +76,12 @@ function snapshotPatch(snapshot, itemId, unitPrice, adjustmentId = null, invoice
   const comparisons = { gross_profit_amount: 'grossProfitAmount', payment_fee_amount: 'paymentFeeAmount',
     product_pricing_amount: 'productPricingAmount', vat_amount: 'vatAmount', vat_taxable_amount: 'vatTaxableAmount',
     supplement_amount: 'supplementAmount', freight_cost_amount: 'freightCostAmount' };
+  if (historicalTax) {
+    delete comparisons.vat_amount;
+    delete comparisons.vat_taxable_amount;
+    // Restore the archived tax deduction when checking the other profit inputs.
+    original.grossProfitAmount = money(original.grossProfitAmount + original.vatAmount - Number(snapshot.vat_amount));
+  }
   if (Object.entries(comparisons).some(([stored, computed]) => money(original[computed]) !== money(snapshot[stored]))) fail('归档计算依据与现行公式不一致，请先核实原单，不能借业务纠错改写其他口径');
   const values = calculate(next, invoiceInput ? invoiceInput.invoiceAmount : snapshot.invoice_amount);
   if (invoiceInput) return { invoice_amount: values.invoiceAmount, vat_taxable_amount: values.vatTaxableAmount,
@@ -92,7 +101,7 @@ function productPatch(items, itemId, unitPrice) {
 }
 
 async function select(ctx, orderId, input = null, transaction = null, includeInvoiceOptions = false) {
-  const invoiceOrOptions = input?.type === INVOICE_TYPE || (!input && includeInvoiceOptions);
+  const invoiceOrOptions = isInvoiceCorrection(input?.type) || (!input && includeInvoiceOptions);
   if (!orderId || typeof orderId !== 'string' || orderId.length > 32) fail('请选择有效订单', 400);
   const options = { transaction, ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}) };
   // Shared with financial month close, so it cannot freeze an intermediate correction.
@@ -146,8 +155,11 @@ async function select(ctx, orderId, input = null, transaction = null, includeInv
     unitPrice: line.unitPricing, label: `${line.productName || line.itemId}${line.snCode ? ' / ' + line.snCode : ''} / 当前结算定价 ¥${Number(line.unitPricing).toFixed(2)}`
   }));
   if (!input) return { options: optionsList, invoiceAmount: snapshot.invoice_amount === null || snapshot.invoice_amount === undefined ? null : Number(snapshot.invoice_amount), invoiceStatus: order.invoice_status };
-  if (input.type === INVOICE_TYPE) {
-    if (GP.validPrice(input.invoiceAmount) === null) fail('开票金额必须为非负有限金额', 400);
+  if (isInvoiceCorrection(input.type)) {
+    const historicalTax = input.type === HISTORICAL_TAX_TYPE;
+    if (historicalTax && !ISSUED_INVOICE_TYPES.has(order.invoice_status)) fail('历史税费调整仅用于已开票原单，请通过补开票处理');
+    const inputAmount = historicalTax ? snapshot.invoice_amount : input.invoiceAmount;
+    if (GP.validPrice(inputAmount) === null) fail('开票金额必须为非负有限金额', 400);
     const originalInvoiceAmount = String(order.invoice_status || '').trim() === '不开票'
       ? 0
       : GP.validPrice(order.invoice_amount);
@@ -166,18 +178,20 @@ async function select(ctx, orderId, input = null, transaction = null, includeInv
       const period = await M.ExpenseAccountingPeriod.findOne({where:{distributor_id:store.distributor_id,month_key:targetMonth},...options});
       if (period && period.status !== 'open') fail('调整归属月份费用期间已锁定');
     }
-    if (invoiceStatus === order.invoice_status && money(input.invoiceAmount) === money(snapshot.invoice_amount)) fail('申请开票金额与当前生效金额相同', 400);
-    const patch = snapshotPatch(plain(snapshot), null, null, null, { invoiceAmount: input.invoiceAmount, invoiceStatus }, order.invoice_status);
+    if (!historicalTax && invoiceStatus === order.invoice_status && money(inputAmount) === money(snapshot.invoice_amount)) fail('申请开票金额与当前生效金额相同', 400);
+    const patch = snapshotPatch(plain(snapshot), null, null, null, { invoiceAmount: inputAmount, invoiceStatus }, order.invoice_status, historicalTax);
+    if (historicalTax && money(patch.vat_amount) === money(snapshot.vat_amount)) fail('本单没有待调整的历史税费差额', 400);
+    if (historicalTax) delete patch.invoice_amount;
     if (Object.values(patch).some(value => !Number.isFinite(value) || Math.abs(value) > 9999999999.99)) fail('本次纠错结果超出系统金额范围', 400);
     const productProfit = settlement?.status === 'posted' && settlement.gross_profit_amount !== null && Number.isFinite(Number(settlement.gross_profit_amount)) ? Number(settlement.gross_profit_amount) : null;
     const before = { snapshot: plain(snapshot), settlement: settlement ? plain(settlement) : null, items: items.map(plain), orderItems: orderItems.map(plain),
       order: { invoice_amount: order.invoice_amount, invoice_status: order.invoice_status } };
-    const result = { correctionType: INVOICE_TYPE, beforeInvoiceStatus: order.invoice_status, afterInvoiceStatus: invoiceStatus, originalMonth, targetMonth, periodMode:'current', beforeInvoiceAmount: Number(snapshot.invoice_amount), afterInvoiceAmount: patch.invoice_amount,
+    const result = { correctionType: input.type, beforeInvoiceStatus: order.invoice_status, afterInvoiceStatus: invoiceStatus, originalMonth, targetMonth, periodMode:'current', beforeInvoiceAmount: Number(snapshot.invoice_amount), afterInvoiceAmount: historicalTax ? Number(snapshot.invoice_amount) : patch.invoice_amount,
       vatBefore: Number(snapshot.vat_amount), vatAfter: patch.vat_amount,
       salesBefore: Number(snapshot.gross_profit_amount), salesAfter: patch.gross_profit_amount,
       salesDelta: money(patch.gross_profit_amount - Number(snapshot.gross_profit_amount)),
       productBefore: productProfit, productAfter: productProfit, productDelta: 0,
-      before, after: { snapshot: patch, order: { invoice_amount: patch.invoice_amount, invoice_status: invoiceStatus } } };
+      before, after: { snapshot: patch, ...(historicalTax ? {} : { order: { invoice_amount: patch.invoice_amount, invoice_status: invoiceStatus } }) } };
     result.orderBasis = require('./correctionFingerprint').businessOrder(plain(order));
     const previewHash = fingerprint(input,before,plain(order));
     return { order, snapshot, settlement, items, result, previewHash };
@@ -210,16 +224,16 @@ async function apply(ctx, adjustment, transaction) {
   if (!saved.input || !saved.previewHash) fail('纠错申请缺少原始依据，请重新提交');
   const selected = await select(ctx, adjustment.order_id, saved.input, transaction);
   if (selected.previewHash !== saved.previewHash && !require('./correctionFingerprint').matchesSavedBasis(saved, selected, adjustment)) fail('纠错商品、毛利或结算依据已变化，请重新核对业务依据');
-  if (adjustment.adjustment_type === INVOICE_TYPE) {
-    if (saved.input.type !== INVOICE_TYPE) fail('开票金额纠错类型与申请依据不一致');
-    await selected.order.update(selected.result.after.order, { transaction });
+  if (isInvoiceCorrection(adjustment.adjustment_type)) {
+    if (saved.input.type !== adjustment.adjustment_type) fail('开票金额纠错类型与申请依据不一致');
+    if (selected.result.after.order) await selected.order.update(selected.result.after.order, { transaction });
     await adjustment.update({signed_amount:selected.result.salesDelta,correction_data: { ...saved, postingVersion:'APPROVED_DIFFERENCE_V2',appliedAt: new Date().toISOString(), result: selected.result } }, { transaction });
     await recordBusinessAction({ businessType: 'invoice_amount_correction', businessId: adjustment.order_id,
-      businessNo: adjustment.adjustment_no, action: 'correct_invoice_amount', user: ctx.state.user,
+      businessNo: adjustment.adjustment_no, action: saved.input.type === HISTORICAL_TAX_TYPE ? 'correct_historical_tax' : 'correct_invoice_amount', user: ctx.state.user,
       comment: adjustment.reason, detail: { adjustmentId: adjustment.adjustment_id, evidence: saved.evidence, ...selected.result }, transaction });
     return;
   }
-  if (saved.input.type === INVOICE_TYPE) fail('纠错类型与申请依据不一致');
+  if (isInvoiceCorrection(saved.input.type)) fail('纠错类型与申请依据不一致');
   const patch = snapshotPatch(selected.result.before.snapshot, saved.input.itemId, saved.input.unitPrice, adjustment.adjustment_id, null, selected.order.invoice_status);
   await adjustment.update({signed_amount:selected.result.salesDelta,correction_data: { ...saved, postingVersion:'APPROVED_DIFFERENCE_V2',appliedAt: new Date().toISOString(), result: { ...selected.result, after: { ...selected.result.after, snapshot: patch } } } }, { transaction });
   await recordBusinessAction({ businessType: 'settlement_price_correction', businessId: adjustment.order_id,
@@ -249,8 +263,8 @@ function display(row, user) {
     correction_sales_before: r.salesBefore, correction_sales_after: r.salesAfter,
     correction_sales_delta: r.salesDelta, correction_product_before: r.productBefore,
     correction_product_after: r.productAfter, correction_product_delta: r.productDelta });
-  if (r && row.adjustment_type === INVOICE_TYPE) {
-    output.correction_type_name = '补开票／开票金额调整';
+  if (r && isInvoiceCorrection(row.adjustment_type)) {
+    output.correction_type_name = row.adjustment_type === HISTORICAL_TAX_TYPE ? '历史税费差额调整' : r.beforeInvoiceStatus === '不开票' ? '补开票' : '开票金额更正';
     delete output.correction_product;
     delete output.correction_before_price;
     delete output.correction_after_price;
@@ -263,7 +277,7 @@ function display(row, user) {
     const after = r.after?.snapshot || {};
     const amount = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
     Object.assign(output, {
-      correction_scope: row.adjustment_type === INVOICE_TYPE ? '整单开票金额' : '指定商品结算定价',
+      correction_scope: isInvoiceCorrection(row.adjustment_type) ? (row.adjustment_type === HISTORICAL_TAX_TYPE ? '整单历史税费' : '整单开票金额') : '指定商品结算定价',
       correction_snapshot_note: '以下金额及商品为申请时的归档快照；最终审批重新校验原单，原单变化须重新预览申请。',
       correction_applied_at: saved.appliedAt || null,
       correction_receivable_amount: amount(snapshot.receivable_amount),
@@ -279,7 +293,7 @@ function display(row, user) {
       correction_order_items: (Array.isArray(r.before?.orderItems) ? r.before.orderItems : []).map(item => ({
         product_name: item.product_name || '未记录商品名称', pn_code: item.pn_code || '', sn_code: item.sn_code || '',
         quantity: amount(item.quantity), unit_price: amount(item.sale_price ?? item.unit_price), amount: amount(item.subtotal),
-        correction_target: row.adjustment_type === INVOICE_TYPE ? '整单开票纠错' : String(item.item_id) === String(r.itemId) ? '本次纠错商品' : '不调整定价'
+        correction_target: isInvoiceCorrection(row.adjustment_type) ? '整单税费核算' : String(item.item_id) === String(r.itemId) ? '本次纠错商品' : '不调整定价'
       }))
     });
   }
@@ -289,4 +303,4 @@ function display(row, user) {
     correction_product_after: null, correction_product_delta: null });
   return output;
 }
-module.exports = { TYPE, INVOICE_TYPE, isCorrection, validate, select, apply, display, previewResponse, snapshotPatch, productPatch, json };
+module.exports = { TYPE, INVOICE_TYPE, HISTORICAL_TAX_TYPE, isInvoiceCorrection, isCorrection, validate, select, apply, display, previewResponse, snapshotPatch, productPatch, json };
