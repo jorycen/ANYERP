@@ -179,7 +179,7 @@ const routes = [
       {
         path: 'finance/reimbursement',
         name: 'FinanceReimbursement',
-        redirect: '/finance/expense'
+        redirect: '/finance/expense?view=reimbursement-query'
       },
       {
         path: 'finance/payment',

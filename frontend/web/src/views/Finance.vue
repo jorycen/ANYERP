@@ -386,18 +386,22 @@
 
         <el-tab-pane label="费用/报销管理" name="expense">
           <div class="filter-bar">
-            <span style="font-weight: bold; line-height: 32px;">费用清单</span>
-            <el-button type="primary" @click="handleAddExpense">新建费用单</el-button>
+            <el-button :type="expenseView === 'application' ? 'primary' : 'default'" @click="setExpenseView('application')">报销申请</el-button>
+            <el-button :type="expenseView === 'reimbursement-query' ? 'primary' : 'default'" @click="setExpenseView('reimbursement-query')">报销查询</el-button>
+            <el-button :type="!expenseView ? 'primary' : 'default'" @click="setExpenseView('')">费用管理</el-button>
+            <el-button v-if="expenseView === 'reimbursement-query'" @click="router.push('/finance/payable?source=reimbursement')">待结算</el-button>
+            <el-button v-if="expenseView === 'reimbursement-query'" @click="router.push('/finance/payment?source=reimbursement')">付款管理</el-button>
+            <el-button v-if="expenseView !== 'reimbursement-query'" type="primary" @click="handleAddExpense">{{ expenseView ? '新建报销申请' : '新建费用单' }}</el-button>
             <el-button type="success" :loading="exportingList === 'expense'" @click="handleExportExpense">导出</el-button>
-            <el-date-picker v-model="expenseAccountingMonth" type="month" value-format="YYYY-MM" placeholder="费用经营月份" style="width: 150px" @change="handleExpenseMonthChange" />
-            <el-tag v-if="expensePeriod" :type="expensePeriod.status === 'closed' ? 'danger' : 'success'" effect="plain">
+            <el-date-picker v-if="!expenseView" v-model="expenseAccountingMonth" type="month" value-format="YYYY-MM" placeholder="费用经营月份" style="width: 150px" @change="handleExpenseMonthChange" />
+            <el-tag v-if="!expenseView && expensePeriod" :type="expensePeriod.status === 'closed' ? 'danger' : 'success'" effect="plain">
               {{ expenseAccountingMonth }}：{{ expensePeriod.status === 'closed' ? '已锁定' : '开放中' }}
             </el-tag>
-            <el-button v-if="!expensePeriod || expensePeriod.status !== 'closed'" type="warning" @click="closeExpensePeriod">锁定本月</el-button>
-            <el-button v-else-if="canReopenExpensePeriod" type="success" @click="reopenExpensePeriod">重新打开</el-button>
+            <el-button v-if="!expenseView && (!expensePeriod || expensePeriod.status !== 'closed')" type="warning" @click="closeExpensePeriod">锁定本月</el-button>
+            <el-button v-else-if="!expenseView && canReopenExpensePeriod" type="success" @click="reopenExpensePeriod">重新打开</el-button>
           </div>
 
-          <div v-if="expenseOverview" class="expense-overview-row">
+          <div v-if="!expenseView && expenseOverview" class="expense-overview-row">
             <div class="expense-overview-item">销售经营毛利：<strong>¥{{ formatMoney(expenseOverview.grossProfit) }}</strong></div>
             <div class="expense-overview-item">经营费用：<strong class="profit-negative">¥{{ formatMoney(expenseOverview.operatingExpense?.amount) }}</strong></div>
             <div class="expense-overview-item">门店经营利润：<strong :class="Number(expenseOverview.storeOperatingProfit || 0) >= 0 ? 'profit-positive' : 'profit-negative'">¥{{ formatMoney(expenseOverview.storeOperatingProfit) }}</strong></div>
@@ -413,11 +417,16 @@
             <el-button type="primary" @click="searchExpenseFilters">筛选</el-button>
             <el-button @click="resetExpenseFilters">重置</el-button>
           </div>
-          <FinanceBatchBar kind="expense" :rows="expenseSelected" :query="expenseQuery" @submitted="loadExpenseData" />
+          <FinanceBatchBar v-if="expenseView !== 'reimbursement-query'" kind="expense" :rows="expenseSelected" :query="expenseQuery" @submitted="loadExpenseData" />
           <el-table :data="expenseData" stripe border @selection-change="rows => expenseSelected = rows">
-            <el-table-column type="selection" :selectable="row => row.can_submit === true" width="45" />
+            <el-table-column v-if="expenseView !== 'reimbursement-query'" type="selection" :selectable="row => row.can_submit === true" width="45" />
             <el-table-column prop="distributor_name" label="经销商" min-width="160" />
-            <el-table-column prop="expense_no" label="费用单号" width="160" />
+            <el-table-column prop="expense_no" :label="expenseView ? '报销单号' : '费用单号'" width="160">
+              <template #default="{ row }">
+                <el-button v-if="expenseView === 'reimbursement-query'" link type="primary" @click="openPayableExpenseDetail({ source_type: 'reimbursement', source_id: row.expense_id })">{{ row.expense_no }}</el-button>
+                <span v-else>{{ row.expense_no }}</span>
+              </template>
+            </el-table-column>
             <el-table-column prop="create_time" label="时间" width="160"><template #default="{ row }">{{ formatDateTime(row.create_time) }}</template></el-table-column>
             <el-table-column prop="expense_type" label="费用类型" width="100" />
             <el-table-column prop="amount" label="金额" width="120">
@@ -444,7 +453,17 @@
             </template>
           </el-table-column>
             <el-table-column prop="remark" label="备注" min-width="120" />
-            <el-table-column label="操作" width="380">
+            <el-table-column v-if="expenseView === 'reimbursement-query'" label="结算及付款进度" min-width="260">
+              <template #default="{ row }">
+                <template v-if="row.reimbursement_progress">
+                  待结算 ¥{{ formatMoney(row.reimbursement_progress.remainingAmount) }} ·
+                  待付 ¥{{ formatMoney(row.reimbursement_progress.unpaidSettledAmount) }} ·
+                  已付 ¥{{ formatMoney(row.reimbursement_progress.paidAmount) }}
+                </template>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="expenseView !== 'reimbursement-query'" label="操作" width="380">
               <template #default="{ row }">
                 <el-button v-if="row.status === 'draft'" link type="primary" @click="handleEditExpense(row)">编辑</el-button>
                 <el-button v-if="row.can_edit_withdrawn" link type="primary" @click="handleEditExpense(row)">编辑</el-button>
@@ -476,7 +495,7 @@
             @current-change="loadExpenseData"
           />
 
-          <el-divider content-position="left">待审核的费用绩效分摊</el-divider>
+          <template v-if="!expenseView"><el-divider content-position="left">待审核的费用绩效分摊</el-divider>
           <el-table :data="expenseAllocationReviews" stripe border size="small" v-loading="expenseAllocationReviewLoading">
             <el-table-column prop="allocation_no" label="分摊单号" width="180" />
             <el-table-column prop="expense_no" label="费用单号" width="170" />
@@ -545,6 +564,7 @@
               @current-change="loadExpenseSettleData"
             />
           </div>
+        </template>
         </el-tab-pane>
 
         <el-tab-pane label="应付管理" name="payable">
@@ -712,7 +732,7 @@
         </el-tab-pane>
 
         <el-tab-pane label="付款管理" name="payment" lazy>
-          <PaymentManagement embedded />
+          <PaymentManagement :key="route.query.source || 'all'" embedded :initial-source="route.query.source === 'reimbursement' ? 'reimbursement' : ''" />
         </el-tab-pane>
 
         <el-tab-pane label="已上账返利" name="rebate">
@@ -1186,7 +1206,7 @@
         </el-form-item>
         <div class="expense-form-pair">
         <el-form-item label="支付方式">
-          <el-select v-model="expenseForm.paymentMethod" placeholder="请选择" style="width: 100%">
+          <el-select v-model="expenseForm.paymentMethod" :disabled="expenseView === 'application'" placeholder="请选择" style="width: 100%">
             <el-option label="公司付款—单位账户" value="CORPORATE" />
             <el-option label="公司付款—其他账户" value="CORPORATE_OTHER" />
             <el-option label="员工垫付报销" value="PERSONAL_ADVANCE" />
@@ -1530,6 +1550,19 @@
           <el-descriptions-item label="备注" :span="2">{{ payableExpenseDetail.remark || '-' }}</el-descriptions-item>
         </el-descriptions>
 
+        <el-table v-if="payableExpenseDetail.reimbursement_settlements?.length" :data="payableExpenseDetail.reimbursement_settlements" stripe border size="small" style="margin-top:16px">
+          <el-table-column label="结算单">
+            <template #default="{ row }"><el-button link type="primary" @click="openSettlementDetail(row)">{{ row.settlement_no }}</el-button></template>
+          </el-table-column>
+          <el-table-column label="结算金额"><template #default="{ row }">¥{{ formatMoney(row.total_amount) }}</template></el-table-column>
+          <el-table-column label="结算审批"><template #default="{ row }">{{ getSettlementStatusText(row.status) }}</template></el-table-column>
+          <el-table-column label="实付记录" min-width="180">
+            <template #default="{ row }">
+              <div v-for="payment in row.payments" :key="payment.payment_id">{{ formatDateTime(payment.payment_time) }} · ¥{{ formatMoney(payment.amount) }}</div>
+              <span v-if="!row.payments.length">—</span>
+            </template>
+          </el-table-column>
+        </el-table>
         <el-table :data="payableExpenseDetail.expense_items || []" stripe border size="small" style="margin-top:16px"><el-table-column prop="expenseType" label="报销类型" /><el-table-column prop="amount" label="金额" /><el-table-column prop="remark" label="明细说明" /></el-table>
         <template v-if="expenseAttributionDetails(payableExpenseDetail).length">
           <h4 style="margin: 18px 0 8px">归属与分摊明细</h4>
@@ -1824,6 +1857,8 @@ import PaymentManagement from './PaymentManagement.vue'
 
 const route = useRoute()
 const router = useRouter()
+const expenseView = computed(() => String(route.query.view || ''))
+const setExpenseView = view => router.push({ path: '/finance/expense', query: view ? { view } : {} })
 const activeTab = ref('daily')
 const syncTabFromRoute = () => {
   activeTab.value = String(route.meta.tab || 'daily')
@@ -1926,6 +1961,7 @@ const payableDateRange = ref([])
 const payableSupplierFilter = ref('')
 const payableDistributorFilter = ref('')
 const payableSourceFilter = ref('')
+watch(() => route.query.source, source => { payableSourceFilter.value = source === 'reimbursement' ? source : '' }, { immediate: true })
 const payableStatusFilter = ref('')
 const payableSourceNoFilter = ref('')
 const purchaseDetailVisible = ref(false)
@@ -2243,7 +2279,18 @@ const buildProductSettlementParams = () => ({
 const handleExportDaily = () => runListExport('daily', '日结单', api.exportDailyDetails, buildDailyExportParams())
 const handleExportSubsidy = () => runListExport('subsidy', '国补应收单', api.exportNationalSubsidyReceivables, buildSubsidyExportParams())
 const handleExportProductSettlement = () => runListExport('product-settlement', '产品端毛利', api.exportProductSettlementOrders, buildProductSettlementParams())
-const handleExportExpense = () => runListExport('expense', '费用清单', api.exportExpenseList, { ...expenseQuery })
+const expenseViewParams = () => ({
+  ...(expenseView.value ? { reimbursementOnly: '1' } : {}),
+  ...(expenseView.value === 'application' ? { scope: 'my', status: 'draft,withdrawn,pending' } : {}),
+  ...(!expenseView.value ? { status: 'draft,withdrawn,pending_payment,pending_approval,pending,approved,paid,processing' } : {})
+})
+watch(expenseView, () => {
+  expenseData.value = []
+  expenseTotal.value = 0
+  expenseQuery.page = 1
+  if (route.path === '/finance/expense') loadExpenseData()
+})
+const handleExportExpense = () => runListExport('expense', '费用清单', api.exportExpenseList, { ...expenseQuery, ...expenseViewParams() })
 const handleExportRebate = () => runListExport('rebate', '返利流水', api.exportRebateList, {
   ...(rebateSupplierFilter.value ? { supplierId: rebateSupplierFilter.value } : {}),
   ...(rebateTypeFilter.value ? { type: rebateTypeFilter.value } : {})
@@ -2478,6 +2525,9 @@ onMounted(() => {
 })
 
 watch(() => route.path, syncTabFromRoute)
+watch(() => route.query.source, () => {
+  if (route.path === '/finance/payable') onPayableFilterChange()
+})
 
 // ==============================================
 // 日结单 - 逐条清单
@@ -2885,13 +2935,16 @@ const formatDateTime = (time) => {
   return `${y}-${m}-${day} ${h}:${min}:${s}`
 }
 
+let expenseRequestSequence = 0
 const loadExpenseData = async () => {
+  const sequence = ++expenseRequestSequence
   expenseSelected.value=[]
   try {
-    expenseQuery.accountingMonth = expenseQuery.startDate || expenseQuery.endDate ? '' : expenseAccountingMonth.value
+    expenseQuery.accountingMonth = expenseView.value || expenseQuery.startDate || expenseQuery.endDate ? '' : expenseAccountingMonth.value
     if(!expenseTypeOptions.value.length) await loadExpenseTypes()
-    const params = { ...expenseQuery, status: 'draft,withdrawn,pending_payment,pending_approval,pending,approved,paid,processing' }
+    const params = { ...expenseQuery, ...expenseViewParams() }
     const res = await api.getExpenseList(params)
+    if (sequence !== expenseRequestSequence) return
     if (res.code === 0) {
       expenseData.value = res.data?.list || []
       expenseTotal.value = res.data?.pagination?.total || res.data?.total || 0
@@ -4201,7 +4254,9 @@ const handleCancelProfitDeduction = async row => {
   catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(e.response?.data?.message||e.message)}
 }
 const handleAddExpense = () => {
+  const reimbursement = expenseView.value === 'application'
   resetForm()
+  if (reimbursement) expenseForm.paymentMethod = 'PERSONAL_ADVANCE'
   expenseDialogVisible.value = true
 }
 

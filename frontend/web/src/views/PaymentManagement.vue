@@ -484,7 +484,8 @@ import * as XLSX from 'xlsx'
 import api from '../api'
 import DocumentRemarkEditor from '../components/DocumentRemarkEditor.vue'
 
-defineProps({
+const props = defineProps({
+  initialSource: { type: String, default: '' },
   embedded: {
     type: Boolean,
     default: false
@@ -521,7 +522,7 @@ const paymentCandidateData = ref([])
 const paymentCandidateTotal = ref(0)
 const paymentCandidatesLoading = ref(false)
 const paymentCandidateStatusFilter = ref('')
-const paymentCandidateSourceFilter = ref('')
+const paymentCandidateSourceFilter = ref(props.initialSource)
 const paymentCandidateDistributorFilter = ref('')
 const paymentCandidateTaxFilter = ref('')
 const paymentCandidateNoFilter = ref('')

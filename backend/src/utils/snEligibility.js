@@ -85,13 +85,34 @@ async function assertSnEligible(sn, { transaction = null, targetLocation = null,
   return state;
 }
 
+function assertPurchaseReentrySource({ sn, inbound, inboundItem, purchaseRequest, purchaseItem }) {
+  const linkedRequest = purchaseRequest?.request_id && (inbound.purchase_request_id
+    ? String(inbound.purchase_request_id) === String(purchaseRequest.request_id)
+    : Boolean(inbound.source_no && inbound.source_no === purchaseRequest.request_no));
+  if (!linkedRequest || purchaseRequest.status !== 'approved'
+    || !purchaseItem || String(purchaseItem.request_id) !== String(purchaseRequest.request_id)
+    || String(purchaseItem.product_id) !== String(sn.product_id)
+    || String(inboundItem.product_id) !== String(sn.product_id)
+    || String(inboundItem.purchase_request_item_id) !== String(purchaseItem.item_id)
+    || String(inboundItem.inbound_id) !== String(inbound.inbound_id)) {
+    fail(`SN [${sn.sn_code}] 再次采购入库缺少一致的已审批采购及收货明细，请核实来源`);
+  }
+}
+
 async function recordSnReentry(sn, previousStatus, {transaction, actor, document, foundationReceipt} = {}) {
   if (!['out_stock', 'sold', 'returned'].includes(previousStatus)) return;
   if (!transaction) throw new Error('SN重新入库记录必须与入库使用同一事务');
   await require('../models').SnLog.create({
     log_id:require('crypto').randomBytes(16).toString('hex'),sn_id:sn.sn_id,sn_code:sn.sn_code,
     product_id:sn.product_id,store_id:sn.store_id,action:'stock_cycle_reentry',
-    remark:JSON.stringify({document,fromStatus:previousStatus,toType:sn.inventory_type,locationId:sn.location_id}),create_user:String(actor||'system')
+    remark:JSON.stringify({
+      document, fromStatus:previousStatus, toType:sn.inventory_type, locationId:sn.location_id,
+      ...(foundationReceipt?.purchaseId ? {
+        purchaseId: foundationReceipt.purchaseId,
+        purchaseNo: foundationReceipt.purchaseNo,
+        receiptItemId: foundationReceipt.receiptItemId
+      } : {})
+    }),create_user:String(actor||'system')
   },{transaction, foundationReceipt});
 }
-module.exports = { isSpecialWarehouse, evaluateEvidence, inspectSnEligibility, assertSnEligible, recordSnReentry };
+module.exports = { isSpecialWarehouse, evaluateEvidence, inspectSnEligibility, assertSnEligible, assertPurchaseReentrySource, recordSnReentry };

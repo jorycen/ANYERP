@@ -554,9 +554,9 @@
     </el-dialog>
 
     <!-- 销售退单申请对话框 -->
-    <el-dialog v-model="returnDialogVisible" title="销售退单" width="560px">
+    <el-dialog v-model="returnDialogVisible" title="销售退单" width="560px" :close-on-click-modal="!returnSubmitting" :close-on-press-escape="!returnSubmitting" :show-close="!returnSubmitting">
       <el-alert title="已归档订单将进入退单审批流程，审批通过后再执行退货入库。" type="warning" :closable="false" show-icon />
-      <el-form :model="returnForm" label-width="90px" class="return-form">
+      <el-form :model="returnForm" :disabled="returnSubmitting" label-width="90px" class="return-form">
         <el-form-item label="订单号">
           <span>{{ returnOrder?.order_no || '-' }}</span>
         </el-form-item>
@@ -570,12 +570,28 @@
             <el-radio label="pending">待处理</el-radio>
           </el-radio-group>
         </el-form-item>
+        <template v-if="returnForm.refundHandling !== 'no_refund'">
+          <el-form-item label="退款方式">
+            <el-radio-group v-model="returnForm.refundMethod">
+              <el-radio label="original">原路退回</el-radio>
+              <el-radio label="specified">指定账户</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item v-if="returnForm.refundMethod" :label="returnForm.refundMethod === 'original' ? '原支付截图' : '收款截图'">
+            <el-upload v-model:file-list="returnRefundFiles" :auto-upload="false" :disabled="returnSubmitting" accept="image/*" :limit="1">
+              <el-button>选择截图</el-button>
+            </el-upload>
+          </el-form-item>
+          <el-form-item v-if="returnForm.refundMethod === 'specified'" label="银行卡信息">
+            <el-input v-model="returnForm.refundBankInfo" type="textarea" placeholder="填写收款人、开户银行和账号，或上传收款截图" />
+          </el-form-item>
+        </template>
         <el-form-item label="处理备注">
           <el-input v-model="returnForm.refundRemark" maxlength="512" show-word-limit placeholder="可填写退款处理说明" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="returnDialogVisible = false">取消</el-button>
+        <el-button :disabled="returnSubmitting" @click="returnDialogVisible = false">取消</el-button>
         <el-button type="warning" :loading="returnSubmitting" @click="submitReturn">提交退单申请</el-button>
       </template>
     </el-dialog>
@@ -730,7 +746,8 @@ const remarkSaving = ref(false)
 const returnDialogVisible = ref(false)
 const returnSubmitting = ref(false)
 const returnOrder = ref(null)
-const returnForm = reactive({ reason: '', refundHandling: 'pending', refundRemark: '' })
+const returnForm = reactive({ reason: '', refundHandling: 'pending', refundRemark: '', refundMethod: '', refundBankInfo: '' })
+const returnRefundFiles = ref([])
 
 const canExportOrders = computed(() => isDistributorAccount() || hasRole(['manager', 'store_manager', 'store_admin']))
 const actionLabel = (action) => ({
@@ -1301,6 +1318,9 @@ const handleReturn = (row) => {
   returnForm.reason = ''
   returnForm.refundHandling = 'pending'
   returnForm.refundRemark = ''
+  returnForm.refundMethod = ''
+  returnForm.refundBankInfo = ''
+  returnRefundFiles.value = []
   returnDialogVisible.value = true
 }
 
@@ -1311,10 +1331,27 @@ const submitReturn = async () => {
   if (!reason) return ElMessage.warning('请输入退单原因')
   returnSubmitting.value = true
   try {
+    const refundChoice = returnForm.refundHandling === 'no_refund' ? 'no' : 'yes'
+    const refundMethod = refundChoice === 'yes' ? returnForm.refundMethod : ''
+    const refundProofUrls = []
+    const proofFile = refundMethod ? returnRefundFiles.value[0] : null
+    if (proofFile?.raw) {
+      if (!proofFile.refundProofUrl) {
+        const result = await api.uploadFile(proofFile.raw, 'sales-return')
+        const data = result.data || result
+        proofFile.refundProofUrl = data.fileId || data.url
+        if (!proofFile.refundProofUrl) throw new Error('退款凭证上传失败')
+      }
+      refundProofUrls.push(proofFile.refundProofUrl)
+    }
     const res = await api.submitSalesReturnRequest({
       orderId,
       reason,
       refundHandling: returnForm.refundHandling || 'pending',
+      refundChoice,
+      refundMethod,
+      refundProofUrls,
+      refundBankInfo: refundMethod === 'specified' ? returnForm.refundBankInfo.trim() : '',
       refundRemark: String(returnForm.refundRemark || '').trim()
     })
     if (res.code === 0) {

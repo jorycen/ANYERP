@@ -1092,6 +1092,7 @@ async function getExpenseList(ctx) {
   where.store_id = storeIds;
 
   if (expenseType) where[Op.and]=[...(where[Op.and]||[]),sequelize.literal(`(Expense.EXPENSE_TYPE=${sequelize.escape(String(expenseType))} OR EXISTS (SELECT 1 FROM JSON_TABLE(CASE WHEN JSON_VALID(Expense.EXPENSE_ITEMS_JSON) THEN Expense.EXPENSE_ITEMS_JSON ELSE '[]' END, '$[*]' COLUMNS (type_name VARCHAR(128) PATH '$.expenseType')) expense_types WHERE expense_types.type_name=${sequelize.escape(String(expenseType))}))`)];
+  if (ctx.query.reimbursementOnly === '1') where.payment_method = 'PERSONAL_ADVANCE';
   if (scope === 'my') where.applicant_staff_id = user.staffId || user.id || -1;
   if (status) {
     const statuses = status.split(',').map(s => s.trim());
@@ -1137,6 +1138,33 @@ async function getExpenseList(ctx) {
     row.setDataValue('can_withdraw', row.status === 'pending_approval' && row.source_type === 'expense' && isApplicant);
     row.setDataValue('can_edit_withdrawn', row.status === 'withdrawn' && row.source_type === 'expense' && canManageExpenseDraft(user, row));
   });
+  if (ctx.query.reimbursementOnly === '1') {
+    const payables = expenseIds.length ? await require('../../models').Payable.findAll({
+      where: { source_id: { [Op.in]: expenseIds }, source_type: 'reimbursement', status: { [Op.ne]: 'cancelled' } },
+      attributes: ['payable_id', 'source_id', 'total_amount', 'settled_amount', 'paid_amount', 'offset_amount'],
+      raw: true
+    }) : [];
+    const byExpense = new Map();
+    for (const payable of payables) {
+      const candidates = byExpense.get(payable.source_id) || [];
+      candidates.push(payable);
+      byExpense.set(payable.source_id, candidates);
+    }
+    const { roundAmount, getPayableRemaining } = require('./settlementAllocation');
+    for (const row of rows) {
+      const candidates = byExpense.get(row.expense_id) || [];
+      const payable = row.payable_id
+        ? candidates.find(item => item.payable_id === row.payable_id)
+        : candidates.length === 1 ? candidates[0] : null;
+      if (!payable) continue;
+      row.setDataValue('reimbursement_progress', {
+        settledAmount: roundAmount(payable.settled_amount),
+        paidAmount: roundAmount(payable.paid_amount),
+        unpaidSettledAmount: roundAmount(Number(payable.settled_amount) - Number(payable.paid_amount)),
+        remainingAmount: getPayableRemaining(payable.total_amount, payable.settled_amount, payable.offset_amount)
+      });
+    }
+  }
   if (expenseIds.length) {
     const allocationRows = await ExpensePerformanceAllocation.findAll({
       where: { expense_id: { [Op.in]: expenseIds }, status: { [Op.in]: ['pending_finance', 'pending_admin', 'approved'] } },
@@ -1173,6 +1201,11 @@ async function exportExpenseList(ctx) {
       费用发生方: item.expense_party || '',
       金额: Number(item.amount || 0),
       已结算金额: Number(item.settled_amount || 0),
+      ...(ctx.query.reimbursementOnly === '1' ? {
+        待结算金额: item.reimbursement_progress?.remainingAmount ?? '',
+        已结算待付金额: item.reimbursement_progress?.unpaidSettledAmount ?? '',
+        已付款金额: item.reimbursement_progress?.paidAmount ?? ''
+      } : {}),
       门店: item.Store?.name || item.store_name || '',
       制单人: item.create_user || item.applicant_name || '',
       发起人: item.submit_user || '',
@@ -1222,6 +1255,35 @@ async function getExpenseDetail(ctx) {
   data.expense_items = require('./expenseItems').display(record);
   data.attribution_details = parseExpenseDetails(data.attribution_details_json);
   data.profit_deduction = require('./expenseProfitDeduction').display(record);
+  if (record.payment_method === 'PERSONAL_ADVANCE') {
+    const { Payable, SettlementPaymentRecord } = require('../../models');
+    const payables = await Payable.findAll({
+      where: {
+        ...(record.payable_id ? { payable_id: record.payable_id } : {}),
+        source_type: 'reimbursement', source_id: record.expense_id, status: { [Op.ne]: 'cancelled' }
+      },
+      limit: 2
+    });
+    if (payables.length === 1) {
+      const [payable] = payables;
+      const { settlementMap } = await require('./settlementAllocation').getActiveSettlementState(payable.payable_id);
+      const settlements = [...(settlementMap?.values() || [])].filter(item => item.source_id === record.expense_id);
+      const ids = settlements.map(item => item.settlement_id);
+      const payments = ids.length ? await SettlementPaymentRecord.findAll({
+        where: { settlement_id: { [Op.in]: ids }, status: 'active' },
+        attributes: ['payment_id', 'settlement_id', 'amount', 'payment_time'],
+        order: [['payment_time', 'DESC']],
+        raw: true
+      }) : [];
+      data.reimbursement_settlements = settlements.map(item => ({
+        settlement_id: item.settlement_id,
+        settlement_no: item.settlement_no,
+        total_amount: item.total_amount,
+        status: item.status,
+        payments: payments.filter(payment => payment.settlement_id === item.settlement_id)
+      }));
+    }
+  }
   if (record.source_type === 'purchase' && record.source_id) {
     const request = await PurchaseRequest.findOne({
       where: { request_id: record.source_id },

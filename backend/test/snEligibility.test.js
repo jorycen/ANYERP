@@ -147,3 +147,43 @@ test('legacy executed rows with pending line status require concrete SN executio
     });
   }
 });
+const { assertPurchaseReentrySource, recordSnReentry } = require('../src/utils/snEligibility');
+
+test('repeat purchase requires an approved purchase and the matching receipt line', () => {
+  const input = {
+    sn: { product_id: 'P1', sn_code: 'S1' },
+    inbound: { inbound_id: 'I1', purchase_request_id: 'PR1' },
+    inboundItem: { inbound_id: 'I1', product_id: 'P1', purchase_request_item_id: 6 },
+    purchaseRequest: { request_id: 'PR1', request_no: 'PURCHASE-1', status: 'approved' },
+    purchaseItem: { item_id: 6, request_id: 'PR1', product_id: 'P1' }
+  };
+  const assert = require('node:assert/strict');
+  assert.doesNotThrow(() => assertPurchaseReentrySource(input));
+  assert.doesNotThrow(() => assertPurchaseReentrySource({
+    ...input, inbound: { inbound_id: 'I1', source_no: 'PURCHASE-1' }
+  }));
+  assert.throws(() => assertPurchaseReentrySource({ ...input, purchaseItem: null }), { status: 409 });
+  assert.throws(() => assertPurchaseReentrySource({
+    ...input, purchaseRequest: { ...input.purchaseRequest, status: 'draft' }
+  }), { status: 409 });
+  assert.throws(() => assertPurchaseReentrySource({
+    ...input, purchaseItem: { ...input.purchaseItem, request_id: 'PR2' }
+  }), { status: 409 });
+});
+
+test('repeat purchase cycle carries receipt evidence in the same transaction', async t => {
+  const assert = require('node:assert/strict');
+  const { SnLog } = require('../src/models');
+  const transaction = {};
+  const receipt = { purchaseId: 'PR1', purchaseNo: 'PURCHASE-1', receiptItemId: 5 };
+  const create = t.mock.method(SnLog, 'create', async (row, options) => {
+    assert.equal(row.action, 'stock_cycle_reentry');
+    assert.equal(JSON.parse(row.remark).receiptItemId, 5);
+    assert.equal(options.transaction, transaction);
+    assert.equal(options.foundationReceipt, receipt);
+  });
+  const sn = { sn_id: 'S1', sn_code: 'S1', product_id: 'P1' };
+  await recordSnReentry(sn, 'in_stock', { transaction, foundationReceipt: receipt });
+  await recordSnReentry(sn, 'sold', { transaction, document: 'IN1', foundationReceipt: receipt });
+  assert.equal(create.mock.callCount(), 1);
+});

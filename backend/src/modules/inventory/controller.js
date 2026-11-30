@@ -4,7 +4,7 @@ const { requireInboundPn } = require('../../utils/inboundPn');
 const productSearch = require('../../utils/productSearch');
 const receiptProgress = require('./receiptProgress');
 const {supplierReturnEligibility}=require('./supplierReturnEligibility');
-const { assertSnEligible, isSpecialWarehouse, recordSnReentry } = require('../../utils/snEligibility');
+const { assertSnEligible, assertPurchaseReentrySource, isSpecialWarehouse, recordSnReentry } = require('../../utils/snEligibility');
 const { normalizeSnCode } = require('../../utils/snCode');
 /**
  * 库房管理控制器
@@ -4023,7 +4023,9 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
     if (invalidDeferredItemId) fail(400, '暂缓入库商品不属于当前入库单');
     const purchaseRequest = inbound.purchase_request_id
       ? await PurchaseRequest.findByPk(inbound.purchase_request_id, { transaction: t, lock: t.LOCK.UPDATE })
-      : null;
+      : isPurchaseInbound && inbound.source_no
+        ? await PurchaseRequest.findOne({ where: { request_no: inbound.source_no }, transaction: t, lock: t.LOCK.UPDATE })
+        : null;
     const salesReturnRequest = isSalesReturnInbound && inbound.source_no
       ? await SalesReturnRequest.findOne({
           where: { return_no: inbound.source_no },
@@ -4280,6 +4282,9 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
           fail(400, `SN码 [${snCode}] 当前状态为${existingSn.status || '未知'}，不允许重复入库`);
         }
         if (existingSn) {
+          if (isPurchaseInbound) {
+            assertPurchaseReentrySource({ sn: existingSn, inbound, inboundItem: dbItem, purchaseRequest, purchaseItem: receiptPurchaseItem });
+          }
           const reentryTarget = await Location.findByPk(locationId, { transaction: t });
           if (!reentryTarget || reentryTarget.type !== inventoryType) fail(409, '入库目标库位与仓位类型不一致，请刷新后重试');
           await assertSnEligible(existingSn, { transaction: t, movement: true, reentry: true, targetLocation: reentryTarget, targetStoreId: inbound.store_id });
