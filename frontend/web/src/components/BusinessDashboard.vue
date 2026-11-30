@@ -301,6 +301,9 @@
           <el-table-column label="每单毛利" width="105" align="right"><template #default="{ row }">{{ employeeAverageProfit(row) }}</template></el-table-column>
           <el-table-column label="任务完成率" width="105" align="right"><template #default>不可用</template></el-table-column>
           <el-table-column label="操作" width="68"><template #default="{ row }"><el-button link type="primary" @click="focusEmployee(row)">查看</el-button></template></el-table-column>
+          <el-table-column label="分类" width="92">
+            <template #default="{ row }"><el-button link type="primary" @click="openSalesCategories(row, 'employee')">分类销量</el-button></template>
+          </el-table-column>
         </el-table>
       </DashboardPanel>
       <div class="employee-analysis-side">
@@ -347,19 +350,8 @@
           </el-table-column>
           <el-table-column prop="salesAmount" sortable label="销售额" min-width="130" align="right"><template #default="{ row }">{{ formatCurrency(row.salesAmount) }}</template></el-table-column>
           <el-table-column v-if="dashboard.meta.canViewProfit" prop="grossProfit" sortable label="销售毛利" min-width="130" align="right"><template #default="{ row }">{{ formatCurrency(row.grossProfit) }}</template></el-table-column>
-          <el-table-column v-for="device in storeDeviceColumns" :key="device.key" :label="device.label" :width="device.width" align="right">
-            <template #default="{ row }">
-              <el-tooltip placement="top" effect="light" :show-after="250">
-                <template #content>
-                  <div class="store-ranking-tooltip">
-                    <strong>{{ device.label }}四级分类</strong>
-                    <span v-for="item in storeDeviceCategories(row, device.key)" :key="item.name">{{ item.name }}：{{ formatNumber(item.quantity) }} 台</span>
-                    <span v-if="!storeDeviceCategories(row, device.key).length">分类明细暂不可用</span>
-                  </div>
-                </template>
-                <span class="store-device-quantity">{{ formatNumber(row[device.key]) }}</span>
-              </el-tooltip>
-            </template>
+          <el-table-column label="分类" width="104">
+            <template #default="{ row }"><el-button link type="primary" @click="openSalesCategories(row, 'store')">分类销量</el-button></template>
           </el-table-column>
         </el-table>
       </DashboardPanel>
@@ -466,6 +458,16 @@
         </el-table>
       </DashboardPanel>
     </section>
+    <el-dialog v-model="salesCategoriesVisible" :title="salesCategoriesTitle" width="min(640px, 92vw)">
+      <el-empty v-if="!dashboard.salesQuantityDetails" description="分类销量暂不可用" />
+      <el-empty v-else-if="!salesCategoryRows.length" description="当前筛选范围暂无分类销量" />
+      <el-table v-else :data="dashboard.salesQuantityDetails.columns" size="small" max-height="450">
+        <el-table-column prop="label" label="销售分类" min-width="150" />
+        <el-table-column v-for="row in salesCategoryRows" :key="row.rowKey" :label="row.storeName" min-width="105" align="right">
+          <template #default="{ row: column }">{{ row.counts[column.key] }} {{ column.unit }}</template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
@@ -593,12 +595,7 @@ const employeeTrendRef = ref(null)
 const employeeContributionRef = ref(null)
 const inventoryAgeRef = ref(null)
 const quickRange = ref('week')
-const storeDeviceColumns = [
-  { key: 'laptopQuantity', label: '笔记本', width: 72 },
-  { key: 'phoneQuantity', label: '手机', width: 58 },
-  { key: 'tabletQuantity', label: '平板', width: 58 },
-  { key: 'desktopQuantity', label: '台机', width: 58 }
-]
+
 const activeDimension = ref('overall')
 const charts = new Map()
 
@@ -616,6 +613,25 @@ const filters = reactive({ regionId: '', storeId: '', employeeId: '', productLin
 let focusOverviewSequence = 0
 const dateRange = ref(currentWeekRange())
 const dashboard = reactive(emptyDashboard())
+const salesCategoriesVisible = ref(false)
+const salesCategorySelection = ref(null)
+const salesCategoriesTitle = computed(() => `${salesCategorySelection.value?.name || ''} · 分类净销量`)
+const salesCategoryRows = computed(() => {
+  const selection = salesCategorySelection.value
+  const details = dashboard.salesQuantityDetails
+  if (!selection || !details) return []
+  const rows = selection.dimension === 'store' ? details.byStore : details.byEmployee
+  const identity = selection.dimension === 'store' ? 'storeId' : 'staffId'
+  return rows.filter(row => String(row[identity]) === selection.id)
+})
+
+function openSalesCategories(row, dimension) {
+  salesCategorySelection.value = dimension === 'store'
+    ? { dimension, id: String(row.storeId), name: row.storeName }
+    : { dimension, id: String(row.staffId), name: row.employeeName }
+  salesCategoriesVisible.value = true
+}
+
 const customerSourceDimension = ref('store')
 const customerSourceDimensionLabel = computed(() => ({ company: '公司', store: '门店', employee: '员工' }[customerSourceDimension.value] || '公司'))
 const customerSourceMetric = ref('salesAmount')
@@ -1177,9 +1193,7 @@ function formatCurrency(value) {
   return `¥ ${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(Number(value || 0))}`
 }
 
-function storeDeviceCategories(row, key) {
-  return row?.categoryBreakdown?.[key] || []
-}
+
 
 function formatMetric(card) {
   if (card.type === 'currency') return formatCurrency(card.value)
