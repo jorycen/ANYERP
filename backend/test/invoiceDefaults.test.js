@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { corporateInvoiceDefaults: defaults } = require('../src/modules/sales/invoiceDefaults');
+const { corporateInvoiceDefaults: defaults, salesInvoiceDefaults } = require('../src/modules/sales/invoiceDefaults');
 
 test('corporate invoice defaults include only corporate transfers, summing cents across split payments', () => {
   assert.deepEqual(defaults({ payments: [
@@ -19,4 +19,23 @@ test('existing national subsidy invoice requirements take priority', () => {
   assert.equal(defaults({ payments, subsidyStatus: '国补' }).applies, false);
   assert.equal(defaults({ payments, nationalSubsidy: 100 }).applies, false);
   assert.equal(defaults({ payments: [...payments, { type: '国补POS', amount: 100 }] }).applies, false);
+});
+
+test('national subsidy defaults to pre-subsidy sale after other discounts', () => {
+  assert.deepEqual(salesInvoiceDefaults({
+    totalAmount: 5000, nationalSubsidy: 500, discountAmount: 100, educationSubsidy: 100,
+    payments: [{ method: '国补OMO', amount: 3500 }, { method: '商场优惠券', amount: 200 },
+      { method: '教育补贴', amount: 100 }, { method: '对公转账', amount: 600 }]
+  }), { applies: true, invoiceStatus: '开普票', invoiceAmount: '4600.00' });
+});
+
+test('coupon amounts reduce the default and trade-in credit stays in the sale value', () => {
+  assert.deepEqual(salesInvoiceDefaults({
+    totalAmount: 5000, payments: [{ method: '联想优惠券', amount: 300 },
+      { method: '集团商场300抵500', couponGroup: '商场优惠券', amount: 500 },
+      { method: '二手回收抵扣', amount: 800 }]
+  }), { applies: true, invoiceAmount: '4200.00' });
+  assert.equal(salesInvoiceDefaults({
+    totalAmount: 5000, payments: [{ method: '旧机回收抵扣', amount: 800 }]
+  }).invoiceAmount, '5000.00');
 });

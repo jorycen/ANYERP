@@ -169,7 +169,7 @@
           </el-col>
           <el-col :span="8">
             <el-form-item label="发票类型">
-              <el-select v-model="orderForm.invoiceStatus" placeholder="请选择" @change="markInvoiceManual">
+              <el-select v-model="orderForm.invoiceStatus" placeholder="请选择" @change="markInvoiceStatusManual">
                 <el-option label="不开票" value="不开票" />
                 <el-option label="普通发票" value="普通发票" />
                 <el-option label="增值税发票" value="增值税发票" />
@@ -926,27 +926,39 @@ watch(() => route.query.orderId, () => {
 
 let invoiceDefaultRevision = 0
 let invoiceDefaultManual = false
+let invoiceStatusManual = false
 let corporateInvoiceAuto = false
+let invoiceAmountAuto = false
+const markInvoiceStatusManual = () => { invoiceStatusManual = true; corporateInvoiceAuto = false }
 const markInvoiceManual = () => { invoiceDefaultManual = true; invoiceDefaultRevision += 1 }
 const syncCorporateInvoiceDefaults = async () => {
   const revision = ++invoiceDefaultRevision
   if (orderForm.orderId || invoiceDefaultManual || !dialogVisible.value) return true
-  if (!selectedPayments.value.includes('对公转账') && !corporateInvoiceAuto) return true
   try {
     const res = await api.getSalesInvoiceDefaults({
-      payments: selectedPayments.value.map(method => ({ method, amount: paymentAmounts[method] })),
+      payments: selectedPayments.value.map(method => ({ method, amount: paymentAmounts[method], couponGroup: couponGroup(method) })),
+      totalAmount: totalAmount.value,
+      discountAmount: orderForm.discountAmount,
+      educationSubsidy: educationSubsidyTotal.value,
       nationalSubsidy: orderForm.nationalSubsidy
     })
     if (revision !== invoiceDefaultRevision || invoiceDefaultManual) return true
     if (res.code !== 0) throw new Error(res.message || '获取开票默认信息失败')
     if (res.data.applies) {
-      corporateInvoiceAuto = true
-      orderForm.invoiceStatus = res.data.invoiceStatus
+      if (res.data.invoiceStatus && (!invoiceStatusManual || res.data.invoiceStatus === '开普票')) {
+        corporateInvoiceAuto = true
+        orderForm.invoiceStatus = res.data.invoiceStatus
+      } else if (corporateInvoiceAuto) {
+        corporateInvoiceAuto = false
+        orderForm.invoiceStatus = '不开票'
+      }
+      invoiceAmountAuto = true
       orderForm.invoiceAmount = res.data.invoiceAmount
-    } else if (corporateInvoiceAuto) {
+    } else {
+      if (corporateInvoiceAuto) orderForm.invoiceStatus = '不开票'
+      if (invoiceAmountAuto) orderForm.invoiceAmount = ''
       corporateInvoiceAuto = false
-      orderForm.invoiceStatus = '不开票'
-      orderForm.invoiceAmount = ''
+      invoiceAmountAuto = false
     }
     return true
   } catch (error) {
@@ -954,8 +966,8 @@ const syncCorporateInvoiceDefaults = async () => {
     return false
   }
 }
-watch(() => [selectedPayments.value.map(method => [method, paymentAmounts[method]]), orderForm.nationalSubsidy], () => {
-  if (dialogVisible.value && !orderForm.orderId && (selectedPayments.value.includes('对公转账') || corporateInvoiceAuto)) syncCorporateInvoiceDefaults()
+watch(() => [selectedPayments.value.map(method => [method, paymentAmounts[method]]), orderForm.nationalSubsidy, orderForm.discountAmount, educationSubsidyTotal.value, totalAmount.value], () => {
+  if (dialogVisible.value && !orderForm.orderId) syncCorporateInvoiceDefaults()
 }, { deep: true })
 
 watch(selectedPayments, (payments) => {
@@ -1551,7 +1563,9 @@ const resetForm = () => {
   orderForm.customerSourceL2 = ''
   invoiceDefaultRevision += 1
   invoiceDefaultManual = false
+  invoiceStatusManual = false
   corporateInvoiceAuto = false
+  invoiceAmountAuto = false
   orderForm.invoiceStatus = '不开票'
   orderForm.invoiceAmount = ''
   orderForm.invoiceInfo = ''
