@@ -58,32 +58,40 @@ function snapshotPatch(snapshot, itemId, unitPrice, adjustmentId = null, invoice
     ...item, unitPricing: unitPrice, pricingAmount: money(unitPrice * Number(item.quantity)),
     source: 'approved_settlement_price_correction', correctionId: adjustmentId
   } : item);
-  const calculate = (productPricingDetails, invoiceAmount = snapshot.invoice_amount) => {
+  const calculate = (productPricingDetails, invoiceAmount, invoiceStatus, frozenVatAmount) => {
     const supplements = json(snapshot.supplement_details, []);
     return GP.calculateGrossProfitValues({ receivableAmount: snapshot.receivable_amount, formulaVersion: snapshot.formula_version,
       paymentDetails: json(snapshot.payment_fee_details, []), productPricingDetails,
       supplementDetails: supplements.filter(item => item.source !== 'freight_cost'),
       freightCostDetails: supplements.filter(item => item.source === 'freight_cost'),
-      invoiceAmount, ...((invoiceInput || originalInvoiceStatus !== undefined) ? { invoiceStatus: invoiceInput ? invoiceInput.invoiceStatus : originalInvoiceStatus } : {}) });
+      invoiceAmount, invoiceStatus, frozenVatAmount });
   };
   if (!GP.CURRENT_FORMULA_VERSIONS.includes(snapshot.formula_version) || snapshot.snapshot_status !== 'final' || !GP.pricingCompleteness(lines).pricingComplete) fail('原订单须有完整的现行归档毛利快照，请先核实历史口径');
-  const original = invoiceInput ? GP.calculateGrossProfitValues({receivableAmount:snapshot.receivable_amount,formulaVersion:snapshot.formula_version,
-    paymentDetails:json(snapshot.payment_fee_details,[]),productPricingDetails:lines,
-    supplementDetails:json(snapshot.supplement_details,[]).filter(x=>x.source!=='freight_cost'),
-    freightCostDetails:json(snapshot.supplement_details,[]).filter(x=>x.source==='freight_cost'),
-    invoiceAmount:snapshot.invoice_amount,invoiceStatus:originalInvoiceStatus ?? invoiceInput.invoiceStatus}) : calculate(lines);
-  // A correction cannot silently upgrade formulas, tax rates or other archived inputs.
+  const beforeStatus = originalInvoiceStatus ?? invoiceInput?.invoiceStatus;
+  const original = calculate(lines, snapshot.invoice_amount, beforeStatus);
+  const increasingIssuedInvoice = invoiceInput && !historicalTax
+    && ISSUED_INVOICE_TYPES.has(beforeStatus) && invoiceInput.invoiceAmount > Number(snapshot.invoice_amount);
+  const preserveHistoricalTax = increasingIssuedInvoice
+    && (original.vatAmount !== money(snapshot.vat_amount) || original.vatTaxableAmount !== money(snapshot.vat_taxable_amount));
   const comparisons = { gross_profit_amount: 'grossProfitAmount', payment_fee_amount: 'paymentFeeAmount',
     product_pricing_amount: 'productPricingAmount', vat_amount: 'vatAmount', vat_taxable_amount: 'vatTaxableAmount',
     supplement_amount: 'supplementAmount', freight_cost_amount: 'freightCostAmount' };
-  if (historicalTax) {
+  let baseline = original;
+  if (historicalTax || preserveHistoricalTax) {
     delete comparisons.vat_amount;
     delete comparisons.vat_taxable_amount;
-    // Restore the archived tax deduction when checking the other profit inputs.
-    original.grossProfitAmount = money(original.grossProfitAmount + original.vatAmount - Number(snapshot.vat_amount));
+    baseline = calculate(lines, snapshot.invoice_amount, beforeStatus, Number(snapshot.vat_amount));
   }
-  if (Object.entries(comparisons).some(([stored, computed]) => money(original[computed]) !== money(snapshot[stored]))) fail('归档计算依据与现行公式不一致，请先核实原单，不能借业务纠错改写其他口径');
-  const values = calculate(next, invoiceInput ? invoiceInput.invoiceAmount : snapshot.invoice_amount);
+  if (Object.entries(comparisons).some(([stored, computed]) => money(baseline[computed]) !== money(snapshot[stored]))) fail('归档计算依据与现行公式不一致，请先核实原单，不能借业务纠错改写其他口径');
+  const nextAmount = invoiceInput ? invoiceInput.invoiceAmount : snapshot.invoice_amount;
+  const nextStatus = invoiceInput?.invoiceStatus ?? beforeStatus;
+  let values = calculate(next, nextAmount, nextStatus);
+  if (preserveHistoricalTax) {
+    const effectiveVat = money(Number(snapshot.vat_amount) + values.vatAmount - original.vatAmount);
+    const effectiveTaxable = money(Number(snapshot.vat_taxable_amount) + values.vatTaxableAmount - original.vatTaxableAmount);
+    values = calculate(next, nextAmount, nextStatus, effectiveVat);
+    values.vatTaxableAmount = effectiveTaxable;
+  }
   if (invoiceInput) return { invoice_amount: values.invoiceAmount, vat_taxable_amount: values.vatTaxableAmount,
     vat_amount: values.vatAmount, gross_profit_amount: values.grossProfitAmount };
   return { product_pricing_details: values.productPricingDetails, product_pricing_amount: values.productPricingAmount,

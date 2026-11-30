@@ -206,6 +206,7 @@ function calculateGrossProfitValues({
   freightCostDetails = [],
   invoiceAmount = 0,
   invoiceStatus = '',
+  frozenVatAmount,
   externalAdjustmentEligible = false,
   formulaVersion = FORMULA_VERSION
 } = {}) {
@@ -277,7 +278,7 @@ function calculateGrossProfitValues({
   const vatTaxableAmount = purchaseVat ? purchaseVat.taxableAmount : invoiceNotRequired
     ? 0
     : roundMoney(Math.max(0, normalizedInvoiceAmount - productPricingAmount));
-  const vatAmount = purchaseVat ? purchaseVat.amount : roundMoney(vatTaxableAmount * VAT_RATE);
+  const vatAmount = frozenVatAmount ?? (purchaseVat ? purchaseVat.amount : roundMoney(vatTaxableAmount * VAT_RATE));
   const supplementAmount = roundMoney(normalizedSupplements.reduce((sum, item) => sum + item.signedAmount, 0));
   const freightCostAmount = roundMoney(normalizedFreightCosts.reduce((sum, item) => sum + item.amount, 0));
   const grossProfitBeforeExternalAdjustment = roundMoney(

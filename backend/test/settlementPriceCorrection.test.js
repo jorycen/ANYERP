@@ -536,6 +536,10 @@ test('historical tax posts only the tax difference, without modifying the sale o
   t.mock.method(M.ExpenseAccountingPeriod, 'findOne', async () => null);
   const input = C.validate({ adjustmentType: C.HISTORICAL_TAX_TYPE });
   const ctx = context();
+  const increase = await C.select(ctx, 'O', C.validate({ adjustmentType: C.INVOICE_TYPE, invoiceAmount: 6100 }));
+  assert.equal(increase.result.vatBefore, 0);
+  assert.equal(increase.result.vatAfter, 13);
+  assert.equal(increase.result.salesDelta, -13);
   const preview = await C.select(ctx, 'O', input);
   assert.ok(preview.result.salesDelta < 0);
   assert.equal(preview.result.salesDelta, -preview.result.vatAfter);
