@@ -568,6 +568,7 @@ class DashboardService {
       productLineRows,
       productCategoryRows,
       employeeOrderRows,
+      salesQuantityDetails,
       approvedAdjustments,
       inventory
     ] = await Promise.all([
@@ -581,6 +582,9 @@ class DashboardService {
       this.dataSource.getProductLineRows(filters, ranges.current),
       this.dataSource.getProductCategoryRows(filters, ranges.current),
       this.dataSource.getEmployeeOrderRows(filters, ranges.current),
+      query.includeSalesQuantities === '1'
+        ? this.dataSource.getSalesQuantityDetails(selfOnly && !filters.employeeId ? { ...filters, storeIds: [] } : filters, ranges.current)
+        : null,
       this.dataSource.getApprovedAdjustments(filters, ranges.current),
       recordDatabaseStage('inventory', () => this.dataSource.getInventory({ ...filters, includeStoreAmounts: query.overallMetrics === '1' }))
     ]);
@@ -722,6 +726,7 @@ class DashboardService {
       productCategoryAnalysis: buildProductCategoryTree(productCategoryRows),
       productAnalysis,
       productQuantities,
+      salesQuantityDetails,
       inventory: inventoryView
     };
   }

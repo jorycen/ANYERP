@@ -450,6 +450,47 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
     return result.rows.sort((a, b) => b.salesAmount - a.salesAmount);
   }
 
+  async getSalesQuantityDetails(filters, range) {
+    if (!filters.storeIds.length) return require('./dashboardSalesQuantities').summarize([]);
+    const scope = { ...filters, archiveScope: 'archived', employeeId: '' };
+    const sales = buildSalesWhere(scope, range, { performance: true });
+    const returns = buildSalesWhere(scope, range, { performance: true, dateSql: 'rgp.eventTime' });
+    const primary = filters.employeeId ? ' AND CAST(o.CREATE_STAFF_ID AS CHAR) = :primaryStaffId' : '';
+    const join = `
+      LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = oi.PRODUCT_ID
+      LEFT JOIN T_STORE s ON s.STORE_ID = o.STORE_ID
+      LEFT JOIN T_STAFF st ON st.STAFF_ID = o.CREATE_STAFF_ID
+      LEFT JOIN T_ORDER_GROSS_PROFIT gp ON gp.ORDER_ID = o.ORDER_ID AND gp.SNAPSHOT_STATUS = 'final'
+      LEFT JOIN JSON_TABLE(COALESCE(gp.PRODUCT_PRICING_DETAILS, JSON_ARRAY()), '$[*]' COLUMNS (
+        itemId BIGINT PATH '$.itemId',
+        externalAdjustmentEligible VARCHAR(8) PATH '$.externalAdjustmentEligible',
+        costModeSnapshot VARCHAR(32) PATH '$.costModeSnapshot',
+        isCompanyPriced VARCHAR(8) PATH '$.isCompanyPriced',
+        grossProfitUpliftAmount DECIMAL(12,2) PATH '$.grossProfitUpliftAmount'
+      )) price ON price.itemId = oi.ITEM_ID`;
+    const columns = `o.STORE_ID AS storeId, s.NAME AS storeName, o.CREATE_STAFF_ID AS staffId,
+      COALESCE(st.NAME, o.CREATE_USER) AS employeeName, p.CATEGORY AS category, p.SERIES AS series,
+      oi.PRODUCT_NAME AS productName, oi.PN_CODE AS pnCode, price.externalAdjustmentEligible,
+      price.costModeSnapshot, price.isCompanyPriced, price.grossProfitUpliftAmount`;
+    const rows = await this.query(`
+      SELECT ${columns}, oi.QUANTITY AS quantity
+        FROM T_ORDER o INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
+        ${join}
+       WHERE ${sales.sql}${primary}
+      UNION ALL
+      SELECT ${columns}, -ABS(ri.QUANTITY) AS quantity
+        FROM T_SALES_RETURN_REQUEST_ITEM ri
+        INNER JOIN T_SALES_RETURN_REQUEST r ON r.RETURN_ID = ri.RETURN_ID AND r.STATUS = 'completed'
+        INNER JOIN (SELECT RETURN_ID, MIN(CREATE_TIME) AS eventTime FROM T_SALES_RETURN_GROSS_PROFIT GROUP BY RETURN_ID) rgp
+          ON rgp.RETURN_ID = ri.RETURN_ID
+        INNER JOIN T_ORDER o ON o.ORDER_ID = r.ORDER_ID
+        INNER JOIN T_ORDER_ITEM oi ON oi.ITEM_ID = ri.ORDER_ITEM_ID AND oi.ORDER_ID = o.ORDER_ID
+        ${join}
+       WHERE ${returns.sql.replace('o.ORDER_STATUS IN (:archivedStatuses)', '1 = 1')}${primary}`,
+      { ...sales.replacements, ...(filters.employeeId ? { primaryStaffId: String(filters.employeeId) } : {}) });
+    return require('./dashboardSalesQuantities').summarize(rows);
+  }
+
   async getStoreProductTypeQuantities(filters, range) {
     const where = buildSalesWhere(filters, range);
     const factor = allocationSql(filters);

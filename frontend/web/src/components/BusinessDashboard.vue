@@ -278,6 +278,17 @@
       </DashboardPanel>
     </section>
 
+    <DashboardPanel v-if="['store', 'employee'].includes(activeDimension) && dashboard.salesQuantityDetails" title="商品净销量">
+      <el-table :data="activeDimension === 'store' ? dashboard.salesQuantityDetails.byStore : dashboard.salesQuantityDetails.byEmployee" size="small" max-height="420" empty-text="该期间暂无商品销量">
+        <el-table-column prop="storeName" label="门店" fixed min-width="150" />
+        <el-table-column v-if="activeDimension === 'employee'" prop="employeeName" label="主销售人" fixed min-width="115" />
+        <el-table-column v-for="column in dashboard.salesQuantityDetails.columns" :key="column.key"
+          :label="`${column.label}（${column.unit}）`" min-width="145" align="right">
+          <template #default="{ row }">{{ row.counts[column.key] }}</template>
+        </el-table-column>
+      </el-table>
+    </DashboardPanel>
+
     <section v-if="activeDimension === 'employee'" class="employee-analysis-layout">
       <DashboardPanel title="员工销售业绩排名（按经营毛利排序）">
         <el-table :data="dashboard.employeeRanking" size="small" height="420" empty-text="暂无员工经营数据">
@@ -655,6 +666,7 @@ function emptyDashboard() {
     kpis: null,
     trend: [],
     storeRanking: [],
+    salesQuantityDetails: null,
     employeeRanking: [],
     employeePerformanceDetails: [],
     productLineAnalysis: [],
@@ -855,6 +867,7 @@ async function loadOverview() {
       granularity: filters.granularity,
       overallMetrics: ['overall', 'store'].includes(activeDimension.value) ? '1' : undefined,
       storeSort: storeRankingSort.value,
+      includeSalesQuantities: ['store', 'employee'].includes(activeDimension.value) ? '1' : undefined,
     }
     const res = await api.getDashboardOverview(params)
     if(sequence!==focusOverviewSequence)return

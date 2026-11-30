@@ -1,0 +1,29 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { summarize } = require('../src/modules/report/dashboardSalesQuantities');
+
+test('net quantities count primary sales by store and classify independent laptop dimensions', () => {
+  const order = { storeId: 'S', staffId: 1, quantity: 1 };
+  const laptop = { ...order, category: '笔记本', series: 'YOGA', costModeSnapshot: 'PURCHASE_PRICE', externalAdjustmentEligible: 'true' };
+  const data = summarize([
+    { ...laptop, quantity: 2 }, { ...laptop, quantity: -1 },
+    { ...order, category: '笔记本', series: '拯救者', costModeSnapshot: 'COMPANY_PRICE' },
+    { ...order, category: '笔记本', productName: '智惠三年 Care卡' },
+    { ...order, category: '笔记本' },
+    { ...order, category: '台式机', series: '拯救者' },
+    { ...order, staffId: 2, category: '手机', productName: 'moto g34' },
+    { ...order, staffId: 2, category: '手机', productName: '拯救者Y70' },
+    { ...order, staffId: 2, category: '手机', productName: 'moto razr' },
+    { ...order, category: '平板', series: '小新' },
+    { ...order, productName: '维修-配件更换' },
+    { ...order, productName: '联想 服务 技术维修' }
+  ]);
+  const c = data.byStore[0].counts;
+  assert.equal(c.laptop, 3);
+  assert.equal(c.laptop, c.owned + c.external + c.unknown);
+  assert.equal(c.laptop, c.laptopLegion + c.laptopYoga + c.laptopOther);
+  assert.deepEqual([c.owned, c.external, c.unknown, c.care, c.replacement, c.repair], [1, 1, 1, 1, 1, 1]);
+  assert.deepEqual([c.phoneG, c.phoneY, c.razr, c.xiaoxin], [1, 1, 1, 1]);
+  assert.equal(data.byEmployee.find(row => row.staffId === '1').counts.phone, 0);
+  assert.equal(data.byEmployee.find(row => row.staffId === '2').counts.phone, 3);
+});

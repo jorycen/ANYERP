@@ -1218,6 +1218,7 @@ module.exports = {
   VAT_RATE,
   roundMoney,
   isExternalAdjustmentEligibleProduct,
+  isExternalAdjustmentEligibleLine,
   calculateNationalSubsidyCustomerReceiptAmount,
   normalizeMethodName,
   isPolicySubsidyReceivable,
