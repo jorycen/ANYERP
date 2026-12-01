@@ -10,6 +10,21 @@ const columns = [
   ['care', 'Care 卡', '张'], ['replacement', '维修-配件更换', '项'], ['repair', '联想 服务 技术维修', '项']
 ].map(([key, label, unit]) => ({ key, label, unit }));
 
+const groups = [
+  { key: 'laptop', label: '笔记本', sections: [
+    { label: '库存来源', keys: ['owned', 'external', 'unknown'] },
+    { label: '产品系列', keys: ['laptopLegion', 'laptopYoga', 'laptopOther'] }
+  ] },
+  { key: 'phone', label: '手机', sections: [
+    { label: '产品系列', keys: ['razr', 'phoneY', 'phoneG', 'phoneOther'] }
+  ] },
+  { key: 'tablet', label: '平板', sections: [
+    { label: '产品系列', keys: ['tabletLegion', 'xiaoxin', 'tabletYoga', 'tabletOther'] }
+  ] }
+];
+const denominatorByKey = new Map(groups.flatMap(group =>
+  group.sections.flatMap(section => section.keys.map(key => [key, group.key]))));
+
 function classify(row) {
   const name = String(row.productName || '').trim();
   const root = String(row.category || '').split('/')[0].trim().toLowerCase();
@@ -41,7 +56,7 @@ function classify(row) {
   return [];
 }
 
-function summarize(events) {
+function summarize(events, sortKey, sortOrder) {
   const stores = new Map();
   const staff = new Map();
   const add = (map, key, identity, keys, quantity) => {
@@ -60,9 +75,35 @@ function summarize(events) {
     add(stores, storeId, { rowKey: storeId, storeId, storeName }, keys, quantity);
     add(staff, `${storeId}:${staffId}`, { rowKey: `${storeId}:${staffId}`, storeId, storeName, staffId, employeeName }, keys, quantity);
   }
-  const sorted = map => [...map.values()].sort((a, b) => a.storeName.localeCompare(b.storeName, 'zh-CN')
-    || (a.employeeName || '').localeCompare(b.employeeName || '', 'zh-CN'));
-  return { columns, byStore: sorted(stores), byEmployee: sorted(staff) };
+  const sorted = map => {
+    const rows = [...map.values()];
+    for (const row of rows) {
+      row.percentages = Object.fromEntries([...denominatorByKey].map(([key, totalKey]) => [
+        key, row.counts[totalKey] > 0 ? Math.trunc(100 * row.counts[key] / row.counts[totalKey]) : null
+      ]));
+    }
+    const canSort = columns.some(column => column.key === sortKey) && ['ascending', 'descending'].includes(sortOrder);
+    const direction = sortOrder === 'ascending' ? 1 : -1;
+    const totalKey = denominatorByKey.get(sortKey);
+    return rows.sort((a, b) => {
+      if (canSort) {
+        const countDifference = a.counts[sortKey] - b.counts[sortKey];
+        if (totalKey) {
+          const aTotal = a.counts[totalKey];
+          const bTotal = b.counts[totalKey];
+          if ((aTotal > 0) !== (bTotal > 0)) return aTotal > 0 ? -1 : 1;
+          if (aTotal > 0) {
+            const difference = a.counts[sortKey] * bTotal - b.counts[sortKey] * aTotal;
+            if (difference) return difference * direction;
+          }
+        }
+        if (countDifference) return countDifference * direction;
+      }
+      return a.storeName.localeCompare(b.storeName, 'zh-CN')
+        || (a.employeeName || '').localeCompare(b.employeeName || '', 'zh-CN');
+    });
+  };
+  return { columns, groups, byStore: sorted(stores), byEmployee: sorted(staff) };
 }
 
 module.exports = { summarize };

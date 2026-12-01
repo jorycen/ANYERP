@@ -488,7 +488,7 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
         ${join}
        WHERE ${returns.sql.replace('o.ORDER_STATUS IN (:archivedStatuses)', '1 = 1')}${primary}`,
       { ...sales.replacements, ...(filters.employeeId ? { primaryStaffId: String(filters.employeeId) } : {}) });
-    return require('./dashboardSalesQuantities').summarize(rows);
+    return require('./dashboardSalesQuantities').summarize(rows, filters.salesQuantitySort, filters.salesQuantityOrder);
   }
 
   async getStoreProductTypeQuantities(filters, range) {

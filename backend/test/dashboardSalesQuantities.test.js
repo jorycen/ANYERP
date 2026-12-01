@@ -27,3 +27,20 @@ test('net quantities count primary sales by store and classify independent lapto
   assert.equal(data.byEmployee.find(row => row.staffId === '1').counts.phone, 0);
   assert.equal(data.byEmployee.find(row => row.staffId === '2').counts.phone, 3);
 });
+
+test('category shares truncate decimals and sorting uses the raw ratio', () => {
+  const owned = { category: '笔记本', costModeSnapshot: 'COMPANY_PRICE' };
+  const external = { category: '笔记本', costModeSnapshot: 'PURCHASE_PRICE', externalAdjustmentEligible: true };
+  const events = [
+    { ...owned, storeId: 'A', staffId: 1, quantity: 17 },
+    { ...external, storeId: 'A', staffId: 1, quantity: 6 },
+    { ...owned, storeId: 'B', staffId: 2, quantity: 73 },
+    { ...external, storeId: 'B', staffId: 2, quantity: 27 },
+    { ...owned, storeId: 'C', staffId: 3, quantity: -1 }
+  ];
+  const result = summarize(events, 'owned', 'descending');
+  assert.deepEqual(result.byStore.map(row => row.storeId), ['A', 'B', 'C']);
+  assert.deepEqual(result.byEmployee.map(row => row.percentages.owned), [73, 73, null]);
+  assert.deepEqual(summarize(events, 'owned', 'ascending').byStore.map(row => row.storeId), ['B', 'A', 'C']);
+  assert.equal(summarize(events, 'laptop', 'descending').byStore[0].storeId, 'B');
+});

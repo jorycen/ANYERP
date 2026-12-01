@@ -279,14 +279,27 @@
     </section>
 
     <DashboardPanel v-if="['store', 'employee'].includes(activeDimension) && dashboard.salesQuantityDetails" title="商品净销量">
-      <el-table :data="activeDimension === 'store' ? dashboard.salesQuantityDetails.byStore : dashboard.salesQuantityDetails.byEmployee" size="small" max-height="420" empty-text="该期间暂无商品销量">
-        <el-table-column prop="storeName" label="门店" fixed min-width="150" />
-        <el-table-column v-if="activeDimension === 'employee'" prop="employeeName" label="主销售人" fixed min-width="115" />
-        <el-table-column v-for="column in dashboard.salesQuantityDetails.columns" :key="column.key"
-          :label="`${column.label}（${column.unit}）`" min-width="145" align="right">
-          <template #default="{ row }">{{ row.counts[column.key] }}</template>
+      <template #actions>
+        <el-radio-group v-model="salesQuantityGroupKey" size="small" aria-label="商品品类" @change="resetSalesQuantitySort">
+          <el-radio-button v-for="group in dashboard.salesQuantityDetails.groups" :key="group.key" :label="group.key">{{ group.label }}</el-radio-button>
+        </el-radio-group>
+      </template>
+      <el-table v-if="salesQuantityGroup" :key="salesQuantityGroup.key"
+        :data="activeDimension === 'store' ? dashboard.salesQuantityDetails.byStore : dashboard.salesQuantityDetails.byEmployee"
+        size="small" max-height="420" empty-text="该期间暂无商品销量" @sort-change="onSalesQuantitySort">
+        <el-table-column prop="storeName" label="门店" fixed min-width="130" />
+        <el-table-column v-if="activeDimension === 'employee'" prop="employeeName" label="主销售人" fixed min-width="110" />
+        <el-table-column :prop="salesQuantityGroup.key" label="总销量（台）" sortable="custom" min-width="120" align="right">
+          <template #default="{ row }">{{ row.counts[salesQuantityGroup.key] }}</template>
+        </el-table-column>
+        <el-table-column v-for="section in salesQuantityGroup.sections" :key="section.label" :label="section.label" align="center">
+          <el-table-column v-for="column in section.columns" :key="column.key" :prop="column.key"
+            :label="column.label.split('·').at(-1)" sortable="custom" min-width="110" align="right">
+            <template #default="{ row }">{{ row.percentages[column.key] == null ? '—' : row.percentages[column.key] + '%' }}（{{ row.counts[column.key] }}）</template>
+          </el-table-column>
         </el-table-column>
       </el-table>
+      <el-empty v-else description="分类占比暂不可用" />
     </DashboardPanel>
 
     <section v-if="activeDimension === 'employee'" class="employee-analysis-layout">
@@ -613,6 +626,25 @@ const filters = reactive({ regionId: '', storeId: '', employeeId: '', productLin
 let focusOverviewSequence = 0
 const dateRange = ref(currentWeekRange())
 const dashboard = reactive(emptyDashboard())
+const salesQuantityGroupKey = ref('laptop')
+const salesQuantitySort = ref(null)
+const salesQuantityGroup = computed(() => {
+  const details = dashboard.salesQuantityDetails
+  const group = details?.groups?.find(item => item.key === salesQuantityGroupKey.value)
+  if (!group) return null
+  const columns = new Map(details.columns.map(column => [column.key, column]))
+  return { ...group, sections: group.sections.map(section => ({
+    ...section, columns: section.keys.map(key => columns.get(key))
+  })) }
+})
+function onSalesQuantitySort({ prop, order }) {
+  salesQuantitySort.value = order ? { prop, order } : null
+  loadOverview()
+}
+function resetSalesQuantitySort() {
+  if (salesQuantitySort.value) onSalesQuantitySort({})
+}
+
 const salesCategoriesVisible = ref(false)
 const salesCategorySelection = ref(null)
 const salesCategoriesTitle = computed(() => `${salesCategorySelection.value?.name || ''} · 分类净销量`)
@@ -883,6 +915,8 @@ async function loadOverview() {
       granularity: filters.granularity,
       overallMetrics: ['overall', 'store'].includes(activeDimension.value) ? '1' : undefined,
       storeSort: storeRankingSort.value,
+      salesQuantitySort: salesQuantitySort.value?.prop,
+      salesQuantityOrder: salesQuantitySort.value?.order,
       includeSalesQuantities: ['store', 'employee'].includes(activeDimension.value) ? '1' : undefined,
     }
     const res = await api.getDashboardOverview(params)

@@ -583,7 +583,12 @@ class DashboardService {
       this.dataSource.getProductCategoryRows(filters, ranges.current),
       this.dataSource.getEmployeeOrderRows(filters, ranges.current),
       query.includeSalesQuantities === '1'
-        ? this.dataSource.getSalesQuantityDetails(selfOnly && !filters.employeeId ? { ...filters, storeIds: [] } : filters, ranges.current)
+        ? this.dataSource.getSalesQuantityDetails({
+          ...filters,
+          ...(selfOnly && !filters.employeeId ? { storeIds: [] } : {}),
+          salesQuantitySort: query.salesQuantitySort,
+          salesQuantityOrder: query.salesQuantityOrder
+        }, ranges.current)
         : null,
       this.dataSource.getApprovedAdjustments(filters, ranges.current),
       recordDatabaseStage('inventory', () => this.dataSource.getInventory({ ...filters, includeStoreAmounts: query.overallMetrics === '1' }))
