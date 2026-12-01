@@ -200,15 +200,13 @@ async function resolveFilters(ctx, { reportOnly = true } = {}) {
   const dates = resolveDates(ctx.query.periodType
     ? require('./financeOverviewController').resolvePeriod(ctx.query)
     : ctx.query);
+  const storeIds = await resolveStoreIds(ctx.state.user, String(ctx.query.storeId || '').trim(),
+    String(ctx.query.regionId || '').trim(), reportOnly);
   return {
     ...dates,
     includeStores: String(ctx.query.mobile || '') === '1',
-    storeIds: await resolveStoreIds(
-      ctx.state.user,
-      String(ctx.query.storeId || '').trim(),
-      String(ctx.query.regionId || '').trim(),
-      reportOnly
-    ),
+    storeIds: ctx.query.dashboardStoresOnly === '1'
+      ? storeIds.filter(id => !require('./profitAttribution').isProductWarehouse(id)) : storeIds,
     orderNo: String(ctx.query.orderNo || '').trim(),
     status: String(ctx.query.status || '').trim()
   };

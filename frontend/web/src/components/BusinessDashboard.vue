@@ -15,7 +15,7 @@
       </div>
     </header>
 
-    <section class="filter-panel">
+    <section v-if="activeDimension !== 'warehouse'" class="filter-panel">
       <label>区域：</label>
       <el-select v-model="filters.regionId" placeholder="全部区域" clearable>
         <el-option label="全部区域" value="" />
@@ -85,6 +85,54 @@
       class="error-alert"
     />
 
+    <section v-if="activeDimension === 'warehouse'">
+      <div class="filter-panel">
+        <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD"
+          start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" class="date-filter" />
+        <el-select v-model="warehouseFilters.storeId" aria-label="仓库" placeholder="全部仓库" clearable>
+          <el-option v-for="warehouse in warehouseData.warehouses" :key="warehouse.store_id" :label="warehouse.name" :value="warehouse.store_id" />
+        </el-select>
+        <el-select v-model="warehouseFilters.type" aria-label="出库类型" placeholder="全部类型" clearable>
+          <el-option v-for="type in ['批发', '零售', '艾诺互调', '库存调拨', '待确认']" :key="type" :label="type" :value="type" />
+        </el-select>
+        <el-input v-model="warehouseFilters.model" aria-label="产品型号" placeholder="搜索型号或商品名称" clearable @keyup.enter="loadWarehouse(1)" />
+        <el-button type="primary" @click="loadWarehouse(1)">查询</el-button>
+      </div>
+      <DashboardPanel title="自营仓出库汇总">
+        <el-table :data="warehouseData.summary" size="small" empty-text="当前范围暂无出库记录">
+          <el-table-column prop="storeName" label="仓库" min-width="120" />
+          <el-table-column prop="type" label="出库类型" min-width="110" />
+          <el-table-column prop="quantity" label="净出库数量" align="right" min-width="110" />
+          <el-table-column label="销售额" align="right" min-width="130">
+            <template #default="{ row }">{{ warehouseAmount(row, 'salesAmount') }}</template>
+          </el-table-column>
+          <el-table-column label="产品端毛利" align="right" min-width="130">
+            <template #default="{ row }">{{ warehouseAmount(row, 'grossProfit') }}</template>
+          </el-table-column>
+        </el-table>
+      </DashboardPanel>
+      <DashboardPanel title="自营仓出库明细">
+        <el-table :data="warehouseData.rows" size="small" empty-text="当前范围暂无出库记录">
+          <el-table-column prop="businessDate" label="业务日期" width="110" />
+          <el-table-column prop="storeName" label="仓库" min-width="110" />
+          <el-table-column prop="type" label="出库类型" width="104" />
+          <el-table-column prop="entryType" label="单据类型" width="105" />
+          <el-table-column prop="entryNo" label="单号" min-width="160" />
+          <el-table-column prop="destination" label="调入门店" min-width="110" />
+          <el-table-column label="产品型号和数量" min-width="230">
+            <template #default="{ row }">
+              <div v-for="(item, index) in row.products" :key="index">{{ item.model || item.name || '型号待确认' }} × {{ item.quantity }}</div>
+              <span v-if="!row.products.length">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="单据销售额" align="right" min-width="120"><template #default="{ row }">{{ warehouseAmount(row, 'salesAmount') }}</template></el-table-column>
+          <el-table-column label="单据产品端毛利" align="right" min-width="135"><template #default="{ row }">{{ warehouseAmount(row, 'grossProfit') }}</template></el-table-column>
+        </el-table>
+        <el-pagination v-if="warehouseData.total > warehouseData.pageSize" layout="total, prev, pager, next"
+          :total="warehouseData.total" :page-size="warehouseData.pageSize" :current-page="warehouseData.page" @current-change="loadWarehouse" />
+      </DashboardPanel>
+    </section>
+    <template v-else>
     <section v-if="activeDimension === 'customerSource'" class="customer-source-section">
       <div class="kpi-grid customer-source-kpi-grid">
         <article v-for="card in customerSourceKpiCards" :key="card.key" class="kpi-card">
@@ -471,6 +519,7 @@
         </el-table>
       </DashboardPanel>
     </section>
+    </template>
     <el-dialog v-model="salesCategoriesVisible" :title="salesCategoriesTitle" width="min(640px, 92vw)">
       <el-empty v-if="!dashboard.salesQuantityDetails" description="分类销量暂不可用" />
       <el-empty v-else-if="!salesCategoryRows.length" description="当前筛选范围暂无分类销量" />
@@ -618,7 +667,8 @@ const dimensionTabs = [
   { label: '员工', value: 'employee', icon: UserFilled },
   { label: '产品线', value: 'productLine', icon: Coin },
   { label: '产品', value: 'product', icon: Box },
-  { label: '客户来源', value: 'customerSource', icon: DataAnalysis }
+  { label: '客户来源', value: 'customerSource', icon: DataAnalysis },
+  { label: '自营仓', value: 'warehouse', icon: Box }
 ]
 
 const filterOptions = reactive({ stores: [], employees: [], productLines: [], regions: [] })
@@ -894,7 +944,37 @@ async function loadFilterOptions() {
   }
 }
 
+const warehouseFilters = reactive({ storeId: '', type: '', model: '' })
+const warehouseData = reactive({ warehouses: [], summary: [], rows: [], total: 0, page: 1, pageSize: 30 })
+function warehouseAmount(row, field) {
+  if (row.type === '库存调拨') return '—'
+  if (field === 'grossProfit' && !warehouseData.canViewProfit) return '不可用'
+  return row[field] == null ? '待核算' : formatCurrency(row[field])
+}
+async function loadWarehouse(page = 1) {
+  if (!dateRange.value?.[0] || !dateRange.value?.[1]) return ElMessage.warning('请选择日期范围')
+  const sequence = ++focusOverviewSequence
+  loading.value = true
+  errorMessage.value = ''
+  try {
+    const result = await api.getDashboardOverview({
+      view: 'warehouse', startDate: dateRange.value[0], endDate: dateRange.value[1],
+      storeId: warehouseFilters.storeId, warehouseType: warehouseFilters.type, model: warehouseFilters.model, page
+    })
+    if (sequence === focusOverviewSequence && activeDimension.value === 'warehouse' && result.code === 0) {
+      Object.assign(warehouseData, result.data)
+    }
+  } catch (error) {
+    if (sequence === focusOverviewSequence && activeDimension.value === 'warehouse') {
+      errorMessage.value = error.response?.data?.message || error.message || '自营仓数据加载失败'
+    }
+  } finally {
+    if (sequence === focusOverviewSequence) loading.value = false
+  }
+}
+
 async function loadOverview() {
+  if (activeDimension.value === 'warehouse') return loadWarehouse(1)
   if (activeDimension.value === 'customerSource') return loadCustomerSourceAnalysis()
   const sequence = ++focusOverviewSequence
   if (!Array.isArray(dateRange.value) || dateRange.value.length !== 2) {
@@ -943,7 +1023,7 @@ async function loadStoreFinance({ startDate, endDate, regionId, storeId, employe
   const isCurrent = () => sequence === focusOverviewSequence && activeDimension.value === 'store'
   try {
     const response = await api.getFinancialProfitOrders({
-      mobile: '1', startDate, endDate, regionId, storeId, page: 1, pageSize: 1
+      mobile: '1', dashboardStoresOnly: '1', startDate, endDate, regionId, storeId, page: 1, pageSize: 1
     })
     if (!isCurrent()) return
     const data = response.data

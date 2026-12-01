@@ -1,3 +1,4 @@
+const { isProductWarehouse } = require('./profitAttribution');
 const { recordDatabaseStage } = require('../../utils/databaseTiming');
 const {
   RealtimeSqlDashboardDataSource,
@@ -394,6 +395,7 @@ class DashboardService {
   async buildFilters(user, query = {}) {
     const selfOnly = isSelfOnlyReportUser(user);
     let storeIds = await resolveVisibleReportStoreIds(user, this.dataSource.query.bind(this.dataSource));
+    storeIds = storeIds.filter(id => !isProductWarehouse(id));
     if (!storeIds.length) return { stores: [], employees: [], productLines: [], regions: [] };
     const filters = await this.dataSource.getFilters({ storeIds });
     if (selfOnly) {
@@ -416,7 +418,7 @@ class DashboardService {
   }
 
   async buildCompanyGrossProfitRanking(range, archiveScope) {
-    const companyStoreIds = await excludeVirtualReportStores(['*'], this.dataSource.query.bind(this.dataSource));
+    const companyStoreIds = (await excludeVirtualReportStores(['*'], this.dataSource.query.bind(this.dataSource))).filter(id => !isProductWarehouse(id));
     if (!companyStoreIds.length) return [];
     const companyFilters = {
       storeIds: companyStoreIds,
@@ -477,6 +479,7 @@ class DashboardService {
       throw Object.assign(new Error('无权访问该门店'), { status: 403 });
     }
     let storeIds = await excludeVirtualReportStores(authorizedStoreIds, this.dataSource.query.bind(this.dataSource));
+    storeIds = storeIds.filter(id => !isProductWarehouse(id));
     if (query.storeId) storeIds = storeIds.filter(id => id === String(query.storeId));
     if (query.regionId && storeIds.length) {
       const regionStores = await this.dataSource.query(

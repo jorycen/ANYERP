@@ -653,7 +653,7 @@ async function getCustomerSourceDetail(ctx) {
 async function getProductAnalysisDetail(ctx) {
   const { productId = '', keyword = '', startDate, endDate, storeId = '', page = 1, pageSize = 20 } = ctx.query;
   const user = ctx.state.user;
-  const allowedStores = await resolveVisibleReportStoreIds(user);
+  const allowedStores = (await resolveVisibleReportStoreIds(user)).filter(id => !require('./profitAttribution').isProductWarehouse(id));
   if (!allowedStores.length) { ctx.body = { rows: [], pagination: { total: 0, page: 1, pageSize: Number(pageSize) } }; return; }
   const conditions = ['o.IS_DELETED = 0', 'o.ORDER_STATUS IN (:statuses)', allowedStores.includes('*') ? '1=1' : 'o.STORE_ID IN (:storeIds)'];
   const replacements = { statuses: POSITIVE_SALES_ORDER_STATUSES, storeIds: allowedStores };
@@ -1268,6 +1268,10 @@ async function getDashboardFilters(ctx) {
 }
 
 async function getDashboardOverview(ctx) {
+  if (ctx.query.view === 'warehouse') {
+    ctx.body = await require('./warehouseDashboard').report(ctx.state.user, ctx.query);
+    return;
+  }
   const overview = await dashboardService.buildOverview(ctx.state.user, ctx.query);
   if (Array.isArray(overview.leaderboard) || ctx.query.homeSummary === '1') {
     ctx.body = overview;
