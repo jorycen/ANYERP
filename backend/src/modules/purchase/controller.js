@@ -3027,12 +3027,14 @@ async function revokeRequest(ctx) {
  * 供应商列表
  */
 async function getSupplierList(ctx) {
-  const { keyword, status, page = 1, pageSize = 20 } = ctx.query;
+  const { keyword, status, page = 1, pageSize = 20, view } = ctx.query;
+  const lookup = view === 'lookup';
 
   const where = { is_deleted: 0 };
   if (status !== undefined && status !== '') {
     where.status = Number(status);
   }
+  if (lookup) where.status = 1;
   if (keyword) {
     where[Op.or] = [
       { name: { [Op.like]: `%${keyword}%` } },
@@ -3043,7 +3045,9 @@ async function getSupplierList(ctx) {
 
   const { count, rows } = await Supplier.findAndCountAll({
     where,
-    include: [{ model: SupplierPaymentAccount, as: 'paymentAccounts', where: { is_deleted: 0 }, required: false }],
+    ...(lookup ? { attributes: ['supplier_id', 'name', 'contact', 'phone'] } : {
+      include: [{ model: SupplierPaymentAccount, as: 'paymentAccounts', where: { is_deleted: 0 }, required: false }]
+    }),
     order: [['sort_order', 'ASC'], ['create_time', 'DESC']],
     distinct: true,
     ...paginate({}, { page, pageSize })
