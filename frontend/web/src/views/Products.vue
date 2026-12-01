@@ -1268,7 +1268,7 @@ const handleEdit = async (row) => {
 
 const handleDelete = async (row) => {
   try {
-    await ElMessageBox.confirm('确定要删除该商品吗？', '提示', { type: 'warning' })
+    await ElMessageBox.confirm('确定删除该商品？暂停商品的可用库存会同步清理。', '删除商品', { type: 'warning' })
     const res = await api.deleteProduct(row.product_id)
     if (res.code === 0) { ElMessage.success('删除成功'); loadData() }
     else { ElMessage.error(res.message || '删除失败') }
@@ -1293,7 +1293,7 @@ const handleBatchDelete = async () => {
 
   const count = selectedProductRows.value.length
   try {
-    await ElMessageBox.confirm(`确定要批量删除当前已选的 ${count} 个商品吗？有库存的商品会删除失败。`, '批量删除', { type: 'warning' })
+    await ElMessageBox.confirm(`确定要批量删除当前已选的 ${count} 个商品吗？暂停商品的可用库存会同步清理，关联未完成单据的商品会保留。`, '批量删除', { type: 'warning' })
     batchDeleteLoading.value = true
     const res = await api.batchDeleteProducts({
       productIds: selectedProductRows.value.map(row => row.product_id)

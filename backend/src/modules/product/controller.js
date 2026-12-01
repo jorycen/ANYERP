@@ -1546,40 +1546,9 @@ async function updateProduct(ctx) {
 }
 
 async function deleteProduct(ctx) {
-  const { productId } = ctx.params;
-
-  const product = await Product.findOne({
-    where: { product_id: productId, is_deleted: 0 }
-  });
-
-  if (!product) {
-    ctx.throw(404, '商品不存在');
-  }
-
-  // 检查库存，有库存不允许删除
-  const totalStock = await Inventory.sum('NORMAL_QTY', {
-    where: { product_id: productId }
-  }) || 0;
-  const displayStock = await Inventory.sum('DISPLAY_QTY', {
-    where: { product_id: productId }
-  }) || 0;
-  const demoeStock = await Inventory.sum('DEMO_QTY', {
-    where: { product_id: productId }
-  }) || 0;
-
-  if (totalStock + displayStock + demoeStock > 0) {
-    ctx.throw(400, `商品还有库存（正常:${totalStock} 铺货:${displayStock} 样机:${demoeStock}），不允许删除`);
-  }
-
-  // 软删除商品及关联数据
-  await Promise.all([
-    product.update({ is_deleted: 1 }),
-    ProductPrice.update({ status: 0 }, { where: { product_id: productId } }),
-    ProductBarcode.update({ status: 0 }, { where: { product_id: productId } }),
-    ProductPn.update({ status: 0, is_deleted: 1 }, { where: { product_id: productId } })
-  ]);
-
-  ctx.body = { code: 0, message: '删除成功' };
+  const { deleteProductAndStock } = require('./deleteProduct');
+  const data = await deleteProductAndStock(ctx.params.productId, ctx.state.user);
+  ctx.body = { code: 0, message: '删除成功', data };
 }
 
 async function batchDeleteProducts(ctx) {
@@ -1594,51 +1563,17 @@ async function batchDeleteProducts(ctx) {
   if (productIds.length === 0) ctx.throw(400, '请选择要删除的商品');
   if (productIds.length > 100) ctx.throw(400, '单次最多批量删除100个商品');
 
+  const { deleteProductAndStock } = require('./deleteProduct');
   const results = [];
   for (const productId of productIds) {
-    const product = await Product.findOne({
-      where: { product_id: productId, is_deleted: 0 }
-    });
-
-    if (!product) {
-      results.push({ productId, success: false, message: '商品不存在' });
-      continue;
+    try {
+      const data = await deleteProductAndStock(productId, ctx.state.user);
+      results.push({ ...data, success: true });
+    } catch (error) {
+      if (!error.status) throw error;
+      results.push({ productId, productCode: error.productCode, productName: error.productName,
+        success: false, message: error.message });
     }
-
-    const totalStock = await Inventory.sum('NORMAL_QTY', {
-      where: { product_id: productId }
-    }) || 0;
-    const displayStock = await Inventory.sum('DISPLAY_QTY', {
-      where: { product_id: productId }
-    }) || 0;
-    const demoeStock = await Inventory.sum('DEMO_QTY', {
-      where: { product_id: productId }
-    }) || 0;
-
-    if (totalStock + displayStock + demoeStock > 0) {
-      results.push({
-        productId,
-        productCode: product.product_code,
-        productName: product.name,
-        success: false,
-        message: `商品还有库存（正常:${totalStock} 铺货:${displayStock} 样机:${demoeStock}），不允许删除`
-      });
-      continue;
-    }
-
-    await Promise.all([
-      product.update({ is_deleted: 1 }),
-      ProductPrice.update({ status: 0 }, { where: { product_id: productId } }),
-      ProductBarcode.update({ status: 0 }, { where: { product_id: productId } }),
-      ProductPn.update({ status: 0, is_deleted: 1 }, { where: { product_id: productId } })
-    ]);
-
-    results.push({
-      productId,
-      productCode: product.product_code,
-      productName: product.name,
-      success: true
-    });
   }
 
   const success = results.filter(item => item.success).length;
