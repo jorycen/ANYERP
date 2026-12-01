@@ -7,7 +7,7 @@ const columns = [
   ['phoneY', '手机·Y 系列', '台'], ['phoneG', '手机·G 系列', '台'], ['phoneOther', '手机·其他', '台'],
   ['tablet', '平板总销量', '台'], ['tabletLegion', '平板·拯救者', '台'], ['xiaoxin', '平板·小新', '台'],
   ['tabletYoga', '平板·YOGA', '台'], ['tabletOther', '平板·其他', '台'],
-  ['care', 'Care 卡', '张'], ['replacement', '维修-配件更换', '项'], ['repair', '联想 服务 技术维修', '项']
+  ['care', 'CARE 卡', '张'], ['cleaning', '清灰', '项'], ['replacement', '维修-配件更换', '项'], ['repair', '联想 服务 技术维修', '项']
 ].map(([key, label, unit]) => ({ key, label, unit }));
 
 const groups = [
@@ -20,9 +20,12 @@ const groups = [
   ] },
   { key: 'tablet', label: '平板', sections: [
     { label: '产品系列', keys: ['tabletLegion', 'xiaoxin', 'tabletYoga', 'tabletOther'] }
+  ] },
+  { key: 'service', label: '服务', quantityOnly: true, sections: [
+    { label: '服务项目', keys: ['care', 'cleaning', 'replacement', 'repair'] }
   ] }
 ];
-const denominatorByKey = new Map(groups.flatMap(group =>
+const denominatorByKey = new Map(groups.filter(group => !group.quantityOnly).flatMap(group =>
   group.sections.flatMap(section => section.keys.map(key => [key, group.key]))));
 
 function classify(row) {
@@ -33,6 +36,7 @@ function classify(row) {
   const yoga = /yoga/i.test(family);
   if (/^维修\s*[-－—]\s*配件更换$/.test(name) || /^ANY-WH-PJGH/i.test(row.pnCode || '')) return ['replacement'];
   if (/^联想\s*服务\s*技术维修$/.test(name) || row.pnCode === 'ANY-FW-JSWX') return ['repair'];
+  if (/清灰/.test(name)) return ['cleaning'];
   if (root === 'care服务' || /care\s*卡/i.test(name)) return ['care'];
   if (/^(笔记本|laptop|notebook)$/.test(root)) {
     const external = isExternalAdjustmentEligibleLine({

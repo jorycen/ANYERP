@@ -332,18 +332,22 @@
           <el-radio-button v-for="group in dashboard.salesQuantityDetails.groups" :key="group.key" :label="group.key">{{ group.label }}</el-radio-button>
         </el-radio-group>
       </template>
-      <el-table v-if="salesQuantityGroup" :key="salesQuantityGroup.key"
+      <el-alert v-if="salesQuantityError" :title="salesQuantityError" type="error" :closable="false" />
+      <el-table v-if="salesQuantityGroup" v-loading="salesQuantityLoading" :key="salesQuantityGroup.key"
         :data="activeDimension === 'store' ? dashboard.salesQuantityDetails.byStore : dashboard.salesQuantityDetails.byEmployee"
         size="small" max-height="420" empty-text="该期间暂无商品销量" @sort-change="onSalesQuantitySort">
         <el-table-column prop="storeName" label="门店" fixed min-width="130" />
         <el-table-column v-if="activeDimension === 'employee'" prop="employeeName" label="主销售人" fixed min-width="110" />
-        <el-table-column :prop="salesQuantityGroup.key" label="总销量（台）" sortable="custom" min-width="120" align="right">
+        <el-table-column v-if="!salesQuantityGroup.quantityOnly" :prop="salesQuantityGroup.key" label="总销量（台）" sortable="custom" min-width="120" align="right">
           <template #default="{ row }">{{ row.counts[salesQuantityGroup.key] }}</template>
         </el-table-column>
         <el-table-column v-for="section in salesQuantityGroup.sections" :key="section.label" :label="section.label" align="center">
           <el-table-column v-for="column in section.columns" :key="column.key" :prop="column.key"
-            :label="column.label.split('·').at(-1)" sortable="custom" min-width="110" align="right">
-            <template #default="{ row }">{{ row.percentages[column.key] == null ? '—' : row.percentages[column.key] + '%' }}（{{ row.counts[column.key] }}）</template>
+            :label="salesQuantityGroup.quantityOnly ? `${column.label}（${column.unit}）` : column.label.split('·').at(-1)" sortable="custom" min-width="110" align="right">
+            <template #default="{ row }">
+              <span v-if="salesQuantityGroup.quantityOnly">{{ row.counts[column.key] }}</span>
+              <span v-else>{{ row.percentages[column.key] == null ? '—' : row.percentages[column.key] + '%' }}（{{ row.counts[column.key] }}）</span>
+            </template>
           </el-table-column>
         </el-table-column>
       </el-table>
@@ -687,14 +691,34 @@ const salesQuantityGroup = computed(() => {
     ...section, columns: section.keys.map(key => columns.get(key))
   })) }
 })
-function onSalesQuantitySort({ prop, order }) {
+const salesQuantityLoading = ref(false)
+const salesQuantityError = ref('')
+let salesQuantitySequence = 0
+let appliedSalesQuantityParams = null
+
+async function onSalesQuantitySort({ prop, order }) {
   salesQuantitySort.value = order ? { prop, order } : null
-  loadOverview()
+  if (!appliedSalesQuantityParams) return
+  const sequence = ++salesQuantitySequence
+  salesQuantityLoading.value = true
+  salesQuantityError.value = ''
+  try {
+    const response = await api.getDashboardOverview({
+      ...appliedSalesQuantityParams, view: 'salesQuantities',
+      salesQuantitySort: salesQuantitySort.value?.prop, salesQuantityOrder: salesQuantitySort.value?.order
+    })
+    if (sequence !== salesQuantitySequence) return
+    if (response.code !== 0) throw new Error(response.message || '商品净销量加载失败')
+    dashboard.salesQuantityDetails = response.data
+  } catch (error) {
+    if (sequence === salesQuantitySequence) salesQuantityError.value = error.response?.data?.message || error.message
+  } finally {
+    if (sequence === salesQuantitySequence) salesQuantityLoading.value = false
+  }
 }
 function resetSalesQuantitySort() {
   if (salesQuantitySort.value) onSalesQuantitySort({})
 }
-
 const salesCategoriesVisible = ref(false)
 const salesCategorySelection = ref(null)
 const salesCategoriesTitle = computed(() => `${salesCategorySelection.value?.name || ''} · 分类净销量`)
@@ -974,6 +998,10 @@ async function loadWarehouse(page = 1) {
 }
 
 async function loadOverview() {
+  ++salesQuantitySequence
+  appliedSalesQuantityParams = null
+  salesQuantityLoading.value = false
+  salesQuantityError.value = ''
   if (activeDimension.value === 'warehouse') return loadWarehouse(1)
   if (activeDimension.value === 'customerSource') return loadCustomerSourceAnalysis()
   const sequence = ++focusOverviewSequence
@@ -1003,6 +1031,7 @@ async function loadOverview() {
     if(sequence!==focusOverviewSequence)return
     if (res.code === 0) {
       Object.assign(dashboard, emptyDashboard(), res.data || {})
+      if (dashboard.salesQuantityDetails) appliedSalesQuantityParams = params
       await nextTick()
       renderCharts()
       if (activeDimension.value === 'store') void loadStoreFinance(params, sequence)

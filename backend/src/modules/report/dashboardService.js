@@ -502,6 +502,21 @@ class DashboardService {
     };
   }
 
+  salesQuantityDetails(user, query, filters, range) {
+    return this.dataSource.getSalesQuantityDetails({
+      ...filters,
+      ...(isSelfOnlyReportUser(user) && !filters.employeeId ? { storeIds: [] } : {}),
+      salesQuantitySort: query.salesQuantitySort,
+      salesQuantityOrder: query.salesQuantityOrder
+    }, range);
+  }
+
+  async buildSalesQuantityDetails(user, query) {
+    const range = buildRanges(query).current;
+    const filters = await this.resolveOperatingFilters(user, query);
+    return this.salesQuantityDetails(user, query, filters, range);
+  }
+
   async buildOverview(user, query = {}) {
     const selfOnly = isSelfOnlyReportUser(user);
     const leaderboardOnly = String(query.companyWideGrossProfitLeaderboard || '') === '1';
@@ -569,12 +584,7 @@ class DashboardService {
       this.dataSource.getProductCategoryRows(filters, ranges.current),
       this.dataSource.getEmployeeOrderRows(filters, ranges.current),
       query.includeSalesQuantities === '1'
-        ? this.dataSource.getSalesQuantityDetails({
-          ...filters,
-          ...(selfOnly && !filters.employeeId ? { storeIds: [] } : {}),
-          salesQuantitySort: query.salesQuantitySort,
-          salesQuantityOrder: query.salesQuantityOrder
-        }, ranges.current)
+        ? this.salesQuantityDetails(user, query, filters, ranges.current)
         : null,
       this.dataSource.getApprovedAdjustments(filters, ranges.current),
       recordDatabaseStage('inventory', () => this.dataSource.getInventory({ ...filters, includeStoreAmounts: query.overallMetrics === '1' }))

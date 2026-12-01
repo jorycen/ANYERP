@@ -1268,6 +1268,10 @@ async function getDashboardFilters(ctx) {
 }
 
 async function getDashboardOverview(ctx) {
+  if (ctx.query.view === 'salesQuantities') {
+    ctx.body = await dashboardService.buildSalesQuantityDetails(ctx.state.user, ctx.query);
+    return;
+  }
   if (ctx.query.view === 'warehouse') {
     ctx.body = await require('./warehouseDashboard').report(ctx.state.user, ctx.query);
     return;

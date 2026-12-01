@@ -15,11 +15,16 @@ test('net quantities count primary sales by store and classify independent lapto
     { ...order, staffId: 2, category: '手机', productName: '拯救者Y70' },
     { ...order, staffId: 2, category: '手机', productName: 'moto razr' },
     { ...order, category: '平板', series: '小新' },
+    { ...order, productName: '清灰换硅脂', quantity: 3 },
+    { ...order, productName: '清灰换硅脂', quantity: -1 },
     { ...order, productName: '维修-配件更换' },
     { ...order, productName: '联想 服务 技术维修' }
   ]);
   const c = data.byStore[0].counts;
   assert.equal(c.laptop, 3);
+  assert.equal(c.cleaning, 2);
+  assert.equal(data.byEmployee.find(row => row.staffId === '1').counts.cleaning, 2);
+  assert.equal(data.groups.find(group => group.key === 'service').quantityOnly, true);
   assert.equal(c.laptop, c.owned + c.external + c.unknown);
   assert.equal(c.laptop, c.laptopLegion + c.laptopYoga + c.laptopOther);
   assert.deepEqual([c.owned, c.external, c.unknown, c.care, c.replacement, c.repair], [1, 1, 1, 1, 1, 1]);
