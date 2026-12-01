@@ -1,3 +1,4 @@
+const { hasZeroPurchaseCost } = require('../sales/serviceCostPolicy');
 const crypto = require('node:crypto');
 const { Op } = require('sequelize');
 const M = require('../../models');
@@ -101,6 +102,9 @@ function matchesLine(basis,line){
 async function applySalesTaxBasis(order, lines, transaction) {
   const attached = await salesBasis(order, lines, transaction);
   const result = attached.map(line => {
+    if (hasZeroPurchaseCost(line)) {
+      return { ...line, purchaseTaxBasis: require('../sales/purchaseVat').confirmedZeroServiceTaxBasis() };
+    }
     const b = line.inventoryFoundation;
     const service = require('../sales/purchaseVat').isService(line);
     const purchaseAmount = service ? 0 : b.purchaseCost === null ? null : Math.round(b.purchaseCost * Number(line.quantity) * 100) / 100;
@@ -124,6 +128,9 @@ async function applySalesTaxBasis(order, lines, transaction) {
 async function syncStoredSalesTaxBasis(order, lines, transaction) {
   const attached = await salesBasis(order, lines, transaction);
   return attached.map(line => {
+    if (hasZeroPurchaseCost(line)) {
+      return { ...line, purchaseTaxBasis: require('../sales/purchaseVat').confirmedZeroServiceTaxBasis() };
+    }
     const b = line.inventoryFoundation;
     const current = line.purchaseTaxBasis || {};
     const service = require('../sales/purchaseVat').isService(line);
@@ -142,6 +149,7 @@ async function syncStoredSalesTaxBasis(order, lines, transaction) {
 async function applySalesPricing(order, lines, transaction) {
   return (await salesBasis(order,lines,transaction)).map(line=>{
     const b=line.inventoryFoundation;
+    if (line.salesCostPolicy) return require('../sales/serviceCostPolicy').applySalesCostPolicy(line, b.purchaseCost);
     if(!b.basisId)return line;
     const mode=b.costMode,price=mode==='COMPANY_PRICE'?(line.isSpecialPrice===true&&money(line.specialPrice)!==null?money(line.specialPrice):b.companyPrice):mode==='PURCHASE_PRICE'?b.purchaseCost:null;
     return {...line,purchasePrice:b.purchaseCost,purchasePriceKnown:b.purchaseCost!==null,
@@ -162,7 +170,7 @@ async function ensureSalesReferences(order,lines,transaction){
   // kept an empty foundation and repeated the same lookup on every save.
   for (const line of lines) {
     const basis=present.get('order_item:'+line.itemId),tax=line.purchaseTaxBasis;
-    if (!matchesLine(basis,line) || basis.status !== 'pending' || tax?.status !== 'confirmed' || tax.source === 'inventory_foundation') continue;
+    if (hasZeroPurchaseCost(line) || !matchesLine(basis,line) || basis.status !== 'pending' || tax?.status !== 'confirmed' || tax.source === 'inventory_foundation') continue;
     const row=await M.InventoryFoundation.findByPk(basis.basisId,{transaction,lock:transaction.LOCK.UPDATE});
     if (row?.status === 'pending' && ['system','migration'].includes(row.updated_by)) {
       await confirmTaxEvidence(row,tax,{name:'system'},'补齐已追溯的采购票税依据',transaction);

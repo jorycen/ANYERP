@@ -1,3 +1,4 @@
+const { salesCostPolicy, applySalesCostPolicy } = require('./serviceCostPolicy');
 const {
   Order,
   OrderItem,
@@ -12,6 +13,7 @@ const {
   PaymentMethodStore,
   ProductPrice,
   Product,
+  ProductCategory,
   ProductSn,
   SnDistributorPrice,
   Store,
@@ -601,12 +603,16 @@ async function buildProductPricingDetails(orderId, transaction) {
   const products = productIds.length
     ? await Product.findAll({
         where: { product_id: productIds },
-        attributes: ['product_id', 'name', 'category', 'brand', 'accessory_type', 'gross_profit_cost_mode'],
+        attributes: ['product_id', 'name', 'category', 'category_id', 'category_path_legacy', 'brand', 'accessory_type', 'gross_profit_cost_mode'],
         transaction,
         raw: true
       })
     : [];
   const productById = new Map(products.map(product => [String(product.product_id), product]));
+  const categories = products.some(product => product.category_id)
+    ? await ProductCategory.findAll({ attributes: ['category_id', 'parent_id', 'name'], raw: true, transaction })
+    : [];
+  const categoryById = new Map(categories.map(category => [String(category.category_id), category]));
   const supplierContext = await resolveSupplierContext(items.map(item => item.toJSON()), order || {}, transaction);
   const confirmedZeroIds = await require('../../utils/costKnowledge').confirmedZeroSnIds([...supplierContext.snMap.values()], transaction);
   const snIds = [...new Set(items.map(item => item.sn_id).filter(Boolean))];
@@ -684,7 +690,11 @@ async function buildProductPricingDetails(orderId, transaction) {
         productName: row.product_name || product.name,
         accessoryType: product.accessory_type
       });
-    return {
+    const policy = salesCostPolicy(row.pn_code, product, categoryById);
+    return applySalesCostPolicy({
+      ...(policy ? { salesCostPolicy: policy } : {}),
+      ...(policy === 'care_zero_purchase' ? { careSalesPrice: validPrice(inventoryBasis?.companyPrice) ??
+        (Number(productPrice?.status ?? 1) === 1 ? validPrice(productPrice?.standard_price) : null) } : {}),
       itemId: row.item_id,
       productId: row.product_id || '',
       productName: row.product_name || '',
@@ -710,7 +720,7 @@ async function buildProductPricingDetails(orderId, transaction) {
       costModeSnapshot: effectivePricing.isCompanyPriced ? 'COMPANY_PRICE' : 'PURCHASE_PRICE',
       pricingOrigin: snRow ? { snId: snRow.sn_id } : inboundSupplier ? { sourceType: String(inboundSupplier.source_type || '').toLowerCase(), sourceId: inboundSupplier.purchase_request_id || '', sourceNo: inboundSupplier.receipt_source_no || '', receiptItemId: inboundSupplier.receipt_item_id } : null,
       source: effectivePricing.source
-    };
+    });
   });
   const foundationLines = await require('../inventory/foundation').applySalesPricing(order, pricingLines, transaction);
   return require('./purchaseVat').attachPurchaseTaxBasis(order, foundationLines, transaction);

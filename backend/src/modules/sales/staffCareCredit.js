@@ -16,11 +16,7 @@ function money(value) {
   return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 }
 
-function isCareProduct(detail = {}) {
-  const path = String(detail.categoryPath || detail.category_path_legacy || '').trim();
-  const parts = path.split(/[\\/]/).map(part => part.trim().toLowerCase());
-  return parts[0] === '售后' && parts[1] === 'care服务';
-}
+const { isCareCategory: isCareProduct } = require('./serviceCostPolicy');
 
 function parseDetails(value) {
   if (Array.isArray(value)) return value;
@@ -33,7 +29,7 @@ function parseDetails(value) {
 async function careCostDetails(snapshot, transaction = null) {
   const details = parseDetails(snapshot?.product_pricing_details);
   const productIds = [...new Set(details.map(detail => detail.productId).filter(Boolean))];
-  if (!productIds.length) return details.filter(isCareProduct);
+  if (!productIds.length) return details.filter(detail => isCareProduct(detail));
   const [products, categories] = await Promise.all([
     Product.findAll({ where: { product_id: { [Op.in]: productIds } },
       attributes: ['product_id', 'category_id', 'category_path_legacy'], transaction, raw: true }),
@@ -41,28 +37,7 @@ async function careCostDetails(snapshot, transaction = null) {
   ]);
   const productsById = new Map(products.map(product => [String(product.product_id), product]));
   const categoryById = new Map(categories.map(category => [String(category.category_id), category]));
-  const careCategoryIds = new Set(categories.filter(category => {
-    const parent = categoryById.get(String(category.parent_id || ''));
-    return String(category.name || '').trim().toLowerCase() === 'care服务'
-      && String(parent?.name || '').trim() === '售后';
-  }).map(category => String(category.category_id)));
-  function belongsToCareCategory(categoryId) {
-    const visited = new Set();
-    let currentId = String(categoryId || '');
-    while (currentId && !visited.has(currentId)) {
-      if (careCategoryIds.has(currentId)) return true;
-      visited.add(currentId);
-      currentId = String(categoryById.get(currentId)?.parent_id || '');
-    }
-    return false;
-  }
-  return details.filter(detail => {
-    const product = productsById.get(String(detail.productId || ''));
-    if (product?.category_id && categoryById.has(String(product.category_id))) {
-      return belongsToCareCategory(product.category_id);
-    }
-    return isCareProduct(product || detail);
-  });
+  return details.filter(detail => isCareProduct(productsById.get(String(detail.productId || '')) || detail, categoryById));
 }
 
 async function lockStaff(staffId, transaction) {

@@ -1,3 +1,4 @@
+const { hasZeroPurchaseCost } = require('./serviceCostPolicy');
 const LEGACY_VERSION = 'PURCHASE_VAT_V1_20261104';
 const VERSION = 'PURCHASE_VAT_V2_20261105';
 const money = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -6,7 +7,12 @@ function normalizeInvoiceType(value) {
   if (['专票13%', '增专票（13%）', '增值税专用发票13%', '13%含税'].includes(value)) return '专票13%';
   return null;
 }
+function confirmedZeroServiceTaxBasis() {
+  return { version: VERSION, status: 'confirmed', service: true, purchaseAmount: 0,
+    invoiceType: null, source: 'confirmed_zero_service_policy' };
+}
 function isService(line) {
+  if (hasZeroPurchaseCost(line)) return true;
   const name = String(line.productName || '');
   return /^ANY-CARE-/i.test(String(line.pnCode||'')) || ['Care服务','服务'].includes(line.category) || /清灰|装系统|系统安装|系统重装|CARE/i.test(name) || /^联想\s*服务\s/.test(name) || /^检测[－-]专业检测$/.test(name)
     || /^(服务|延保)[－-]/.test(name) || /^电脑检测维修$/.test(name);
@@ -50,6 +56,10 @@ async function resolveDocumentTaxBasis(order, lines, transaction, originIndex = 
   const cutoff = new Date(new Date(order.archive_time || new Date()).getTime() + 8 * 3600000).toISOString().slice(0, 23).replace('T', ' ');
   const result = [];
   for (const line of lines) {
+    if (hasZeroPurchaseCost(line)) {
+      result.push({ ...line, purchaseTaxBasis: confirmedZeroServiceTaxBasis() });
+      continue;
+    }
     // An exact, confirmed acquisition foundation outranks a heuristic latest
     // inbound source. Do not discard it merely because that source is a return.
     const attached = line.inventoryFoundation;
@@ -188,4 +198,4 @@ async function attachPurchaseTaxBasis(order, lines, transaction, originIndex = n
   if(originIndex)return resolveDocumentTaxBasis(order,lines,transaction,originIndex);
   return require('../inventory/foundation').applySalesTaxBasis(order,lines,transaction);
 }
-module.exports = { VERSION, LEGACY_VERSION, normalizeInvoiceType, isService, calculateVat, attachPurchaseTaxBasis, resolveDocumentTaxBasis };
+module.exports = { VERSION, LEGACY_VERSION, normalizeInvoiceType, isService, confirmedZeroServiceTaxBasis, calculateVat, attachPurchaseTaxBasis, resolveDocumentTaxBasis };
