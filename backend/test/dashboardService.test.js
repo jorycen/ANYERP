@@ -13,7 +13,7 @@ test('经营看板区域筛选兼容MySQL DISTINCT严格排序规则', async () 
   let regionSql = '';
   const dataSource = {
     query: async sql => {
-      if (sql.includes('SELECT STORE_ID AS storeId')) return [{ storeId: 'STORE_1' }];
+      if (sql.includes('SELECT s.STORE_ID AS storeId')) return [{ storeId: 'STORE_1' }];
       if (sql.includes('SELECT DISTINCT r.REGION_ID')) regionSql = sql;
       return [];
     },

@@ -1,3 +1,4 @@
+const { excludeVirtualReportStores } = require('../../utils/reportStoreScope');
 const { QueryTypes } = require('sequelize');
 const { sequelize } = require('../../models');
 
@@ -73,7 +74,7 @@ function resolveDates(query = {}) {
   return { startDate, endDate };
 }
 
-async function resolveStoreIds(user, requestedStoreId, requestedRegionId) {
+async function resolveStoreIds(user, requestedStoreId, requestedRegionId, reportOnly) {
   let storeIds = Array.isArray(user?.accessibleStoreIds) ? user.accessibleStoreIds.map(String) : [];
   if (storeIds.includes('*')) {
     const stores = await sequelize.query(
@@ -100,7 +101,7 @@ async function resolveStoreIds(user, requestedStoreId, requestedRegionId) {
     );
     storeIds = rows.map(row => String(row.storeId));
   }
-  return storeIds;
+  return reportOnly ? excludeVirtualReportStores(storeIds) : storeIds;
 }
 
 function calculateOrder(rows) {
@@ -195,7 +196,7 @@ function summarize(items, operatingExpense) {
   return require('./financialProfitEngine').summarize(items, operatingExpense);
 }
 
-async function resolveFilters(ctx) {
+async function resolveFilters(ctx, { reportOnly = true } = {}) {
   const dates = resolveDates(ctx.query.periodType
     ? require('./financeOverviewController').resolvePeriod(ctx.query)
     : ctx.query);
@@ -205,7 +206,8 @@ async function resolveFilters(ctx) {
     storeIds: await resolveStoreIds(
       ctx.state.user,
       String(ctx.query.storeId || '').trim(),
-      String(ctx.query.regionId || '').trim()
+      String(ctx.query.regionId || '').trim(),
+      reportOnly
     ),
     orderNo: String(ctx.query.orderNo || '').trim(),
     status: String(ctx.query.status || '').trim()

@@ -1,3 +1,4 @@
+const { excludeVirtualReportStores } = require('../../utils/reportStoreScope');
 const { recordDatabaseStage } = require('../../utils/databaseTiming');
 const { QueryTypes, Op } = require('sequelize');
 const {
@@ -393,9 +394,10 @@ async function getMonthlyTaskAchievement(ctx) {
   const monthKey = (leaderboardOnly ? '' : String(ctx.query.monthKey || ctx.query.month_key || '').trim()) || businessDate.slice(0, 7);
   const reportScope = companyWideRank ? ['*'] : await resolveReportStoreIds(user);
   const globalScope = reportScope.includes('*');
-  const storeIds = companyWideRank
+  const scopedStoreIds = companyWideRank
     ? (await Store.findAll({ where: { is_deleted: 0, status: 1 }, attributes: ['store_id'], raw: true })).map(row => String(row.store_id))
     : await resolveStores(user, dimension === 'store' ? (ctx.query.storeId || ctx.query.store_id) : '');
+  const storeIds = await excludeVirtualReportStores(scopedStoreIds);
   const { startAt, endAt } = reportActualRange(leaderboardOnly ? { startDate: `${monthKey}-01`, endDate: businessDate } : ctx.query, monthKey);
   if (!storeIds.length) {
     ctx.body = { code: 0, data: leaderboardOnly ? { monthKey, leaderboard: [] } : {

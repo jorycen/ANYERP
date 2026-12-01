@@ -427,7 +427,10 @@ async function report(ctx) {
   const monthKey = month(ctx, ctx.query.monthKey);
   const own = ctx.query.view === 'mine';
   const managed = ctx.query.view === 'managed';
-  const stores = (await storesFor(user)).filter(store =>
+  const readable = await storesFor(user);
+  const { excludeVirtualReportStores } = require('../../utils/reportStoreScope');
+  const visibleStoreIds = new Set(await excludeVirtualReportStores(readable.map(store => String(store.store_id))));
+  const stores = readable.filter(store => visibleStoreIds.has(String(store.store_id)) &&
     (!ctx.query.storeId || key(store.store_id) === key(ctx.query.storeId)) && (!managed || permissions(user, store).manager));
   if (managed) {
     if (!ctx.query.storeId || !ctx.query.staffId) ctx.throw(400, '请选择门店和员工');

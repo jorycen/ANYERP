@@ -85,7 +85,7 @@ async function review(ctx) {
   await M.sequelize.transaction(async transaction => {
     await lockStore(ctx, body.storeId, transaction);
     if (await isClosed(businessDate.slice(0,7), transaction)) ctx.throw(409, '该月份已关账，请在开放月份登记调整');
-    const accessible = await require('./financialProfitController').resolveFilters({ ...ctx, query: { startDate: businessDate, endDate: businessDate } });
+    const accessible = await require('./financialProfitController').resolveFilters({ ...ctx, query: { startDate: businessDate, endDate: businessDate } }, { reportOnly: false });
     const report = await rawReport(accessible, transaction);
     const event = [...report.items,...report.policyItems,...report.expenseEntries].find(row => row.eventKey === body.eventKey);
     if (!event || (event.storeId ? String(event.storeId) !== String(body.storeId) : String([...(event.scopeStoreIds || [])].map(String).sort()[0]) !== String(body.storeId))) ctx.throw(404, '当前权限范围内未找到待核实明细');
@@ -193,7 +193,7 @@ async function adjust(ctx) {
     if (duplicate.length) ctx.throw(409, '此调整已保存，请刷新，不能重复提交');
     if (body.observedHash) {
       const sourceDate = validDate(body.sourceDate);
-      const sourceFilters = await require('./financialProfitController').resolveFilters({ ...ctx, query: { startDate: sourceDate, endDate: sourceDate } });
+      const sourceFilters = await require('./financialProfitController').resolveFilters({ ...ctx, query: { startDate: sourceDate, endDate: sourceDate } }, { reportOnly: false });
       const live = await rawReport(sourceFilters, transaction);
       const observed = [...live.items,...live.policyItems,...live.expenseEntries].find(row => row.eventKey === body.sourceEventKey);
       if ((observed?.sourceHash || 'deleted') !== body.observedHash) ctx.throw(409, '原始依据再次变化，请重新查看差异后调整');

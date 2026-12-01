@@ -5,7 +5,8 @@ const {
   roundMoney,
   toNumber
 } = require('./dashboardDataSource');
-const { resolveReportStoreIds, isSelfOnlyReportUser } = require('../../utils/storePermissions');
+const { isSelfOnlyReportUser, resolveReportStoreIds } = require('../../utils/storePermissions');
+const { excludeVirtualReportStores, resolveVisibleReportStoreIds } = require('../../utils/reportStoreScope');
 const { allocateProfit, allocateAdjustment, isInstantRetail, instantRetailStaffShares, instantRetailReturnShares } = require('./performanceAllocation');
 
 const PROFIT_ROLES = new Set(['boss', 'admin', 'finance', 'manager']);
@@ -392,13 +393,7 @@ class DashboardService {
 
   async buildFilters(user, query = {}) {
     const selfOnly = isSelfOnlyReportUser(user);
-    let storeIds = await resolveReportStoreIds(user);
-    if (storeIds.includes('*')) {
-      const rows = await this.dataSource.query(
-        'SELECT STORE_ID AS storeId FROM T_STORE WHERE IS_DELETED = 0 AND STATUS = 1'
-      );
-      storeIds = rows.map(row => String(row.storeId));
-    }
+    let storeIds = await resolveVisibleReportStoreIds(user, this.dataSource.query.bind(this.dataSource));
     if (!storeIds.length) return { stores: [], employees: [], productLines: [], regions: [] };
     const filters = await this.dataSource.getFilters({ storeIds });
     if (selfOnly) {
@@ -421,10 +416,7 @@ class DashboardService {
   }
 
   async buildCompanyGrossProfitRanking(range, archiveScope) {
-    const companyStores = await this.dataSource.query(
-      'SELECT STORE_ID AS storeId FROM T_STORE WHERE IS_DELETED = 0 AND STATUS = 1'
-    );
-    const companyStoreIds = companyStores.map(row => String(row.storeId));
+    const companyStoreIds = await excludeVirtualReportStores(['*'], this.dataSource.query.bind(this.dataSource));
     if (!companyStoreIds.length) return [];
     const companyFilters = {
       storeIds: companyStoreIds,
@@ -441,6 +433,7 @@ class DashboardService {
         LEFT JOIN T_STAFF_ROLE sr ON sr.STAFF_ID = s.STAFF_ID
         LEFT JOIN T_ROLE r ON r.ROLE_ID = sr.ROLE_ID AND r.STATUS = 1
        WHERE s.STATUS = 1 AND s.IS_DELETED = 0
+         AND s.STORE_ID IN (:companyStoreIds)
          AND (
            LOWER(COALESCE(r.ROLE_CODE, '')) IN ('staff', 'clerk', 'manager', 'store_manager', 'store_admin')
            OR LOWER(COALESCE(s.ROLE_CODE, '')) IN ('staff', 'clerk', 'manager', 'store_manager', 'store_admin')
@@ -452,7 +445,7 @@ class DashboardService {
             WHERE sdp.STAFF_ID = s.STAFF_ID
               AND sdp.DISTRIBUTOR_ID = 'DIST003'
          )
-    `);
+    `, { companyStoreIds });
     const rankingByStaffId = new Map(companyRanking.map(row => [String(row.staffId || ''), row]));
     companyRoster.forEach(staff => {
       const staffId = String(staff.staffId || '');
@@ -478,24 +471,14 @@ class DashboardService {
 
   async resolveOperatingFilters(user, query) {
     const selfOnly = isSelfOnlyReportUser(user);
-    let storeIds = await resolveReportStoreIds(user);
-    if (storeIds.includes('*')) {
-      const rows = await this.dataSource.query(
-        'SELECT STORE_ID AS storeId FROM T_STORE WHERE IS_DELETED = 0 AND STATUS = 1'
-      );
-      storeIds = rows.map(row => String(row.storeId));
+    const authorizedStoreIds = await resolveReportStoreIds(user);
+    if (!authorizedStoreIds.length) throw Object.assign(new Error('当前账号尚未分配门店'), { status: 403 });
+    if (query.storeId && !authorizedStoreIds.includes('*') && !authorizedStoreIds.includes(String(query.storeId))) {
+      throw Object.assign(new Error('无权访问该门店'), { status: 403 });
     }
-    if (!storeIds.length) {
-      const error = new Error('当前账号尚未分配门店');
-      error.status = 403;
-      throw error;
-    }
-    if (query.storeId && !storeIds.includes(String(query.storeId))) {
-      const error = new Error('无权访问该门店');
-      error.status = 403;
-      throw error;
-    }
-    if (query.regionId) {
+    let storeIds = await excludeVirtualReportStores(authorizedStoreIds, this.dataSource.query.bind(this.dataSource));
+    if (query.storeId) storeIds = storeIds.filter(id => id === String(query.storeId));
+    if (query.regionId && storeIds.length) {
       const regionStores = await this.dataSource.query(
         `SELECT STORE_ID AS storeId
            FROM T_STORE
@@ -507,8 +490,8 @@ class DashboardService {
     }
 
     return {
-      storeIds,
-      storeId: query.storeId || '',
+      storeIds: storeIds.length ? storeIds : ['__NO_STORE__'],
+      storeId: storeIds.length ? query.storeId || '' : '',
       regionId: query.regionId || '',
       employeeId: selfOnly ? String(user.staffId || '') : (query.employeeId || ''),
       productLine: query.productLine || '',

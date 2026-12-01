@@ -1,3 +1,4 @@
+const { EXCLUDED_REPORT_REGION, excludeVirtualReportStores } = require('../../utils/reportStoreScope');
 const { QueryTypes } = require('sequelize');
 const XLSX = require('xlsx');
 const { sequelize } = require('../../models');
@@ -97,7 +98,7 @@ async function resolveStoreIds(user, regionId, storeId) {
     storeIds = rows.map(row => String(row.storeId));
   }
   if (storeId) storeIds = storeIds.filter(id => id === String(storeId));
-  return storeIds;
+  return excludeVirtualReportStores(storeIds);
 }
 
 async function resolveAccessibleRegionIds(user, storeIds) {
@@ -133,9 +134,10 @@ async function queryAccountSummary(regionId, accessibleRegionIds) {
        FROM T_SETTLEMENT_ACCOUNT sa
        LEFT JOIN T_SETTLEMENT_ACCOUNT_TRANSACTION sat ON sat.ACCOUNT_ID = sa.ACCOUNT_ID
       WHERE sa.STATUS = 1 ${regionClause}
+        AND NOT EXISTS (SELECT 1 FROM T_REGION r WHERE r.REGION_ID = sa.REGION_ID AND r.NAME = :excludedReportRegion)
       GROUP BY sa.ACCOUNT_ID, sa.ACCOUNT_NAME, sa.ACCOUNT_TYPE
       ORDER BY sa.SORT_ORDER ASC, sa.ACCOUNT_ID ASC`,
-    { replacements, type: QueryTypes.SELECT }
+    { replacements: { ...replacements, excludedReportRegion: EXCLUDED_REPORT_REGION }, type: QueryTypes.SELECT }
   );
 
   const policyIds = accounts.filter(row => row.accountType === 'POLICY_RECEIVABLE').map(row => row.accountId);
@@ -186,6 +188,7 @@ async function queryRebateOverview(regionId, accessibleRegionIds, storeIds) {
       ? 'AND (sa.REGION_ID IN (:accessibleRegionIds) OR sa.REGION_ID IS NULL)'
       : '';
   const replacements = {
+    excludedReportRegion: EXCLUDED_REPORT_REGION,
     storeIds: storeIds.length ? storeIds : ['__NO_STORE__'],
     ...(regionId ? { regionId } : {}),
     ...(accessibleRegionIds ? { accessibleRegionIds: accessibleRegionIds.length ? accessibleRegionIds : ['__NO_REGION__'] } : {})
@@ -200,6 +203,7 @@ async function queryRebateOverview(regionId, accessibleRegionIds, storeIds) {
          LEFT JOIN T_SETTLEMENT_ACCOUNT_TRANSACTION sat ON sat.ACCOUNT_ID = sa.ACCOUNT_ID
         WHERE sa.STATUS = 1
           AND sa.ACCOUNT_TYPE = 'SUPPLIER_REBATE'
+          AND NOT EXISTS (SELECT 1 FROM T_REGION r WHERE r.REGION_ID = sa.REGION_ID AND r.NAME = :excludedReportRegion)
           ${regionClause}
         GROUP BY sa.ACCOUNT_ID, sa.ACCOUNT_NAME, sa.SUPPLIER_ID
         HAVING amount > 0
@@ -248,6 +252,7 @@ async function queryPaymentSummary(regionId, accessibleRegionIds) {
       : '';
   const replacements = {
     sourceTypes: PAYMENT_SOURCE_TYPES,
+    excludedReportRegion: EXCLUDED_REPORT_REGION,
     ...(regionId ? { regionId } : {}),
     ...(accessibleRegionIds ? { accessibleRegionIds: accessibleRegionIds.length ? accessibleRegionIds : ['__NO_REGION__'] } : {})
   };
@@ -272,7 +277,7 @@ async function queryPaymentSummary(regionId, accessibleRegionIds) {
          ) a ON a.PAYABLE_ID = p.PAYABLE_ID
         WHERE p.SOURCE_TYPE IN (:sourceTypes)
           AND p.STATUS NOT IN ('paid', 'offset', 'cancelled')
-          ${regionClause}`,
+          ${regionClause} AND NOT EXISTS (SELECT 1 FROM T_REGION r WHERE r.REGION_ID = p.REGION_ID AND r.NAME = :excludedReportRegion)`,
       { replacements, type: QueryTypes.SELECT }
     ),
     sequelize.query(
@@ -287,7 +292,7 @@ async function queryPaymentSummary(regionId, accessibleRegionIds) {
         WHERE s.IS_DELETED = 0
           AND s.STATUS <> 'voided'
           AND s.SETTLEMENT_TYPE IN ('supplier', 'expense', 'reimbursement')
-          ${settlementRegionClause}`,
+          ${settlementRegionClause} AND NOT EXISTS (SELECT 1 FROM T_REGION r WHERE r.REGION_ID = s.REGION_ID AND r.NAME = :excludedReportRegion)`,
       { replacements, type: QueryTypes.SELECT }
     ),
     sequelize.query(
@@ -305,7 +310,7 @@ async function queryPaymentSummary(regionId, accessibleRegionIds) {
          ) a ON a.PAYABLE_ID = p.PAYABLE_ID
         WHERE p.SOURCE_TYPE IN (:sourceTypes)
           AND p.STATUS NOT IN ('paid', 'offset', 'cancelled')
-          ${regionClause}
+          ${regionClause} AND NOT EXISTS (SELECT 1 FROM T_REGION r WHERE r.REGION_ID = p.REGION_ID AND r.NAME = :excludedReportRegion)
         GROUP BY COALESCE(NULLIF(p.SUPPLIER_NAME, ''), NULLIF(p.PAYEE_NAME, ''), '未命名供应商')
         ORDER BY amount DESC
         `,
@@ -319,7 +324,7 @@ async function queryPaymentSummary(regionId, accessibleRegionIds) {
         WHERE s.IS_DELETED = 0
           AND s.STATUS <> 'voided'
           AND s.SETTLEMENT_TYPE IN ('supplier', 'expense', 'reimbursement')
-          ${settlementRegionClause}
+          ${settlementRegionClause} AND NOT EXISTS (SELECT 1 FROM T_REGION r WHERE r.REGION_ID = s.REGION_ID AND r.NAME = :excludedReportRegion)
         GROUP BY COALESCE(NULLIF(s.SUPPLIER_NAME, ''), NULLIF(s.PAYEE_NAME, ''), '未命名供应商')
         HAVING amount > 0
         ORDER BY amount DESC

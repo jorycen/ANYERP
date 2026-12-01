@@ -1,6 +1,7 @@
 const M=require('../../models');
 const {Op,QueryTypes}=require('sequelize');
-const {resolveReportStoreIds}=require('../../utils/storePermissions');
+const { resolveReportStoreIds } = require('../../utils/storePermissions');
+const { excludeVirtualReportStores } = require('../../utils/reportStoreScope');
 
 const {FIELDS,getInventoryQuantitySnapshot}=require('../../utils/inventoryQuantities');
 const {inventoryPnCode,uniquePnCodes}=require('../../utils/productPn');
@@ -89,10 +90,15 @@ function actualCostDetails(detail, layers) {
 async function load(query,user){
  const actual = query.costView === 'actual';
  const dims=dimensions(query.dimensions);
+ const authorized = await resolveReportStoreIds(user);
+ if (query.storeId && !authorized.includes('*') && !authorized.includes(String(query.storeId))) {
+  throw Object.assign(Error('无权访问该门店库存报表'), { status: 403 });
+ }
+ const scope = await excludeVirtualReportStores(query.storeId ? [String(query.storeId)] : authorized);
  return M.sequelize.transaction({readOnly:true},async transaction=>{
-  const scope=await resolveReportStoreIds(user);
-  if(query.storeId&&!scope.includes('*')&&!scope.map(String).includes(String(query.storeId)))throw Object.assign(Error('无权访问该门店库存报表'),{status:403});
-  const where={};if(!scope.includes('*'))where.store_id={[Op.in]:scope};if(query.storeId)where.store_id=query.storeId;if(query.regionId)where.region_id=query.regionId;if(query.distributorId)where.distributor_id=query.distributorId;
+  const where={store_id:{[Op.in]:scope}};
+  if(query.regionId)where.region_id=query.regionId;
+  if(query.distributorId)where.distributor_id=query.distributorId;
   const stores=await M.Store.findAll({where,raw:true,transaction}),storeIds=stores.map(r=>r.store_id);
   const at=new Date();
   const [sns,stock,locations]=await Promise.all([

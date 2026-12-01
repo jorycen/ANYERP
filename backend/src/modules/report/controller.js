@@ -28,7 +28,8 @@ const { normalizeParticipants } = require('./dashboardDataSource');
 const { allocateProfit, allocateAdjustment, isInstantRetail, splitInstantRetail, instantRetailStaffShares } = require('./performanceAllocation');
 const { PERFORMANCE_SALE_STATUSES: POSITIVE_SALES_ORDER_STATUSES, returnEvents, savedItemProfit, profitExportItems } = require('./performanceEvents');
 const { buildDecisionInsights, buildAiAdvisor } = require('./decisionEngine');
-const { resolveReportStoreIds, isSelfOnlyReportUser } = require('../../utils/storePermissions');
+const { isSelfOnlyReportUser } = require('../../utils/storePermissions');
+const { resolveVisibleReportStoreIds } = require('../../utils/reportStoreScope');
 const { appendOperatingSourceCondition, INTERNAL_TRANSFER_SOURCE } = require('./operatingScope');
 const {
   snapshotToResponse
@@ -233,7 +234,7 @@ async function getEmployeeReportStoreIds(user, requestedStoreId) {
 }
 
 async function getReportStoreIds(user, requestedStoreId) {
-  const readableStoreIds = await resolveReportStoreIds(user);
+  const readableStoreIds = await resolveVisibleReportStoreIds(user);
   const where = { is_deleted: 0, status: 1 };
   if (!readableStoreIds.includes('*')) {
     where.store_id = readableStoreIds.length ? { [Op.in]: readableStoreIds } : '__NO_STORE__';
@@ -255,7 +256,7 @@ async function getSalesReport(ctx) {
   const selfOnly = isSelfOnlyReportUser(user);
 
   const whereStore = {};
-  const reportStoreIds = await resolveReportStoreIds(user);
+  const reportStoreIds = await resolveVisibleReportStoreIds(user);
   if (!reportStoreIds.includes('*')) whereStore.store_id = reportStoreIds;
   if (storeId && !reportStoreIds.includes('*') && !reportStoreIds.map(String).includes(String(storeId))) {
     ctx.throw(403, '无权访问该门店销售报表');
@@ -652,7 +653,7 @@ async function getCustomerSourceDetail(ctx) {
 async function getProductAnalysisDetail(ctx) {
   const { productId = '', keyword = '', startDate, endDate, storeId = '', page = 1, pageSize = 20 } = ctx.query;
   const user = ctx.state.user;
-  const allowedStores = await resolveReportStoreIds(user);
+  const allowedStores = await resolveVisibleReportStoreIds(user);
   if (!allowedStores.length) { ctx.body = { rows: [], pagination: { total: 0, page: 1, pageSize: Number(pageSize) } }; return; }
   const conditions = ['o.IS_DELETED = 0', 'o.ORDER_STATUS IN (:statuses)', allowedStores.includes('*') ? '1=1' : 'o.STORE_ID IN (:storeIds)'];
   const replacements = { statuses: POSITIVE_SALES_ORDER_STATUSES, storeIds: allowedStores };

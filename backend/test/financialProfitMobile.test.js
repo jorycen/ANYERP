@@ -4,7 +4,7 @@ const { sequelize } = require('../src/models');
 const C = require('../src/modules/report/financialProfitController');
 
 test('小程序利润接口返回统一经营毛利与逐店数据，保留零值及待核算状态', async t => {
-  t.mock.method(sequelize, 'query', async () => []);
+  t.mock.method(sequelize, 'query', async sql => sql.includes('SELECT s.STORE_ID AS storeId') ? [{ storeId: 'S' }] : []);
   const summary = { operatingExpense: 30, taxComplete: false, pendingOrderCount: 1 };
   t.mock.method(require('../src/modules/report/financialProfitEngine'), 'query', async () => ({
     items: [], summary, storeSummaries: [{ storeId: 'S', summary }], expenseEntries: [], issueItems: []
@@ -32,7 +32,7 @@ test('小程序利润接口返回统一经营毛利与逐店数据，保留零�
 });
 
 test('小程序年月日筛选与后台显式期间使用相同范围且不扩大门店权限', async t => {
-  t.mock.method(sequelize, 'query', async () => []);
+  t.mock.method(sequelize, 'query', async sql => sql.includes('SELECT s.STORE_ID AS storeId') ? [{ storeId: 'S' }] : []);
   const context = query => ({ query, state: { user: { accessibleStoreIds: ['S'] } } });
   const month = await C.resolveFilters(context({ periodType: 'month', date: '2024-02-20', storeId: 'S' }));
   const web = await C.resolveFilters(context({ startDate: '2024-02-01', endDate: '2024-02-29', storeId: 'S' }));
@@ -47,7 +47,7 @@ test('小程序年月日筛选与后台显式期间使用相同范围且不扩�
 });
 
 test('公司标签只在完整公司范围显示，空范围金额仍按统一引擎返回', async t => {
-  t.mock.method(sequelize, 'query', async sql => sql.includes('SELECT STORE_ID AS storeId FROM T_STORE') ? [{ storeId: 'S' }] : []);
+  t.mock.method(sequelize, 'query', async sql => (sql.includes('SELECT STORE_ID AS storeId FROM T_STORE') || sql.includes('SELECT s.STORE_ID AS storeId')) ? [{ storeId: 'S' }] : []);
   for (const [query, scope] of [[{}, '公司经营利润'], [{ storeId: 'S' }, '所选范围财务经营利润']]) {
     const ctx = { query: { ...query, startDate: '2026-10-01', endDate: '2026-10-31' }, state: { user: { accessibleStoreIds: ['*'] } } };
     await C.getFinancialProfitOrders(ctx);

@@ -29,7 +29,7 @@ async function load(user, query) {
   const reportRole = query.reportRole || 'all';
   if (!['all','staff','manager','product','operations'].includes(reportRole)) throw Object.assign(new Error('报表分类无效'), {status:400});
   if (!canViewProfit(user)) throw Object.assign(new Error('无权查看员工毛利汇总'), { status: 403 });
-  const chunks = periods(query), stores = await C.scope(user, query.storeId), storeIds = stores.map(s => String(s.store_id));
+  const chunks = periods(query), stores = await C.scope(user, query.storeId, true), storeIds = stores.map(s => String(s.store_id));
   const salesStoreIds=storeIds.filter(id=>!isProductWarehouse(id));
   const selected = isSelfOnlyReportUser(user) ? String(user.staffId) : String(query.employeeId || '');
   const managerTimeline=timeline.createLoader({user,stores});
@@ -39,7 +39,7 @@ async function load(user, query) {
     const range = buildRanges(period).current, filters = { storeIds:salesStoreIds, storeId: query.storeId || '', archiveScope: 'archived' };
     const [orders, adjustments, configs, expenses] = await Promise.all([
       salesStoreIds.length ? source.getEmployeeOrderRows(filters, range) : [],
-      salesStoreIds.length ? source.getApprovedAdjustments(filters, range) : [], C.options(user, period.month, query.storeId),
+      salesStoreIds.length ? source.getApprovedAdjustments(filters, range) : [], C.options(user, period.month, query.storeId, true),
       salesStoreIds.length ? deduction.loadMonthly({ storeIds:salesStoreIds, user, startDate: period.startDate, endDate: period.endDate }) : []
     ]);
     const performance=buildEmployeePerformance(orders,adjustments,'',true,{allDetails:true});

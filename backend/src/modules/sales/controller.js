@@ -1488,10 +1488,10 @@ async function exportOrders(ctx) {
     if (!hasGlobalStoreScope && !orderStoreIds.map(String).includes(String(storeId))) {
       ctx.throw(403, '无权导出该门店订单');
     }
-    where.store_id = storeId;
-  } else if (!hasGlobalStoreScope) {
-    where.store_id = orderStoreIds.length > 0 ? orderStoreIds : '__NO_ACCESS__';
   }
+  const { excludeVirtualReportStores } = require('../../utils/reportStoreScope');
+  const reportStoreIds = await excludeVirtualReportStores(storeId ? [String(storeId)] : orderStoreIds);
+  where.store_id = { [Op.in]: reportStoreIds };
   if (!isDealerTraceAccount(user) && !isStoreManagerAccount(getUserRoles(user))) {
     const visibility = buildSalesOrderVisibilityCondition(user);
     if (visibility) where[Op.and] = [visibility];

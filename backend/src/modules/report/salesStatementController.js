@@ -1,6 +1,7 @@
 const { QueryTypes } = require('sequelize');
 const { sequelize } = require('../../models');
-const { resolveReportStoreIds, isSelfOnlyReportUser } = require('../../utils/storePermissions');
+const { isSelfOnlyReportUser } = require('../../utils/storePermissions');
+const { resolveVisibleReportStoreIds } = require('../../utils/reportStoreScope');
 const { summarizeAllocatedExpenses } = require('../finance/expenseCostAllocation');
 const { INTERNAL_TRANSFER_SOURCE } = require('./operatingScope');
 const { canViewProfit } = require('./dashboardService');
@@ -100,7 +101,7 @@ async function getSalesStatement(ctx) {
     startDate: customRange.startDate, endDate: customRange.endDate, startAt: customRange.startAt, endAt: customRange.endAt }
     : monthRange(ctx.query.startMonth, ctx.query.endMonth);
   const user = ctx.state.user;
-  const readableStoreIds = (await resolveReportStoreIds(user)).map(String);
+  const readableStoreIds = (await resolveVisibleReportStoreIds(user)).map(String);
   let storeIds = readableStoreIds.includes('*')
     ? (await sequelize.query(
       'SELECT STORE_ID AS storeId FROM T_STORE WHERE IS_DELETED = 0 AND STATUS = 1',

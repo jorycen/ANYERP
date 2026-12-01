@@ -19,17 +19,21 @@ function month(value) {
   return value;
 }
 function canConfigure(user) { return getUserRoles(user).some(x => ['boss', 'admin', 'system_admin'].includes(x)); }
-async function scope(user, storeId = '') {
+async function scope(user, storeId = '', reportOnly = false) {
   let ids = await resolveReportStoreIds(user);
   const stores = await M.Store.findAll({ where: { is_deleted: 0, status: 1,
     ...(ids.includes('*') ? {} : { store_id: { [Op.in]: ids } }) }, raw: true });
   ids = stores.map(x => String(x.store_id));
   if (storeId && !ids.includes(String(storeId))) fail('无权访问该门店', 403);
-  return stores.filter(x => !storeId || String(x.store_id) === String(storeId));
+  const selected = stores.filter(x => !storeId || String(x.store_id) === String(storeId));
+  if (!reportOnly) return selected;
+  const { excludeVirtualReportStores } = require('../../utils/reportStoreScope');
+  const allowed = new Set(await excludeVirtualReportStores(selected.map(store => String(store.store_id))));
+  return selected.filter(store => allowed.has(String(store.store_id)));
 }
-async function options(user, monthKey, storeId = '') {
+async function options(user, monthKey, storeId = '', reportOnly = false) {
   month(monthKey);
-  const stores = await scope(user, storeId), ids = stores.map(x => x.store_id);
+  const stores = await scope(user, storeId, reportOnly), ids = stores.map(x => x.store_id);
   const staff = ids.length ? await M.sequelize.query(`SELECT s.STAFF_ID staffId,s.NAME employeeName,s.STORE_ID storeId,
     GROUP_CONCAT(DISTINCT COALESCE(r.ROLE_CODE,s.ROLE_CODE)) roles,
     GROUP_CONCAT(DISTINCT COALESCE(r.NAME,s.ROLE_CODE)) roleNames

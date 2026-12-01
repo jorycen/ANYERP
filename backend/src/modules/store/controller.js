@@ -7,7 +7,7 @@ const { paginate, formatPaginatedResult } = require('../../utils');
 const { generateId } = require('../../utils');
 const { ensureStandardLocationsForStores } = require('../../utils/standardLocations');
 const { isBoss, isDealerTraceAccount } = require('../../utils/snTracePermission');
-const { resolveAllReadableStoreIds, resolveReportStoreIds } = require('../../utils/storePermissions');
+const { resolveAllReadableStoreIds } = require('../../utils/storePermissions');
 const {
   accessibleDistributorIds: getAccessibleDistributorIds,
   resolveOrderStoreIds
@@ -133,7 +133,8 @@ async function getOrderStoreOptions(ctx) {
  * 店长/店员返回账号已配置的有效门店；BOSS返回系统全部有效门店。
  */
 async function getReadableStoreList(ctx) {
-  const storeIds = await resolveReportStoreIds(ctx.state.user || {});
+  const { resolveVisibleReportStoreIds } = require('../../utils/reportStoreScope');
+  const storeIds = await resolveVisibleReportStoreIds(ctx.state.user || {});
   const where = { is_deleted: 0, status: 1 };
   if (!storeIds.includes('*')) where.store_id = storeIds.length ? storeIds : '__NO_STORE__';
 
