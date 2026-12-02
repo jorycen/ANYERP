@@ -47,7 +47,7 @@
                 <template v-else>
                   <el-button link type="primary" @click="openInstance(row.instance_id, row)">审批详情</el-button>
                   <el-button v-if="canViewOriginal(row.Instance)" link @click="openOriginalFromRow(row)">原始单据</el-button>
-                  <el-button v-if="row.Instance?.business_type === 'expense'" link type="warning" @click="openAttributionEditor(row)">归属及摊销</el-button>
+                  <el-button v-if="row.Instance?.business_type === 'expense'" link type="warning" @click="openAttributionEditor(row)">调整分月摊销</el-button>
                   <el-button link type="success" @click="review(row, 'approve')">通过</el-button>
                   <el-button link type="danger" @click="review(row, 'reject')">拒绝</el-button>
                 </template>
@@ -348,9 +348,13 @@
     <el-dialog v-model="attributionEditVisible" title="调整费用归属及摊销" width="720px">
       <ExpenseProfitDeductionFields v-if="attributionProfitDeduction" v-model="attributionProfitDeduction" :store-id="attributionSourceStoreId" :amount="attributionEditAmount" />
       <el-form-item label="经营归属月份" required><el-date-picker v-model="attributionEditMonth" type="month" value-format="YYYY-MM" :clearable="false" /></el-form-item>
-      <el-form-item label="费用计入期间">
-        <el-date-picker v-model="attributionAmortizationRange" type="monthrange" value-format="YYYY-MM" start-placeholder="起始月份" end-placeholder="结束月份" range-separator="至" />
-        <span class="form-help">留空按归属月一次计入</span>
+      <el-form-item label="分月摊销">
+        <el-switch :model-value="Boolean(attributionAmortizationRange)" @change="toggleAttributionAmortization" />
+        <el-date-picker v-if="attributionAmortizationRange" v-model="attributionAmortizationRange[0]"
+          type="month" value-format="YYYY-MM" placeholder="起始月份" :clearable="false" />
+        <el-date-picker v-if="attributionAmortizationRange" v-model="attributionAmortizationRange[1]"
+          type="month" value-format="YYYY-MM" placeholder="结束月份" :clearable="false" />
+        <span v-if="!attributionAmortizationRange" class="form-help">关闭时按经营归属月一次计入</span>
       </el-form-item>
       <el-alert title="只影响经营核算，不自动扣减员工绩效。跨经销商分摊保留审计，付款来源不变。" type="info" :closable="false" />
       <el-select v-model="attributionEditType" style="margin:14px 0"><el-option label="门店承担" value="STORE" /><el-option label="产品端承担" value="PRODUCT_SIDE" /></el-select>
@@ -503,6 +507,11 @@ const attributionEditRows = ref([])
 const attributionEditMonth = ref('')
 const attributionProfitDeduction = ref(null)
 const attributionAmortizationRange = ref(null)
+function toggleAttributionAmortization(enabled) {
+  attributionAmortizationRange.value = enabled
+    ? [attributionEditMonth.value, attributionEditMonth.value]
+    : null
+}
 const formatExpenseSchedule = (start, end) => start && end ? `${start} 至 ${end}` : '按归属月一次计入'
 const attributionEditType = ref('STORE'), attributionStores = ref([]), attributionSourceStoreId = ref('')
 const attributionEditMethod = ref('AVERAGE')
@@ -1148,6 +1157,10 @@ async function openAttributionEditor(row) {
   }
 }
 async function saveAttributionEditor() {
+  const range = attributionAmortizationRange.value
+  if (range && (!range[0] || !range[1] || range[1] < range[0])) {
+    return ElMessage.warning('请选择有效的摊销起始月份和结束月份')
+  }
   if (!attributionEditExpenseId.value) return
   if (attributionEditType.value === 'STORE' && attributionEditMethod.value === 'MANUAL' && Math.abs(attributionEditTotal.value - attributionEditAmount.value) > 0.01) {
     ElMessage.warning('分摊金额必须等于费用总额')
