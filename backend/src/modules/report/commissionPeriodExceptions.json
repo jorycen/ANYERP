@@ -3,6 +3,13 @@
   "reason": "用户确认一次性将清单50笔优惠券、12笔教育套件历史校正及3张跨月销售归10月，真实日期和金额保留。",
   "sales": [
     {
+      "orderId": "5999aafabad1403ea11457cafb6853fc",
+      "orderNo": "ORD202612011040232789",
+      "postingTime": "2026-11-30T15:59:59.000Z",
+      "originalArchiveTime": "2026-12-01T11:10:33.000Z",
+      "batch": "NOVEMBER-SALE-PERIOD-20261202"
+    },
+    {
       "orderId": "62608e0c6c184b4695e1d05e1977aa9a",
       "orderNo": "ORD202610310655426396",
       "postingTime": "2026-10-31T06:55:42.000Z",
@@ -22,6 +29,30 @@
     }
   ],
   "adjustments": [
+    {
+      "adjustmentId": "5ffcec0190994691ab66588653410ca4",
+      "orderNo": "ORD202611291232311281",
+      "postingTime": "2026-11-30T15:59:59.000Z",
+      "batch": "NOVEMBER-CORRECTION-PERIOD-20261202"
+    },
+    {
+      "adjustmentId": "b3223cd98390455a904fbb4b714f5a22",
+      "orderNo": "ORD202611181154062102",
+      "postingTime": "2026-11-30T15:59:59.000Z",
+      "batch": "NOVEMBER-CORRECTION-PERIOD-20261202"
+    },
+    {
+      "adjustmentId": "0b46357d8b8c44c08d62968d026445ff",
+      "orderNo": "ORD202611190501265408",
+      "postingTime": "2026-11-30T15:59:59.000Z",
+      "batch": "NOVEMBER-CORRECTION-PERIOD-20261202"
+    },
+    {
+      "adjustmentId": "183f2d0d2d1b48b39e4fadefeaac5381",
+      "orderNo": "ORD202611030725059244",
+      "postingTime": "2026-11-30T15:59:59.000Z",
+      "batch": "NOVEMBER-CORRECTION-PERIOD-20261202"
+    },
     {
       "adjustmentId": "eedf1b4a718d4bccba4dd78c22a29d94",
       "adjustmentNo": "HCP-20261103-1746757115f54fe7aa9270a0b608a14e",
