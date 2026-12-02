@@ -234,10 +234,18 @@
           </template>
         </template>
         <template v-else-if="currentInstance.business_type === 'monthly_indicator_evidence'">
-          <el-descriptions v-if="currentInstance.payload?.resultText" border :column="1">
-            <el-descriptions-item label="检查结果">{{ currentInstance.payload.resultText }}</el-descriptions-item>
+          <el-descriptions border :column="1">
+            <el-descriptions-item label="提交人">{{ currentInstance.applicant_name || taskApplicant(detailReviewRow || currentInstance) }}</el-descriptions-item>
+            <el-descriptions-item v-if="currentInstance.payload?.resultText" label="检查结果">{{ currentInstance.payload.resultText }}</el-descriptions-item>
+            <el-descriptions-item v-else-if="currentInstance.payload?.indicatorEvidenceId" label="提交证明">
+              <div v-if="indicatorImage.loading">正在加载证明图片…</div>
+              <el-image v-else-if="indicatorImage.url" :src="indicatorImage.url"
+                :preview-src-list="[indicatorImage.url]" preview-teleported fit="contain"
+                style="display: block; width: min(100%, 480px); max-height: 320px" />
+              <div v-else-if="indicatorImage.error">图片加载失败，可尝试下载附件。</div>
+              <el-link type="primary" @click="downloadIndicatorEvidence(currentInstance.payload)">下载附件</el-link>
+            </el-descriptions-item>
           </el-descriptions>
-          <el-link v-else-if="currentInstance.payload?.indicatorEvidenceId" type="primary" @click="downloadIndicatorEvidence(currentInstance.payload)">查看证明附件</el-link>
         </template>
         <template v-else-if="currentInstance.payload !== undefined && currentInstance.payload !== null">
           <el-divider>发起信息</el-divider>
@@ -446,6 +454,32 @@ const handledTotal = ref(0)
 const flows = ref([])
 const detailVisible = ref(false)
 const currentInstance = ref(null)
+const indicatorImage = reactive({ url: '', loading: false, error: false })
+watch(() => {
+  const instance = currentInstance.value
+  if (!detailVisible.value || instance?.business_type !== 'monthly_indicator_evidence') return null
+  const file = instance.payload
+  return ['image/jpeg', 'image/png'].includes(file?.mime_type) ? file.indicatorEvidenceId : null
+}, async (id, _, onCleanup) => {
+  Object.assign(indicatorImage, { url: '', loading: Boolean(id), error: false })
+  if (!id) return
+  let active = true
+  let url = ''
+  onCleanup(() => {
+    active = false
+    if (url) URL.revokeObjectURL(url)
+  })
+  try {
+    const response = await api.downloadMonthlyIndicatorEvidence(id)
+    if (!active) return
+    url = URL.createObjectURL(response.data)
+    indicatorImage.url = url
+  } catch {
+    if (active) indicatorImage.error = true
+  } finally {
+    if (active) indicatorImage.loading = false
+  }
+})
 const expenseDeductionDetail = computed(()=>currentInstance.value?.moduleData?.profit_deduction || currentInstance.value?.payload?.profitDeduction || null)
 const detailReviewRow = ref(null)
 const purchaseApprovalEdit = ref(null)
