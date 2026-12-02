@@ -2761,6 +2761,17 @@ async function getPaymentBatches(ctx, exportMode = false) {
       WHERE filter_payment.BATCH_ID = SettlementPaymentBatch.BATCH_ID
         AND filter_settlement.SUPPLIER_NAME LIKE ${sequelize.escape(`%${String(ctx.query.supplierName).trim()}%`)})`)];
   }
+  const settlementType = String(ctx.query.settlementType || '').trim();
+  if (settlementType) {
+    if (!['supplier', 'expense', 'reimbursement'].includes(settlementType)) ctx.throw(400, '付款来源类型无效');
+    const sourceMatch = sequelize.literal(`EXISTS (
+      SELECT 1 FROM T_SETTLEMENT_PAYMENT_RECORD source_payment
+      JOIN T_SETTLEMENT source_settlement ON source_settlement.SETTLEMENT_ID = source_payment.SETTLEMENT_ID
+      WHERE source_payment.BATCH_ID = SettlementPaymentBatch.BATCH_ID
+        AND source_settlement.SETTLEMENT_TYPE = ${sequelize.escape(settlementType)}
+    )`);
+    where[Op.and] = [...(where[Op.and] || []), sourceMatch];
+  }
   applyDistributorFilter(where, ctx.state.user);
 
   const options = {

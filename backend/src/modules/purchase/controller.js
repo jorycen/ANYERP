@@ -1796,7 +1796,7 @@ async function deleteRequestDraft(ctx) {
 async function updateRequestDraft(ctx) {
   const { requestId } = ctx.params;
   const user = ctx.state.user;
-  const { supplierId, remark, items, invoiceType, expressNo, paymentMethod, goodsTypeId, productType, rebateDeduction,
+  const { storeId, supplierId, remark, items, invoiceType, expressNo, paymentMethod, goodsTypeId, productType, rebateDeduction,
     freightPlatformId, freightPlatformName, freightAmount, freight_platform_id, freight_platform_name, freight_amount } = ctx.request.body;
   const request = await PurchaseRequest.findByPk(requestId);
   const usedProductPlaceholder = '__USED_PRODUCT__';
@@ -1819,9 +1819,15 @@ async function updateRequestDraft(ctx) {
   for (const item of items) {
     if (!item.productId || Number(item.quantity) <= 0) ctx.throw(400, '商品名称、价格和数量不能为空');
   }
-  assertPurchaseAllocationStoresVisible(ctx, items, request.store_id);
+  const previousStoreId = request.store_id;
+  const targetStoreId = String(storeId || previousStoreId).trim();
+  assertPurchaseAllocationStoresVisible(ctx, items, targetStoreId);
+  const targetStore = targetStoreId === previousStoreId ? null : await Store.findOne({
+    where: { store_id: targetStoreId, is_deleted: 0, status: 1 }
+  });
+  if (targetStoreId !== previousStoreId && !targetStore?.distributor_id) ctx.throw(400, '请选择有效且已绑定经销商的采购门店');
   try {
-    await validatePurchaseAllocations(items, request.store_id);
+    await validatePurchaseAllocations(items, targetStoreId);
   } catch (error) {
     ctx.throw(400, error.message);
   }
@@ -1850,6 +1856,8 @@ async function updateRequestDraft(ctx) {
   const normalizedFreightAmount = toMoney(freightAmount === undefined ? freight_amount : freightAmount);
 
   await sequelize.transaction(async transaction => {
+    const current = await PurchaseRequest.findByPk(requestId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!current || current.status !== 'draft' || current.store_id !== previousStoreId) ctx.throw(409, '草稿状态或采购门店已变化，请刷新后重试');
     await assertActivePurchaseProducts(items, transaction);
     const productSnapshots = await loadPurchaseProductSnapshots(items, transaction);
     applyIncomingCostModes(items, ctx.request.body, productSnapshots);
@@ -1868,6 +1876,7 @@ async function updateRequestDraft(ctx) {
       purchaseItemModeByProduct.set(productId, mode);
     });
     await request.update({
+      ...(targetStore ? { store_id: targetStoreId, distributor_id: targetStore.distributor_id } : {}),
       supplier_id: supplierId || null,
       gross_profit_use_standard_price: null,
       gross_profit_pricing_reason: null,
@@ -1922,7 +1931,7 @@ async function updateRequestDraft(ctx) {
       platformId: normalizedFreightPlatformId,
       platformName: normalizedFreightPlatformName,
       amount: normalizedFreightAmount,
-      storeId: request.store_id,
+      storeId: targetStoreId,
       items,
       status: 'draft',
       user,

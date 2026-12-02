@@ -358,13 +358,12 @@ function orderItemSalesAmountSql(itemAlias = 'oi', orderAlias = 'o', totalsAlias
 }
 
 function orderItemTotalsJoin() {
-  return `INNER JOIN (
-    SELECT ORDER_ID,
-           SUM(COALESCE(SUBTOTAL, 0)) AS ITEM_SUBTOTAL,
+  return `INNER JOIN LATERAL (
+    SELECT SUM(COALESCE(it.SUBTOTAL, 0)) AS ITEM_SUBTOTAL,
            COUNT(*) AS ITEM_COUNT
-      FROM T_ORDER_ITEM
-     GROUP BY ORDER_ID
-  ) oit ON oit.ORDER_ID = o.ORDER_ID`;
+      FROM T_ORDER_ITEM it
+     WHERE it.ORDER_ID = o.ORDER_ID
+  ) oit ON TRUE`;
 }
 
 class DashboardDataSource {
@@ -378,12 +377,30 @@ class DashboardDataSource {
 }
 
 class RealtimeSqlDashboardDataSource extends DashboardDataSource {
+  constructor({ maxConcurrentQueries = Infinity } = {}) {
+    super();
+    this.maxConcurrentQueries = maxConcurrentQueries;
+    this.activeQueries = 0;
+    this.waitingQueries = [];
+  }
+
   async getExpenseDeductions(filters,range,user) {
     return require('../finance/expenseProfitDeduction').loadMonthly({storeIds:filters.storeId?[filters.storeId]:filters.storeIds,user,startDate:range.startDate,endDate:range.endDate,staffId:filters.employeeId});
   }
 
   async query(sql, replacements = {}) {
-    return sequelize.query(sql, { replacements, type: QueryTypes.SELECT });
+    if (this.activeQueries >= this.maxConcurrentQueries) {
+      await new Promise(resolve => this.waitingQueries.push(resolve));
+    } else {
+      this.activeQueries += 1;
+    }
+    try {
+      return await sequelize.query(sql, { replacements, type: QueryTypes.SELECT });
+    } finally {
+      const next = this.waitingQueries.shift();
+      if (next) next();
+      else this.activeQueries -= 1;
+    }
   }
 
   async getFilters(filters) {
@@ -469,10 +486,10 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
         grossProfitUpliftAmount DECIMAL(12,2) PATH '$.grossProfitUpliftAmount'
       )) price ON price.itemId = oi.ITEM_ID`;
     const columns = `o.STORE_ID AS storeId, s.NAME AS storeName, o.CREATE_STAFF_ID AS staffId,
-      COALESCE(st.NAME, o.CREATE_USER) AS employeeName, p.CATEGORY AS category, p.SERIES AS series,
+      COALESCE(st.NAME, o.CREATE_USER) AS employeeName, p.CATEGORY AS category, p.CATEGORY_ID AS categoryId, p.SERIES AS series,
       oi.PRODUCT_NAME AS productName, oi.PN_CODE AS pnCode, price.externalAdjustmentEligible,
       price.costModeSnapshot, price.isCompanyPriced, price.grossProfitUpliftAmount`;
-    const rows = await this.query(`
+    const [rows, categories] = await Promise.all([this.query(`
       SELECT ${columns}, oi.QUANTITY AS quantity
         FROM T_ORDER o INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
         ${join}
@@ -487,7 +504,11 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
         INNER JOIN T_ORDER_ITEM oi ON oi.ITEM_ID = ri.ORDER_ITEM_ID AND oi.ORDER_ID = o.ORDER_ID
         ${join}
        WHERE ${returns.sql.replace('o.ORDER_STATUS IN (:archivedStatuses)', '1 = 1')}${primary}`,
-      { ...sales.replacements, ...(filters.employeeId ? { primaryStaffId: String(filters.employeeId) } : {}) });
+      { ...sales.replacements, ...(filters.employeeId ? { primaryStaffId: String(filters.employeeId) } : {}) }),
+      this.query('SELECT CATEGORY_ID AS categoryId, PARENT_ID AS parentId, NAME AS name FROM T_PRODUCT_CATEGORY')
+    ]);
+    const categoryIndex = buildFinanceCategoryIndex(categories);
+    for (const row of rows) row.categoryPath = categoryIndex.byId.get(String(row.categoryId))?.path;
     return require('./dashboardSalesQuantities').summarize(rows, filters.salesQuantitySort, filters.salesQuantityOrder);
   }
 
@@ -588,8 +609,8 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
               ROUND(SUM((${grossProfitSql()}) * ${factor}) + MAX(COALESCE(cpa.grossProfit, 0)), 2) AS grossProfit,
               ROUND(SUM(oi.QUANTITY * ${factor}), 2) AS quantity
          FROM T_ORDER o
-         INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
          ${orderItemTotalsJoin()}
+         INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
          LEFT JOIN T_ORDER_GROSS_PROFIT gp ON gp.ORDER_ID = o.ORDER_ID
          LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = oi.PRODUCT_ID
          LEFT JOIN T_PRODUCT_SN ps ON ps.SN_ID = oi.SN_ID AND ps.IS_DELETED = 0
@@ -618,8 +639,8 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
               ROUND(SUM(oi.QUANTITY * ${factor}), 2) AS quantity,
               ROUND(SUM((${grossProfitSql()}) * ${factor}), 2) AS grossProfit
          FROM T_ORDER o
-         INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
          ${orderItemTotalsJoin()}
+         INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
          LEFT JOIN T_ORDER_GROSS_PROFIT gp ON gp.ORDER_ID = o.ORDER_ID
          LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = oi.PRODUCT_ID
          LEFT JOIN T_PRODUCT_SN ps ON ps.SN_ID = oi.SN_ID AND ps.IS_DELETED = 0
@@ -634,30 +655,6 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
   async getProductCategoryRows(filters, range) {
     const where = buildSalesWhere(filters, range);
     const factor = allocationSql(filters);
-    return this.query(
-      `SELECT COALESCE(NULLIF(TRIM(p.CATEGORY), ''), '未分类') AS categoryPath,
-              ROUND(SUM((${orderItemSalesAmountSql()}) * ${factor}), 2) AS salesAmount,
-              ROUND(SUM(oi.QUANTITY * ${factor}), 2) AS quantity
-         FROM T_ORDER o
-         INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
-         ${orderItemTotalsJoin()}
-         LEFT JOIN T_ORDER_GROSS_PROFIT gp ON gp.ORDER_ID = o.ORDER_ID
-         LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = oi.PRODUCT_ID
-         LEFT JOIN T_PRODUCT_SN ps ON ps.SN_ID = oi.SN_ID AND ps.IS_DELETED = 0
-         LEFT JOIN T_PRODUCT_PRICE pp ON pp.PRODUCT_ID = oi.PRODUCT_ID AND pp.STATUS = 1
-        WHERE ${where.sql}
-        GROUP BY COALESCE(NULLIF(TRIM(p.CATEGORY), ''), '未分类')
-        ORDER BY salesAmount DESC`,
-      where.replacements
-    );
-  }
-
-  // Use the product category id and the category table to restore the full
-  // four-level path. This intentionally overrides the legacy text-only query
-  // above, which cannot expand products stored with a leaf category id.
-  async getProductCategoryRows(filters, range) {
-    const where = buildSalesWhere(filters, range);
-    const factor = allocationSql(filters);
     const [rows, categoryRows] = await Promise.all([
       this.query(
         `SELECT p.CATEGORY_ID AS categoryId,
@@ -667,8 +664,8 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
                 COUNT(DISTINCT o.ORDER_ID) AS orderCount,
                 ROUND(SUM((${grossProfitSql()}) * ${factor}), 2) AS grossProfit
            FROM T_ORDER o
-           INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
            ${orderItemTotalsJoin()}
+           INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
            LEFT JOIN T_ORDER_GROSS_PROFIT gp ON gp.ORDER_ID = o.ORDER_ID
            LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = oi.PRODUCT_ID
            LEFT JOIN T_PRODUCT_SN ps ON ps.SN_ID = oi.SN_ID AND ps.IS_DELETED = 0
@@ -712,13 +709,11 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
                 * CASE WHEN COALESCE(oit.ITEM_SUBTOTAL, 0) <> 0 THEN COALESCE(oi.SUBTOTAL, 0) / oit.ITEM_SUBTOTAL ELSE 1 / GREATEST(oit.ITEM_COUNT, 1) END
                 ELSE COALESCE(oi.SALES_GROSS_PROFIT, 0) END), 2) AS base_gross_profit
          FROM T_ORDER o
-         INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
          ${orderItemTotalsJoin()}
+         INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
          LEFT JOIN T_ORDER_GROSS_PROFIT gp ON gp.ORDER_ID = o.ORDER_ID
          LEFT JOIN T_STORE s ON s.STORE_ID = o.STORE_ID
          LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = oi.PRODUCT_ID
-         LEFT JOIN T_PRODUCT_SN ps ON ps.SN_ID = oi.SN_ID AND ps.IS_DELETED = 0
-         LEFT JOIN T_PRODUCT_PRICE pp ON pp.PRODUCT_ID = oi.PRODUCT_ID AND pp.STATUS = 1
         WHERE ${where.sql}
         GROUP BY o.ORDER_ID, o.ORDER_NO, o.CREATE_TIME, o.STORE_ID,
                  o.CREATE_STAFF_ID, o.CREATE_USER, o.AUXILIARY_SALES_LIST, o.CUSTOMER_SOURCE

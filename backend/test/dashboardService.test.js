@@ -151,3 +151,24 @@ test('毛利权限按已登录员工身份开放，并继续依赖数据范围�
   assert.equal(canViewProfit({ roles: ['manager'] }), false);
   assert.equal(canViewProfit(null), false);
 });
+
+test('看板查询队列限制并发，失败后也释放连接名额', async t => {
+  const { sequelize } = require('../src/models');
+  const { RealtimeSqlDashboardDataSource } = require('../src/modules/report/dashboardDataSource');
+  const active = [];
+  t.mock.method(sequelize, 'query', sql => new Promise((resolve, reject) => active.push({ sql, resolve, reject })));
+  const source = new RealtimeSqlDashboardDataSource({ maxConcurrentQueries: 2 });
+  const requests = ['A', 'B', 'C', 'D'].map(sql => source.query(sql));
+  const results = Promise.allSettled(requests);
+  assert.deepEqual(active.map(row => row.sql), ['A', 'B']);
+  active[0].reject(new Error('SQL failure'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(active.map(row => row.sql), ['A', 'B', 'C']);
+  active[1].resolve(['B']);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(active.map(row => row.sql), ['A', 'B', 'C', 'D']);
+  active[2].resolve(['C']);
+  active[3].resolve(['D']);
+  assert.deepEqual((await results).map(row => row.status), ['rejected', 'fulfilled', 'fulfilled', 'fulfilled']);
+  assert.equal(source.activeQueries, 0);
+});

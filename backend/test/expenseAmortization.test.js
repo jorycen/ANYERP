@@ -94,3 +94,20 @@ test('amortization changes enforce source-store scope, closed periods, original 
   expense.status = 'approved'; closed = true;
   await assert.rejects(require('../src/modules/finance/expenseService').cancelExpenseRecord(expense, ctx.state.user, tx), /已关账/);
 });
+
+
+test('产品端费用按来源自营仓计入每月摊销，普通门店无分摊', async t => {
+  const ids = ['S', 'D028000'];
+  t.mock.method(M.sequelize, 'query', async sql => {
+    if (sql.includes('FROM T_STORE')) return ids.map(storeId => ({ storeId, storeName: storeId, distributorId: 'D' }));
+    if (sql.includes('FROM T_EXPENSE e')) return [{
+      expenseId: 'P', expenseType: '房租', sourceStoreId: 'D028000', distributorId: 'D', amount: 12000,
+      businessDate: '2026-10-01', amortizationStartMonth: '2026-10', amortizationEndMonth: '2026-12',
+      attributionType: 'PRODUCT_SIDE', attributionDetails: JSON.stringify([{ target_type: 'product_side', target_id: 'PRODUCT_SIDE', amount: 12000 }])
+    }];
+    return [];
+  });
+  const report = await E.query({ storeIds: ids, startDate: '2026-11-01', endDate: '2026-11-30', includeStores: true }, calculateOrder);
+  assert.equal(report.summary.operatingExpense, 4000);
+  assert.deepEqual(report.storeSummaries.map(row => [row.storeId, row.summary.operatingExpense]), [['S', 0], ['D028000', 4000]]);
+});

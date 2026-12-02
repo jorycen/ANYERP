@@ -470,6 +470,13 @@ async function getDailyStatement(ctx) {
 /**
  * 提交报销申请（发起人报销）
  */
+function assertExpenseSubmissionMonths(ctx, expense, deductionMonth) {
+  const currentMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7);
+  const months = [expense.accounting_month || resolveExpenseAccountingMonth(null, expense.expense_date),
+    expense.amortization_start_month, deductionMonth].filter(Boolean);
+  if (months.some(month => month < currentMonth)) ctx.throw(400, '费用归属、摊销及绩效抵扣月份不得早于提交月份');
+}
+
 async function submitExpense(ctx) {
   return sequelize.transaction(transaction => submitExpenseLocked(ctx, transaction));
 }
@@ -492,6 +499,8 @@ async function submitExpenseLocked(ctx, transaction) {
           await record.update({ status: 'pending_approval', submit_user: user.name, update_time: new Date() }, { transaction });
         }
       } else {
+        assertExpenseSubmissionMonths(ctx, record, require('./expenseProfitDeduction').read(record)?.performanceMonth);
+        await require('./expenseAmortization').validateSavedSchedule(record, transaction);
         expenseApplication.attachments(JSON.parse(record.attachment_urls || '[]'));
         if (!record.recipient_snapshot_json) ctx.throw(400, '请先补齐费用收款信息');
         if (record.payment_method === 'PROFIT_DEDUCTION') {
@@ -843,6 +852,7 @@ async function createExpense(ctx) {
     attributionType, attributionMethod, allocationDetails, companyTargetType, companyTargetId, companyTargetName,
     rebateSupplierId, rebateSupplierName
   } = ctx.request.body;
+  const { scheduleFields, validateSavedSchedule } = require('./expenseAmortization');
   const isDraft = Boolean(saveDraft);
   const targetStoreId = storeId || user.storeId;
   if (!targetStoreId) ctx.throw(400, '请选择门店');
@@ -943,6 +953,12 @@ async function createExpense(ctx) {
       payment_method: paymentMethod === 'CORPORATE_OTHER' ? 'CORPORATE' : paymentMethod,
       recipient_snapshot_json: JSON.stringify({ ...recipient, ...(recipient.mode === 'EMPLOYEE' && existingRecord ? { payeeName: existingRecord.applicant_name || existingRecord.create_user } : {}) }),
       accounting_month: resolvedAccountingMonth,
+      ...scheduleFields(ctx.request.body, {
+        amortization_start_month: existingRecord?.amortization_start_month,
+        amortization_end_month: existingRecord?.amortization_end_month,
+        attribution_type: attribution.type, accounting_month: resolvedAccountingMonth,
+        expense_items_json: normalizedItems
+      }),
       affects_store_profit: affectsStoreProfit ? 1 : 0,
       has_invoice: hasInvoice ? 1 : 0,
       invoice_type: hasInvoice ? String(invoiceType || '').trim() : '',
@@ -964,6 +980,9 @@ async function createExpense(ctx) {
       create_time: existingRecord?.create_time || new Date(),
       update_time: new Date()
     };
+    if (existingRecord) await validateSavedSchedule(existingRecord, transaction);
+    if (!isDraft) assertExpenseSubmissionMonths(ctx, expensePayload, paymentMethod === 'PROFIT_DEDUCTION' ? recipient.performanceMonth : undefined);
+    await validateSavedSchedule(expensePayload, transaction);
     if (existingRecord) {
       record = await existingRecord.update(expensePayload, { transaction });
     } else {
@@ -1252,6 +1271,18 @@ async function getExpenseDetail(ctx) {
   }
 
   const data = record.toJSON();
+  if (record.source_type === 'expense') {
+    const latest = await ApprovalFlowInstance.findOne({
+      where: { business_type: 'expense', business_id: record.expense_id },
+      attributes: ['payload_json'], order: [['create_time', 'DESC']], raw: true
+    });
+    try {
+      const payload = typeof latest?.payload_json === 'string' ? JSON.parse(latest.payload_json) : latest?.payload_json;
+      data.requested_amortization = payload?.requestedAmortization || null;
+    } catch (_) {
+      data.requested_amortization = null;
+    }
+  }
   data.expense_items = require('./expenseItems').display(record);
   data.attribution_details = parseExpenseDetails(data.attribution_details_json);
   data.profit_deduction = require('./expenseProfitDeduction').display(record);
@@ -1355,6 +1386,14 @@ async function updateExpenseAttribution(ctx) {
     await assertPeriodOpen(locked.distributor_id, locked.accounting_month, transaction);
     await assertPeriodOpen(locked.distributor_id, month, transaction);
     await expenseApplication.validateTargets(attribution, month, transaction);
+    const { scheduleFields, validateSavedSchedule } = require('./expenseAmortization');
+    const originalSchedule = { startMonth: locked.amortization_start_month, endMonth: locked.amortization_end_month };
+    const nextExpense = { ...locked.toJSON(), accounting_month: month, attribution_type: attribution.type,
+      attribution_details_json: JSON.stringify(attribution.details) };
+    const schedule = scheduleFields(body, nextExpense);
+    const newSchedule = { startMonth: schedule.amortization_start_month, endMonth: schedule.amortization_end_month };
+    await validateSavedSchedule(locked, transaction);
+    await validateSavedSchedule({ ...nextExpense, ...schedule }, transaction);
     const oldDetails = parseExpenseDetails(locked.attribution_details_json);
     const oldType = locked.attribution_type, oldMethod = locked.attribution_method, oldMonth = locked.accounting_month;
     await locked.update({
@@ -1362,14 +1401,20 @@ async function updateExpenseAttribution(ctx) {
       attribution_method: attribution.method,
       attribution_details_json: JSON.stringify(attribution.details),
       accounting_month: month,
+      ...schedule,
       update_time: new Date()
     }, { transaction });
+    let payload = {};
+    try { payload = JSON.parse(instance.payload_json || '{}') || {}; } catch (_) {}
     const latestPayload = {
-      ...(() => { try { return JSON.parse(instance.payload_json || '{}') } catch (_) { return {} } })(),
+      ...payload,
       expenseId: locked.expense_id,
       expenseNo: locked.expense_no,
       amount: Number(locked.amount || 0),
       accountingMonth: locked.accounting_month,
+      requestedAmortization: payload.requestedAmortization || originalSchedule,
+      amortizationStartMonth: newSchedule.startMonth,
+      amortizationEndMonth: newSchedule.endMonth,
       attributionType: locked.attribution_type,
       attributionMethod: attribution.method,
       allocationDetails: attribution.details
@@ -1378,7 +1423,7 @@ async function updateExpenseAttribution(ctx) {
     await recordBusinessAction({
       businessType: 'expense', businessId: locked.expense_id, businessNo: locked.expense_no,
       action: 'update_attribution', fromStatus: locked.status, toStatus: locked.status, user,
-      detail: { before: oldDetails, after: attribution.details, beforeType: oldType, afterType: attribution.type, beforeMethod: oldMethod, afterMethod: attribution.method, beforeMonth: oldMonth, afterMonth: month, node: task.node_name }, transaction
+      detail: { before: oldDetails, after: attribution.details, beforeType: oldType, afterType: attribution.type, beforeMethod: oldMethod, afterMethod: attribution.method, beforeMonth: oldMonth, afterMonth: month, beforeSchedule: originalSchedule, afterSchedule: newSchedule, node: task.node_name }, transaction
     });
   });
   ctx.body = { code: 0, message: '费用归属已调整', data: { attributionType: attribution.type, attributionMethod: attribution.method, allocationDetails: attribution.details } };

@@ -51,7 +51,8 @@ test('create expense accepts noncash mode without payee fields and snapshots all
  t.mock.method(M.ApprovalFlowDefinition,'findOne',async()=>({definition_id:'F'}));
  const begin=t.mock.method(approval,'startInstance',async input=>{assert.equal(input.businessType,'expense');assert.equal(input.payload.profitDeduction.allocations.length,2)});
  const create=t.mock.method(M.Expense,'create',async values=>{assert.equal(values.status,'pending_approval');assert.equal(values.payment_method,D.METHOD);assert.equal(JSON.parse(values.recipient_snapshot_json).allocations[0].amount,60);return row(values)});
- const context={state:{user},request:{body:{storeId:'S',expenseTypeId:'T',expenseParty:'费用',amount:100,paymentMethod:D.METHOD,profitDeduction:input(),expenseDate:'2026-11-03',attributionType:'PRODUCT_SIDE',attachmentUrls:[{url:'https://example.com/a.pdf',name:'a.pdf'}]}},params:{},throw(status,message){throw Object.assign(Error(message),{status})}};
+ const submissionMonth=new Date(Date.now()+8*3600000).toISOString().slice(0,7);
+ const context={state:{user},request:{body:{storeId:'S',expenseTypeId:'T',expenseParty:'费用',amount:100,paymentMethod:D.METHOD,profitDeduction:{...input(),performanceMonth:submissionMonth},expenseDate:'2026-11-03',accountingMonth:submissionMonth,attributionType:'PRODUCT_SIDE',attachmentUrls:[{url:'https://example.com/a.pdf',name:'a.pdf'}]}},params:{},throw(status,message){throw Object.assign(Error(message),{status})}};
  await C.createExpense(context);assert.equal(context.body.status,'pending_approval');assert.equal(create.mock.calls.length,1);assert.equal(begin.mock.calls.length,1);
 });
 

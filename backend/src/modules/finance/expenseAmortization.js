@@ -71,6 +71,31 @@ async function assertScheduleOpen(expense, months, transaction) {
   if (closed.length) throw Object.assign(new Error('摊销期间包含已关账月份，请通过开放月份调整处理'), { status: 400 });
 }
 
+function scheduleFields(input = {}, expense = {}) {
+  const oldStart = expense.amortization_start_month || '';
+  const oldEnd = expense.amortization_end_month || '';
+  const start = String(input.amortizationStartMonth ?? oldStart).trim();
+  const end = String(input.amortizationEndMonth ?? oldEnd).trim();
+  if (!start && !end) return { amortization_start_month: null, amortization_end_month: null };
+  const months = monthsBetween(start, end);
+  const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
+  if (['PERSONAL', 'REBATE'].includes(expense.attribution_type)) fail('个人承担或返利冲抵费用不参与经营摊销');
+  let items = expense.expense_items_json || [];
+  if (typeof items === 'string') items = JSON.parse(items || '[]');
+  const electric = /电费/.test(expense.expense_type || '') ||
+    (Array.isArray(items) && items.some(item => /电费/.test(item.expenseType || '')));
+  const originalMonth = expense.accounting_month || String(expense.expense_date || '').slice(0, 7);
+  if (electric && (months.length !== 1 || start !== originalMonth)) fail('电费应计入原费用所属当月，不允许跨月摊销或改期');
+  return { amortization_start_month: start, amortization_end_month: end };
+}
+
+async function validateSavedSchedule(expense, transaction) {
+  const schedule = scheduleFields({}, expense);
+  if (schedule.amortization_start_month) {
+    await assertScheduleOpen(expense, monthsBetween(schedule.amortization_start_month, schedule.amortization_end_month), transaction);
+  }
+}
+
 async function update(ctx) {
   const M = require('../../models');
   const { recordBusinessAction } = require('../../utils/businessActionLog');
@@ -85,9 +110,7 @@ async function update(ctx) {
     const ids = (ctx.state.user.accessibleStoreIds || []).map(String);
     if (!ids.includes('*') && !ids.includes(String(expense.store_id))) ctx.throw(403, '无权修改该门店费用');
     if (!['approved', 'pending_payment', 'pending', 'processing', 'paid'].includes(expense.status)) ctx.throw(400, '费用审批通过后才能设置分月摊销');
-    if (['PERSONAL', 'REBATE'].includes(expense.attribution_type)) ctx.throw(400, '个人承担或返利冲抵费用不参与经营摊销');
-    if (/电费/.test(expense.expense_type || '') && requestedMonths.length &&
-      (requestedMonths.length !== 1 || start !== (expense.accounting_month || String(expense.expense_date || '').slice(0, 7)))) ctx.throw(400, '电费应计入原费用所属当月，不允许跨月摊销或改期');
+    scheduleFields({ amortizationStartMonth: start, amortizationEndMonth: end }, expense);
     const before = { startMonth: expense.amortization_start_month || '', endMonth: expense.amortization_end_month || '' };
     const previous = before.startMonth ? monthsBetween(before.startMonth, before.endMonth) : [expense.accounting_month || String(expense.expense_date || '').slice(0, 7)];
     const next = requestedMonths.length ? requestedMonths : [expense.accounting_month || String(expense.expense_date || '').slice(0, 7)];
@@ -101,4 +124,4 @@ async function update(ctx) {
   ctx.body = { code: 0, message: '费用摊销期间已保存；门店比例沿用原审批分摊' };
 }
 
-module.exports = { monthsBetween, splitSchedule, expandExpenseRows, expenseEventKey, assertScheduleOpen, update };
+module.exports = { monthsBetween, splitSchedule, expandExpenseRows, expenseEventKey, assertScheduleOpen, scheduleFields, validateSavedSchedule, update };

@@ -47,7 +47,7 @@
                 <template v-else>
                   <el-button link type="primary" @click="openInstance(row.instance_id, row)">审批详情</el-button>
                   <el-button v-if="canViewOriginal(row.Instance)" link @click="openOriginalFromRow(row)">原始单据</el-button>
-                  <el-button v-if="row.Instance?.business_type === 'expense'" link type="warning" @click="openAttributionEditor(row)">归属月份及门店</el-button>
+                  <el-button v-if="row.Instance?.business_type === 'expense'" link type="warning" @click="openAttributionEditor(row)">归属及摊销</el-button>
                   <el-button link type="success" @click="review(row, 'approve')">通过</el-button>
                   <el-button link type="danger" @click="review(row, 'reject')">拒绝</el-button>
                 </template>
@@ -146,6 +146,10 @@
 
     <el-dialog v-model="detailVisible" title="审批详情" width="800px">
       <template v-if="currentInstance">
+        <el-descriptions v-if="currentInstance.business_type === 'expense' && currentInstance.payload?.requestedAmortization" border :column="2" style="margin-bottom: 16px">
+          <el-descriptions-item label="申请摊销期间">{{ formatExpenseSchedule(currentInstance.payload.requestedAmortization.startMonth, currentInstance.payload.requestedAmortization.endMonth) }}</el-descriptions-item>
+          <el-descriptions-item label="当前摊销期间">{{ formatExpenseSchedule(currentInstance.payload.amortizationStartMonth, currentInstance.payload.amortizationEndMonth) }}</el-descriptions-item>
+        </el-descriptions>
         <section v-if="expenseDeductionDetail" style="margin-bottom:16px"><el-alert :closable="false" type="warning" :title="`抵扣毛利：${expenseDeductionDetail.performanceMonth}，审批全部通过后生效，无现金付款`" /><el-table :data="expenseDeductionDetail.allocations" border><el-table-column prop="staffName" label="抵扣人员" /><el-table-column prop="amount" label="分摊抵扣金额" /></el-table></section>
         <ResourceRewardProof :data="currentInstance.moduleData || currentInstance.originalData || currentInstance.payload || {}" />
         <PurchaseApprovalEditor v-if="purchaseApprovalEdit" :model-value="purchaseApprovalEdit" read-only style="margin-bottom:18px" />
@@ -341,8 +345,12 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="attributionEditVisible" title="调整费用归属月份及分摊门店" width="720px">
+    <el-dialog v-model="attributionEditVisible" title="调整费用归属及摊销" width="720px">
       <el-form-item label="经营归属月份" required><el-date-picker v-model="attributionEditMonth" type="month" value-format="YYYY-MM" :clearable="false" /></el-form-item>
+      <el-form-item label="费用计入期间">
+        <el-date-picker v-model="attributionAmortizationRange" type="monthrange" value-format="YYYY-MM" start-placeholder="起始月份" end-placeholder="结束月份" range-separator="至" />
+        <span class="form-help">留空按归属月一次计入</span>
+      </el-form-item>
       <el-alert title="只影响经营核算，不自动扣减员工绩效。跨经销商分摊保留审计，付款来源不变。" type="info" :closable="false" />
       <el-select v-model="attributionEditType" style="margin:14px 0"><el-option label="门店承担" value="STORE" /><el-option label="产品端承担" value="PRODUCT_SIDE" /></el-select>
       <template v-if="attributionEditType === 'STORE'">
@@ -491,6 +499,8 @@ const attributionEditExpenseId = ref('')
 const attributionEditAmount = ref(0)
 const attributionEditRows = ref([])
 const attributionEditMonth = ref('')
+const attributionAmortizationRange = ref(null)
+const formatExpenseSchedule = (start, end) => start && end ? `${start} 至 ${end}` : '按归属月一次计入'
 const attributionEditType = ref('STORE'), attributionStores = ref([]), attributionSourceStoreId = ref('')
 const attributionEditMethod = ref('AVERAGE')
 function selectAttributionStores(ids) { attributionEditRows.value = ids.map(id => ({ target_id: id, target_name: attributionStores.value.find(row => row.store_id === id)?.name || id, amount: attributionEditRows.value.find(row => row.target_id === id)?.amount || 0 })) }
@@ -1117,6 +1127,8 @@ async function openAttributionEditor(row) {
     attributionStores.value = options.data?.allocationStores || []
     attributionSourceStoreId.value = data.store_id
     attributionEditMonth.value = data.accounting_month || data.expense_date?.slice(0, 7) || ''
+    attributionAmortizationRange.value = data.amortization_start_month && data.amortization_end_month
+      ? [data.amortization_start_month, data.amortization_end_month] : null
     attributionEditType.value = data.attribution_type === 'PRODUCT_SIDE' ? 'PRODUCT_SIDE' : 'STORE'
     attributionEditMethod.value = data.attribution_method || 'AVERAGE'
     let details = data.attribution_details
@@ -1141,6 +1153,8 @@ async function saveAttributionEditor() {
   try {
     const response = await api.updateExpenseAttribution(attributionEditExpenseId.value, {
       accountingMonth: attributionEditMonth.value,
+      amortizationStartMonth: attributionAmortizationRange.value?.[0] || '',
+      amortizationEndMonth: attributionAmortizationRange.value?.[1] || '',
       attributionType: attributionEditType.value,
       attributionMethod: attributionEditMethod.value,
       allocationDetails: attributionEditRows.value.map(item => ({

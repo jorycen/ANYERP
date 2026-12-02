@@ -69,7 +69,7 @@ function fixtures(t) {
   t.mock.method(M.ExpenseType, 'findOne', async () => ({ type_id: 'TYPE', name: '经营费用' }));
   t.mock.method(M.ExpenseType, 'findAll', async () => [{ type_id: 'TYPE', name: '经营费用' }]);
   t.mock.method(M.Store, 'findByPk', async () => ({ store_id: 'S1', name: '源门店', distributor_id: 'D1' }));
-  t.mock.method(M.Store, 'findAll', async options => ['S1', 'S2'].filter(id => options.where.store_id.includes(id)).map(id => ({ store_id: id, name: id === 'S1' ? '源门店' : '跨经销商门店', distributor_id: id === 'S1' ? 'D1' : 'D2' })));
+  t.mock.method(M.Store, 'findAll', async options => ['S1', 'S2'].filter(id => (options.where.store_id[require('sequelize').Op.in] || options.where.store_id).includes(id)).map(id => ({ store_id: id, name: id === 'S1' ? '源门店' : '跨经销商门店', distributor_id: id === 'S1' ? 'D1' : 'D2' })));
   t.mock.method(M.ExpenseAccountingPeriod, 'findOne', async options => { periods.push(options.where.distributor_id); return null; });
   t.mock.method(M.Expense, 'create', async values => { const result = row(values); created.push(result); return result; });
   t.mock.method(M.ApprovalFlowDefinition, 'findOne', async () => ({ status: 'published' }));
@@ -119,6 +119,38 @@ test('公司其他账户申请保留单据快照，不修改供应商档案；�
   await assert.rejects(C.createExpense(ctx({ ...body, attachmentUrls: [] })), /至少上传/);
   await assert.rejects(C.createExpense(ctx({ ...body, attributionType: 'PERSONAL' })), /不能自动扣减员工绩效/);
   assert.equal(fixture.created.length, 1);
+});
+
+test('申请保存跨月摊销，审批更改起止月份后保留申请期间', async t => {
+  const fixture = fixtures(t);
+  t.mock.method(M.sequelize, 'query', async sql => {
+    assert.match(sql, /T_FINANCIAL_PROFIT_PERIOD/);
+    return [];
+  });
+  const application = ctx({ storeId: 'S1', expenseTypeId: 'TYPE', expenseParty: '费用单位',
+    amount: 12000, paymentMethod: 'PERSONAL_ADVANCE', expenseDate: '2026-10-21',
+    attributionType: 'STORE', attributionMethod: 'MANUAL', attachmentUrls: [file],
+    allocationDetails: [{ targetId: 'S1', amount: 7200 }, { targetId: 'S2', amount: 4800 }],
+    amortizationStartMonth: '2026-10', amortizationEndMonth: '2026-12' });
+  await C.createExpense(application);
+  const expense = fixture.created[0];
+  assert.deepEqual([expense.amortization_start_month, expense.amortization_end_month], ['2026-10', '2026-12']);
+  const instance = row({ instance_id: 'I', payload_json: JSON.stringify(fixture.instances[0].payload) });
+  t.mock.method(M.Expense, 'findByPk', async () => expense);
+  t.mock.method(M.ApprovalFlowInstance, 'findOne', async () => instance);
+  t.mock.method(M.ApprovalTask, 'findOne', async () => ({ node_name: '最终审核' }));
+  t.mock.method(M.BusinessActionLog, 'create', async () => {});
+  const adjustment = ctx({ amortizationStartMonth: '2026-11', amortizationEndMonth: '2027-01' });
+  adjustment.params.id = expense.expense_id;
+  await C.updateExpenseAttribution(adjustment);
+  const payload = JSON.parse(instance.payload_json);
+  assert.deepEqual(payload.requestedAmortization, { startMonth: '2026-10', endMonth: '2026-12' });
+  assert.deepEqual([payload.amortizationStartMonth, payload.amortizationEndMonth], ['2026-11', '2027-01']);
+  const allocations = JSON.parse(expense.attribution_details_json);
+  const monthly = require('../src/modules/finance/expenseAmortization').splitSchedule(allocations,
+    expense.amortization_start_month, expense.amortization_end_month);
+  assert.deepEqual(monthly.map(row => [row.amount, ...row.allocations.map(item => item.amount)]),
+    [[4000, 2400, 1600], [4000, 2400, 1600], [4000, 2400, 1600]]);
 });
 
 test('当前审批人可切换产品端或跨经销商分摊，保存前重查节点，保留收款及附件快照', async t => {

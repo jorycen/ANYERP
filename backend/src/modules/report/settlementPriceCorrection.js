@@ -1,6 +1,7 @@
 const { Op, QueryTypes } = require('sequelize');
 const M = require('../../models');
 const GP = require('../sales/grossProfit');
+const { mallCouponTax } = require('../sales/mallCouponTax');
 const { summarizeProductSettlementItems } = require('./productSettlement')._test;
 const { recordBusinessAction } = require('../../utils/businessActionLog');
 const { isDealerAccount } = require('../../middleware/permission');
@@ -35,7 +36,7 @@ function validate(body) {
   if (Number(body.unitPrice) === 0 && body.confirmZero !== true && body.confirmZero !== 'true') fail('零元结算定价须明确确认', 400);
   return { itemId, unitPrice: money(body.unitPrice) };
 }
-function snapshotPatch(snapshot, itemId, unitPrice, adjustmentId = null, invoiceInput = null, originalInvoiceStatus = undefined, historicalTax = false) {
+function snapshotPatch(snapshot, itemId, unitPrice, adjustmentId = null, invoiceInput = null, originalInvoiceStatus = undefined, historicalTax = false, historicalMallCoupon = false) {
   const amountKeys = ['receivable_amount', 'product_pricing_amount', 'payment_fee_amount', 'invoice_amount',
     'vat_taxable_amount', 'vat_amount', 'supplement_amount', 'freight_cost_amount', 'gross_profit_amount'];
   if (amountKeys.some(key => snapshot[key] === null || snapshot[key] === undefined || typeof snapshot[key] === 'boolean' || String(snapshot[key]).trim() === '' || !Number.isFinite(Number(snapshot[key])))
@@ -58,13 +59,13 @@ function snapshotPatch(snapshot, itemId, unitPrice, adjustmentId = null, invoice
     ...item, unitPricing: unitPrice, pricingAmount: money(unitPrice * Number(item.quantity)),
     source: 'approved_settlement_price_correction', correctionId: adjustmentId
   } : item);
-  const calculate = (productPricingDetails, invoiceAmount, invoiceStatus, frozenVatAmount) => {
+  const calculate = (productPricingDetails, invoiceAmount, invoiceStatus, frozenVatAmount, includeMallCouponTax = false) => {
     const supplements = json(snapshot.supplement_details, []);
     return GP.calculateGrossProfitValues({ receivableAmount: snapshot.receivable_amount, formulaVersion: snapshot.formula_version,
       paymentDetails: json(snapshot.payment_fee_details, []), productPricingDetails,
       supplementDetails: supplements.filter(item => item.source !== 'freight_cost'),
       freightCostDetails: supplements.filter(item => item.source === 'freight_cost'),
-      invoiceAmount, invoiceStatus, frozenVatAmount });
+      invoiceAmount, invoiceStatus, frozenVatAmount, includeMallCouponTax });
   };
   if (!GP.CURRENT_FORMULA_VERSIONS.includes(snapshot.formula_version) || snapshot.snapshot_status !== 'final' || !GP.pricingCompleteness(lines).pricingComplete) fail('原订单须有完整的现行归档毛利快照，请先核实历史口径');
   const beforeStatus = originalInvoiceStatus ?? invoiceInput?.invoiceStatus;
@@ -85,7 +86,7 @@ function snapshotPatch(snapshot, itemId, unitPrice, adjustmentId = null, invoice
   if (Object.entries(comparisons).some(([stored, computed]) => money(baseline[computed]) !== money(snapshot[stored]))) fail('归档计算依据与现行公式不一致，请先核实原单，不能借业务纠错改写其他口径');
   const nextAmount = invoiceInput ? invoiceInput.invoiceAmount : snapshot.invoice_amount;
   const nextStatus = invoiceInput?.invoiceStatus ?? beforeStatus;
-  let values = calculate(next, nextAmount, nextStatus);
+  let values = calculate(next, nextAmount, nextStatus, undefined, historicalMallCoupon);
   if (preserveHistoricalTax) {
     const effectiveVat = money(Number(snapshot.vat_amount) + values.vatAmount - original.vatAmount);
     const effectiveTaxable = money(Number(snapshot.vat_taxable_amount) + values.vatTaxableAmount - original.vatTaxableAmount);
@@ -93,7 +94,8 @@ function snapshotPatch(snapshot, itemId, unitPrice, adjustmentId = null, invoice
     values.vatTaxableAmount = effectiveTaxable;
   }
   if (invoiceInput) return { invoice_amount: values.invoiceAmount, vat_taxable_amount: values.vatTaxableAmount,
-    vat_amount: values.vatAmount, gross_profit_amount: values.grossProfitAmount };
+    vat_amount: values.vatAmount, gross_profit_amount: values.grossProfitAmount,
+    ...(historicalMallCoupon ? { payment_fee_details: values.paymentDetails } : {}) };
   return { product_pricing_details: values.productPricingDetails, product_pricing_amount: values.productPricingAmount,
     vat_taxable_amount: values.vatTaxableAmount, vat_amount: values.vatAmount, gross_profit_amount: values.grossProfitAmount };
 }
@@ -162,10 +164,15 @@ async function select(ctx, orderId, input = null, transaction = null, includeInv
     itemId: String(line.itemId), productName: line.productName, snCode: line.snCode || '', quantity: line.quantity,
     unitPrice: line.unitPricing, label: `${line.productName || line.itemId}${line.snCode ? ' / ' + line.snCode : ''} / 当前结算定价 ¥${Number(line.unitPricing).toFixed(2)}`
   }));
-  if (!input) return { options: optionsList, invoiceAmount: snapshot.invoice_amount === null || snapshot.invoice_amount === undefined ? null : Number(snapshot.invoice_amount), invoiceStatus: order.invoice_status };
+  const frozenPayments = json(snapshot.payment_fee_details, []);
+  const historicalMallCouponAvailable = order.invoice_status === '不开票'
+    && Array.isArray(frozenPayments) && mallCouponTax(frozenPayments).taxAmount > 0
+    && !frozenPayments.some(row => row.mallCouponVatIncluded);
+  if (!input) return { options: optionsList, historicalMallCouponAvailable, invoiceAmount: snapshot.invoice_amount === null || snapshot.invoice_amount === undefined ? null : Number(snapshot.invoice_amount), invoiceStatus: order.invoice_status };
   if (isInvoiceCorrection(input.type)) {
     const historicalTax = input.type === HISTORICAL_TAX_TYPE;
-    if (historicalTax && !ISSUED_INVOICE_TYPES.has(order.invoice_status)) fail('历史税费调整仅用于已开票原单，请通过补开票处理');
+    const historicalMallCoupon = historicalTax && historicalMallCouponAvailable;
+    if (historicalTax && !historicalMallCoupon && !ISSUED_INVOICE_TYPES.has(order.invoice_status)) fail('历史税费调整仅用于已开票原单，请通过补开票处理');
     const inputAmount = historicalTax ? snapshot.invoice_amount : input.invoiceAmount;
     if (GP.validPrice(inputAmount) === null) fail('开票金额必须为非负有限金额', 400);
     const originalInvoiceAmount = String(order.invoice_status || '').trim() === '不开票'
@@ -175,7 +182,7 @@ async function select(ctx, orderId, input = null, transaction = null, includeInv
     if (originalInvoiceAmount === null || archivedInvoiceAmount === null
       || money(originalInvoiceAmount) !== money(archivedInvoiceAmount)) fail('订单开票金额与归档快照不一致，请先核实原单');
     const invoiceStatus = input.invoiceStatus || order.invoice_status;
-    if (!ISSUED_INVOICE_TYPES.has(invoiceStatus)) fail('请选择补开后的开票类型；已开票不能改为不开票', 400);
+    if (!historicalMallCoupon && !ISSUED_INVOICE_TYPES.has(invoiceStatus)) fail('请选择补开后的开票类型；已开票不能改为不开票', 400);
     if (order.invoice_status !== '不开票' && invoiceStatus !== order.invoice_status) fail('已开票订单仅支持金额调整，开票类型保持不变', 400);
     const originalMonth = month;
     const targetMonth = new Date(Date.now()+8*3600000).toISOString().slice(0,7);
@@ -187,10 +194,10 @@ async function select(ctx, orderId, input = null, transaction = null, includeInv
       if (period && period.status !== 'open') fail('调整归属月份费用期间已锁定');
     }
     if (!historicalTax && invoiceStatus === order.invoice_status && money(inputAmount) === money(snapshot.invoice_amount)) fail('申请开票金额与当前生效金额相同', 400);
-    const patch = snapshotPatch(plain(snapshot), null, null, null, { invoiceAmount: inputAmount, invoiceStatus }, order.invoice_status, historicalTax);
+    const patch = snapshotPatch(plain(snapshot), null, null, null, { invoiceAmount: inputAmount, invoiceStatus }, order.invoice_status, historicalTax, historicalMallCoupon);
     if (historicalTax && money(patch.vat_amount) === money(snapshot.vat_amount)) fail('本单没有待调整的历史税费差额', 400);
     if (historicalTax) delete patch.invoice_amount;
-    if (Object.values(patch).some(value => !Number.isFinite(value) || Math.abs(value) > 9999999999.99)) fail('本次纠错结果超出系统金额范围', 400);
+    if (Object.entries(patch).some(([key, value]) => key !== 'payment_fee_details' && ( !Number.isFinite(value) || Math.abs(value) > 9999999999.99))) fail('本次纠错结果超出系统金额范围', 400);
     const productProfit = settlement?.status === 'posted' && settlement.gross_profit_amount !== null && Number.isFinite(Number(settlement.gross_profit_amount)) ? Number(settlement.gross_profit_amount) : null;
     const before = { snapshot: plain(snapshot), settlement: settlement ? plain(settlement) : null, items: items.map(plain), orderItems: orderItems.map(plain),
       order: { invoice_amount: order.invoice_amount, invoice_status: order.invoice_status } };

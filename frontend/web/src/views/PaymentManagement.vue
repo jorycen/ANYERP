@@ -5,6 +5,12 @@
         <span>付款管理</span>
       </template>
 
+      <el-tabs v-model="paymentCandidateSourceFilter" @tab-change="changePaymentSource">
+        <el-tab-pane label="采购付款" name="supplier" />
+        <el-tab-pane label="费用付款" name="expense" />
+        <el-tab-pane label="报销付款" name="reimbursement" />
+      </el-tabs>
+
       <div class="section-header">
         <span>待付款清单</span>
         <div class="toolbar">
@@ -15,11 +21,6 @@
               :label="formatSettlementAccountOption(acc)"
               :value="acc.account_id"
             />
-          </el-select>
-          <el-select v-model="paymentCandidateSourceFilter" placeholder="来源类型" clearable style="width: 150px" @change="searchPaymentCandidates">
-            <el-option label="采购结算" value="supplier" />
-            <el-option label="费用" value="expense" />
-            <el-option label="个人报销" value="reimbursement" />
           </el-select>
           <el-select v-model="paymentCandidateStatusFilter" placeholder="付款状态" clearable style="width: 140px" @change="loadPaymentCandidates">
             <el-option label="全部" value="" />
@@ -522,7 +523,7 @@ const paymentCandidateData = ref([])
 const paymentCandidateTotal = ref(0)
 const paymentCandidatesLoading = ref(false)
 const paymentCandidateStatusFilter = ref('')
-const paymentCandidateSourceFilter = ref(props.initialSource)
+const paymentCandidateSourceFilter = ref(props.initialSource || 'supplier')
 const paymentCandidateDistributorFilter = ref('')
 const paymentCandidateTaxFilter = ref('')
 const paymentCandidateNoFilter = ref('')
@@ -537,8 +538,14 @@ const paymentBatchStatusFilter = ref('')
 const paymentBatchFilters = reactive({ batchNo: '', supplierName: '', distributorId: '' })
 const paymentBatchDates = ref([])
 const paymentBatchExporting = ref(false)
-const paymentBatchFilterParams = () => ({ ...paymentBatchFilters, status: paymentBatchStatusFilter.value,
+const paymentBatchFilterParams = () => ({ ...paymentBatchFilters, settlementType: paymentCandidateSourceFilter.value, status: paymentBatchStatusFilter.value,
   startDate: paymentBatchDates.value?.[0] || '', endDate: paymentBatchDates.value?.[1] || '' })
+const changePaymentSource = () => {
+  paymentCandidateData.value = []
+  paymentBatchData.value = []
+  searchPaymentCandidates()
+  searchPaymentBatches()
+}
 const searchPaymentBatches = () => { paymentBatchQuery.page = 1; loadPaymentBatches() }
 const resetPaymentBatchFilters = () => {
   Object.assign(paymentBatchFilters, { batchNo: '', supplierName: '', distributorId: '' })

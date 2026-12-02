@@ -251,6 +251,9 @@
                       </el-descriptions-item>
                       <el-descriptions-item label="增值税">
                         <span class="profit-negative">-¥{{ formatMoney(row.calculation.snapshot.vatAmount) }}</span>
+                        <small v-if="row.calculation.snapshot.mallCouponInvoiceAmount > 0" style="display: block">
+                          商品 ¥{{ formatMoney(row.calculation.snapshot.productVatAmount) }} · 商场券 ¥{{ formatMoney(row.calculation.snapshot.mallCouponVatAmount) }}
+                        </small>
                       </el-descriptions-item>
                       <el-descriptions-item label="补录净额">
                         <span :class="Number(row.calculation.snapshot.supplementAmount || 0) >= 0 ? 'profit-positive' : 'profit-negative'">
@@ -423,7 +426,7 @@
           <span>{{ adjustmentOrder?.orderNo }} / {{ adjustmentOrder?.employeeName }}</span>
         </el-form-item>
         <el-form-item label="基础毛利">¥{{ formatMoney(adjustmentOrder?.baseGrossProfit) }}</el-form-item>
-        <el-form-item label="纠错类型"><el-select v-model="adjustmentForm.adjustmentType" @change="onCorrectionTypeChange"><el-option label="结算定价错误" value="price_correction" /><el-option :label="correctionInvoiceStatus === '不开票' ? '补开票' : '开票金额更正'" value="invoice_amount" /><el-option v-if="correctionInvoiceStatus && correctionInvoiceStatus !== '不开票'" label="历史税费差额调整" value="historical_tax" /></el-select></el-form-item>
+        <el-form-item label="纠错类型"><el-select v-model="adjustmentForm.adjustmentType" @change="onCorrectionTypeChange"><el-option label="结算定价错误" value="price_correction" /><el-option :label="correctionInvoiceStatus === '不开票' ? '补开票' : '开票金额更正'" value="invoice_amount" /><el-option v-if="historicalMallCouponAvailable || (correctionInvoiceStatus && correctionInvoiceStatus !== '不开票')" :label="historicalMallCouponAvailable ? '商场券税费差额调整' : '历史税费差额调整'" value="historical_tax" /></el-select></el-form-item>
         <el-alert v-if="correctionError" :title="correctionError" type="warning" :closable="false" />
         <el-alert v-if="adjustmentForm.adjustmentType === 'price_correction' && !correctionLoading && !correctionError && !correctionOptions.length" title="本订单无可纠错的公司结算定价商品；可按实际情况选择开票金额纠错。" type="warning" :closable="false" />
         <el-form-item v-if="adjustmentForm.adjustmentType === 'price_correction'" label="订单商品" required>
@@ -629,6 +632,7 @@ const employeeParams = reactive({ dateRange: recentSevenDayRange(), storeId: '',
 const adjustmentForm = reactive({ adjustmentType: 'price_correction', itemId: '', unitPrice: undefined, invoiceAmount: undefined, invoiceStatus: '', periodMode: 'current', confirmZero: false, evidence: '', reason: '' })
 const correctionInvoiceAmount = ref(null)
 const correctionInvoiceStatus = ref('')
+const historicalMallCouponAvailable = ref(false)
 const correctionOptions = ref([])
 const correctionLoading = ref(false)
 const correctionPreviewing = ref(false)
@@ -840,6 +844,7 @@ const openAdjustmentApply = async (row) => {
     if (optionsVersion !== correctionOptionsRequestVersion || adjustmentOrder.value?.orderId !== orderId || !adjustmentApplyVisible.value) return
     correctionOptions.value = res.data?.options || []
     correctionInvoiceStatus.value = res.data?.invoiceStatus || ''
+    historicalMallCouponAvailable.value = Boolean(res.data?.historicalMallCouponAvailable)
     adjustmentForm.invoiceStatus = correctionInvoiceStatus.value === '不开票' ? '普通发票' : correctionInvoiceStatus.value
     correctionInvoiceAmount.value = res.data?.invoiceAmount == null ? null : Number(res.data.invoiceAmount)
   } catch (error) {
@@ -876,6 +881,7 @@ const resetAdjustmentForm = () => {
   Object.assign(adjustmentForm, { adjustmentType: 'price_correction', itemId: '', unitPrice: undefined, invoiceAmount: undefined, invoiceStatus: '', periodMode: 'current', confirmZero: false, evidence: '', reason: '' })
   correctionInvoiceAmount.value = null
   correctionInvoiceStatus.value = ''
+  historicalMallCouponAvailable.value = false
   correctionOptions.value = []
   correctionPreview.value = null
   correctionError.value = ''

@@ -8,7 +8,9 @@ test('net quantities count primary sales by store and classify independent lapto
   const data = summarize([
     { ...laptop, quantity: 2 }, { ...laptop, quantity: -1 },
     { ...order, category: '笔记本', series: '拯救者', costModeSnapshot: 'COMPANY_PRICE' },
-    { ...order, category: '笔记本', productName: '智惠三年 Care卡' },
+    { ...order, category: '售后', categoryPath: '售后/Care服务/延保', productName: 'Lenovo Care 智惠 3年' },
+    { ...order, category: 'Care服务', categoryPath: 'Care服务', productName: '历史 Care卡', pnCode: 'ANY-CARE-OLD' },
+    { ...order, category: '售后', categoryPath: '售后/其他', productName: '其他 Care卡', pnCode: 'ANY-CARE-OTHER' },
     { ...order, category: '笔记本' },
     { ...order, category: '台式机', series: '拯救者' },
     { ...order, staffId: 2, category: '手机', productName: 'moto g34' },

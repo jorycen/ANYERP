@@ -388,7 +388,7 @@ function normalizeStoreIds(userStoreIds, allStoreIds = []) {
 }
 
 class DashboardService {
-  constructor(dataSource = new RealtimeSqlDashboardDataSource()) {
+  constructor(dataSource = new RealtimeSqlDashboardDataSource({ maxConcurrentQueries: 4 })) {
     this.dataSource = dataSource;
   }
 

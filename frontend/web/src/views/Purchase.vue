@@ -156,6 +156,11 @@
     <!-- 新建采购申请对话框 -->
     <el-dialog v-model="requestDialogVisible" :title="editingRequestId ? '编辑采购申请草稿' : '新建采购申请'" width="min(1100px, 94vw)" class="purchase-request-dialog" @close="handleDialogClose">
       <el-form :model="requestForm" label-width="100px" class="purchase-request-form">
+        <el-form-item v-if="editingRequestId" label="采购门店">
+          <el-select v-model="draftPurchaseStoreId" filterable>
+            <el-option v-for="store in allStores" :key="store.store_id" :label="store.name" :value="store.store_id" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="供应商" required>
           <el-select
             v-model="requestForm.supplierId"
@@ -883,6 +888,7 @@ const supplierTotal = ref(0)
 const requestDialogVisible = ref(false)
 const usedProductDialogVisible = ref(false)
 const editingRequestId = ref('')
+const draftPurchaseStoreId = ref('')
 const viewDialogVisible = ref(false)
 const inboundSelectionVisible = ref(false)
 const approveDialogVisible = ref(false)
@@ -1381,6 +1387,7 @@ const handleEditDraft = async (row) => {
     }
     const request = res.data
     editingRequestId.value = request.request_id
+    draftPurchaseStoreId.value = request.store_id || ''
     requestForm.supplierId = request.supplier_id || ''
     requestForm.invoiceType = ['专票13%', '收据'].includes(request.invoice_type) ? request.invoice_type : ''
     requestForm.expressNo = request.express_no || ''
@@ -2028,6 +2035,7 @@ const removeRequestItem = (index) => {
 const buildPurchaseRequestPayload = () => {
   const selectedGoodsType = goodsTypeOptions.value.find(item => item.name === requestForm.productType)
   return {
+    ...(editingRequestId.value && draftPurchaseStoreId.value ? { storeId: draftPurchaseStoreId.value } : {}),
     supplierId: requestForm.supplierId,
     invoiceType: requestForm.invoiceType,
     expressNo: requestForm.expressNo,

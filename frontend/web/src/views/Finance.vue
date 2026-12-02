@@ -386,12 +386,11 @@
 
         <el-tab-pane label="费用/报销管理" name="expense">
           <div class="filter-bar">
-            <el-button :type="expenseView === 'application' ? 'primary' : 'default'" @click="setExpenseView('application')">报销申请</el-button>
-            <el-button :type="expenseView === 'reimbursement-query' ? 'primary' : 'default'" @click="setExpenseView('reimbursement-query')">报销查询</el-button>
+            <el-button :type="expenseView === 'reimbursement-query' ? 'primary' : 'default'" @click="setExpenseView('reimbursement-query')">报销管理</el-button>
             <el-button :type="!expenseView ? 'primary' : 'default'" @click="setExpenseView('')">费用管理</el-button>
             <el-button v-if="expenseView === 'reimbursement-query'" @click="router.push('/finance/payable?source=reimbursement')">待结算</el-button>
             <el-button v-if="expenseView === 'reimbursement-query'" @click="router.push('/finance/payment?source=reimbursement')">付款管理</el-button>
-            <el-button v-if="expenseView !== 'reimbursement-query'" type="primary" @click="handleAddExpense">{{ expenseView ? '新建报销申请' : '新建费用单' }}</el-button>
+            <el-button type="primary" @click="handleAddExpense">{{ expenseView ? '新增报销' : '新增费用' }}</el-button>
             <el-button type="success" :loading="exportingList === 'expense'" @click="handleExportExpense">导出</el-button>
             <el-date-picker v-if="!expenseView" v-model="expenseAccountingMonth" type="month" value-format="YYYY-MM" placeholder="费用经营月份" style="width: 150px" @change="handleExpenseMonthChange" />
             <el-tag v-if="!expenseView && expensePeriod" :type="expensePeriod.status === 'closed' ? 'danger' : 'success'" effect="plain">
@@ -1232,7 +1231,6 @@
           <el-form-item label="汇总金额"><strong class="expense-total">{{ expenseAttributionOnly ? '¥' + formatMoney(expenseForm.amount) : expenseTotalLabel }}</strong></el-form-item>
           <el-form-item label="是否有发票"><el-switch v-model="expenseForm.hasInvoice" /></el-form-item>
         </div>
-        <template v-if="expenseAttributionOnly || expenseForm.expenseId">
         <el-form-item label="费用归属" required>
           <el-select v-model="expenseForm.attributionType" style="width: 100%" @change="handleAttributionTypeChange">
             <el-option label="归属门店" value="STORE" />
@@ -1285,9 +1283,16 @@
         </el-form-item>
         <el-form-item label="经营归属月" required>
           <el-date-picker v-model="expenseForm.accountingMonth" type="month" value-format="YYYY-MM" style="width: 100%" />
-          <div class="form-help">上月亏损本月体现时，可选择本月；付款日期不决定归属月份。</div>
+          <div class="form-help">新申请的经营归属月不得早于提交月份。</div>
         </el-form-item>
-        </template>
+        <el-form-item label="费用计入期间">
+          <el-date-picker v-model="expenseForm.amortizationRange" type="monthrange" value-format="YYYY-MM"
+            start-placeholder="起始月份" end-placeholder="结束月份" range-separator="至" style="width: 100%" />
+          <div class="form-help">留空时按归属月一次计入。选择起止月份后按月摊销，审批人可以调整。</div>
+        </el-form-item>
+        <el-form-item v-if="expenseForm.attributionType === 'PRODUCT_SIDE'" label="产品端归属">
+          <div class="form-help">费用计入来源门店。产品端自行承担时，在上方门店选择相应的自营仓。</div>
+        </el-form-item>
         <el-form-item label="计入门店经营利润">
           <el-switch v-model="expenseForm.affectsStoreProfit" />
         </el-form-item>
@@ -2325,6 +2330,7 @@ const expenseForm = reactive({
   expenseParty: '',
   expenseDate: new Date().toISOString().slice(0, 10),
   accountingMonth: new Date().toISOString().slice(0, 7),
+  amortizationRange: null,
   affectsStoreProfit: true,
   paymentMethod: 'CORPORATE',
   profitDeduction: {performanceMonth:'',method:'MANUAL',allocations:[]},
@@ -3035,6 +3041,8 @@ const handleEditExpense = (row) => {
   expenseForm.expenseParty = row.expense_party || ''
   expenseForm.expenseDate = row.expense_date || new Date().toISOString().slice(0, 10)
   expenseForm.accountingMonth = row.accounting_month || expenseForm.expenseDate.slice(0, 7)
+  expenseForm.amortizationRange = row.amortization_start_month && row.amortization_end_month
+    ? [row.amortization_start_month, row.amortization_end_month] : null
   expenseForm.affectsStoreProfit = Number(row.affects_store_profit ?? 1) === 1
   expenseForm.recipient = (() => { try { return JSON.parse(row.recipient_snapshot_json || '{}') } catch (_) { return {} } })()
   expenseForm.profitDeduction = row.profit_deduction || (row.payment_method === 'PROFIT_DEDUCTION' ? {...expenseForm.recipient} : {performanceMonth:'',method:'MANUAL',allocations:[]})
@@ -4254,7 +4262,7 @@ const handleCancelProfitDeduction = async row => {
   catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(e.response?.data?.message||e.message)}
 }
 const handleAddExpense = () => {
-  const reimbursement = expenseView.value === 'application'
+  const reimbursement = Boolean(expenseView.value)
   resetForm()
   if (reimbursement) expenseForm.paymentMethod = 'PERSONAL_ADVANCE'
   expenseDialogVisible.value = true
@@ -4337,7 +4345,9 @@ const buildExpensePayload = () => ({
   ...(expenseAttributionOnly.value ? {amount:expenseForm.amount} : {}),
   expenseParty: expenseForm.expenseParty,
   expenseDate: expenseForm.expenseDate,
-  accountingMonth: expenseForm.expenseId ? expenseForm.accountingMonth : expenseForm.expenseDate?.slice(0, 7),
+  accountingMonth: expenseForm.accountingMonth,
+  amortizationStartMonth: expenseForm.amortizationRange?.[0] || '',
+  amortizationEndMonth: expenseForm.amortizationRange?.[1] || '',
   affectsStoreProfit: expenseForm.affectsStoreProfit,
   paymentMethod: expenseForm.paymentMethod,
   profitDeduction: expenseForm.profitDeduction,
@@ -4480,6 +4490,7 @@ const resetForm = () => {
   expenseForm.expenseParty = ''
   expenseForm.expenseDate = new Date().toISOString().slice(0, 10)
   expenseForm.accountingMonth = new Date().toISOString().slice(0, 7)
+  expenseForm.amortizationRange = null
   expenseForm.affectsStoreProfit = true
   expenseForm.profitDeduction = {performanceMonth:'',method:'MANUAL',allocations:[]}
   expenseForm.paymentMethod = 'CORPORATE'

@@ -342,3 +342,27 @@ test('逐元五五分在300元起扣并按外调额度封顶', () => {
     last = current;
   }
 });
+
+test('选件、配件及售后的冻结免外调标记优先于采购上浮额度', () => {
+  const GP = require('../src/modules/sales/grossProfit');
+  const categoryById = new Map([
+    ['root', { category_id: 'root', name: '选件' }],
+    ['memory', { category_id: 'memory', name: '内存', parent_id: 'root' }],
+    ['afterSales', { category_id: 'afterSales', name: '售后' }],
+    ['repair', { category_id: 'repair', name: '维修', parent_id: 'afterSales' }]
+  ]);
+  assert.equal(GP.isExternalFeeExemptProduct({ category_id: 'memory' }, categoryById), true);
+  assert.equal(GP.isExternalFeeExemptProduct({ category: '电脑配件' }), true);
+  assert.equal(GP.isExternalFeeExemptProduct({ category_id: 'repair' }, categoryById), true);
+  assert.equal(GP.isExternalFeeExemptProduct({ category: '售后/服务/维修' }), true);
+  assert.equal(GP.isExternalFeeExemptProduct({ category: '笔记本' }), false);
+  const base = { quantity: 1, unitPricing: 0, pricingAmount: 0,
+    isCompanyPriced: false, grossProfitUpliftAmount: 200, externalAdjustmentEligible: true };
+  const option = { ...base, externalAdjustmentExempt: true };
+  const calculate = lines => GP.calculateGrossProfitValues({
+    receivableAmount: 1500, formulaVersion: GP.EXTERNAL_SHARE_FORMULA_VERSION, productPricingDetails: lines
+  }).externalAdjustmentFee;
+  assert.equal(calculate([option]), 0);
+  assert.equal(calculate([base, option]), 200);
+  assert.equal(calculate([base, base]), 400);
+});

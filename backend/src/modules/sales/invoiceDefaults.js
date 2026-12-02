@@ -1,3 +1,4 @@
+const { isMallCoupon, mallCouponTax } = require('./mallCouponTax');
 // Form defaults only: never rewrites submitted invoice choices or historical orders.
 function corporateInvoiceDefaults(body = {}) {
   const payments = Array.isArray(body.payments) ? body.payments : [];
@@ -22,8 +23,7 @@ function salesInvoiceDefaults(body = {}) {
   const national = body.subsidyStatus === '国补' || cents(body.nationalSubsidy) > 0
     || payments.some(row => method(row).includes('国补') && cents(row.amount) > 0);
   const lenovoCoupons = payments.filter(row => /^(联想优惠券|联想券)/.test(method(row)));
-  const mallCoupon = payments.some(row => /^(商场优惠券|商场券)/.test(method(row))
-    || row?.couponGroup === '商场优惠券');
+  const mallCoupon = payments.some(isMallCoupon);
   const recovery = payments.some(row => ['旧机回收抵扣', '二手回收抵扣'].includes(method(row)));
   const educationPayment = payments.filter(row => method(row) === '教育补贴')
     .reduce((sum, row) => sum + cents(row.amount), 0);
@@ -35,7 +35,7 @@ function salesInvoiceDefaults(body = {}) {
   }
   if (!national && !education && !lenovoCoupons.length && !mallCoupon && !recovery) return corporateInvoiceDefaults(body);
   const couponAmount = lenovoCoupons.reduce((sum, row) => sum + cents(row.amount), 0);
-  const amount = Math.max(0, cents(body.totalAmount) - cents(body.discountAmount) - education - couponAmount);
+  const amount = Math.max(0, cents(body.totalAmount) - cents(body.discountAmount) - education - couponAmount - cents(mallCouponTax(payments).faceAmount));
   const corporate = payments.some(row => method(row) === '对公转账');
   return {
     applies: true,

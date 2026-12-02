@@ -245,6 +245,9 @@ async function startExpenseApproval(expense, user, transaction) {
       amount: money(expense.amount),
       expenseItems: require('./expenseItems').display(expense),
       accountingMonth: expense.accounting_month,
+      amortizationStartMonth: expense.amortization_start_month,
+      amortizationEndMonth: expense.amortization_end_month,
+      requestedAmortization: { startMonth: expense.amortization_start_month, endMonth: expense.amortization_end_month },
       attributionType: expense.attribution_type,
       attributionMethod: expense.attribution_method,
       allocationDetails: parseJson(expense.attribution_details_json, []),
@@ -272,6 +275,7 @@ async function applyExpenseApproval(instance, transaction, actor, action, commen
     return expense;
   }
 
+  await require('./expenseAmortization').validateSavedSchedule(expense, transaction);
   if (expense.payment_method === 'PROFIT_DEDUCTION') {
     const deduction=require('./expenseProfitDeduction');
     require('./expenseApplication').attachments(parseJson(expense.attachment_urls,[]));

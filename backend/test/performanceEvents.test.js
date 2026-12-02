@@ -196,12 +196,16 @@ test('retail allocation preserves cents and reverses a full refund for each empl
   const { isInstantRetail, splitInstantRetail, instantRetailStaffShares } = require('../src/modules/report/performanceAllocation');
   const order = { customer_source: '\u5373\u65f6\u96f6\u552e', create_time: new Date('2026-09-30T16:00:00Z') };
   assert.equal(isInstantRetail(order), true);
+  assert.equal(isInstantRetail({ ...order, customer_source: '到家平台', customer_source_detail: '淘宝闪购' }), true);
+  assert.equal(isInstantRetail({ ...order, customer_source: '到家平台 / 美团' }), true);
+  assert.equal(isInstantRetail({ ...order, customer_source: '到家平台', create_time: new Date('2026-09-30T15:59:59Z') }), false);
+  assert.equal(isInstantRetail({ ...order, customer_source: '其他到家平台' }), false);
   assert.equal(isInstantRetail({ ...order, create_time: new Date('2026-09-30T15:59:59Z') }), false);
   const participants = [{ staffId: 'c' }, { staffId: 'a' }, { staffId: 'b' }];
   assert.deepEqual(splitInstantRetail(10.01), { sales: 5, operations: 5.01, shares: [] });
   assert.deepEqual(instantRetailStaffShares(10.01, participants), [1.66, 1.67, 1.67]);
   const event = returnEvents(participants.map(({ staffId }, index) => ({
-    order, staff_id: staffId, return_id: 'R1', gross_profit_amount: [-7, -2, -1.01][index]
+    order: { ...order, customer_source: '到家平台' }, staff_id: staffId, return_id: 'R1', gross_profit_amount: [-7, -2, -1.01][index]
   })))[0];
   assert.equal(event.baseGrossProfit, -5);
   assert.equal(event.operationsGrossProfit, -5.01);

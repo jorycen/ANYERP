@@ -37,7 +37,8 @@ function classify(row) {
   if (/^维修\s*[-－—]\s*配件更换$/.test(name) || /^ANY-WH-PJGH/i.test(row.pnCode || '')) return ['replacement'];
   if (/^联想\s*服务\s*技术维修$/.test(name) || row.pnCode === 'ANY-FW-JSWX') return ['repair'];
   if (/清灰/.test(name)) return ['cleaning'];
-  if (root === 'care服务' || /care\s*卡/i.test(name)) return ['care'];
+  const [categoryRoot, categoryBranch] = String(row.categoryPath || '').toLowerCase().split('/');
+  if (categoryRoot === '售后' && categoryBranch === 'care服务') return ['care'];
   if (/^(笔记本|laptop|notebook)$/.test(root)) {
     const external = isExternalAdjustmentEligibleLine({
       ...row,

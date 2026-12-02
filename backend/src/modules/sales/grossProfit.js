@@ -1,4 +1,5 @@
 const { salesCostPolicy, applySalesCostPolicy } = require('./serviceCostPolicy');
+const { isMallCoupon, mallCouponTax } = require('./mallCouponTax');
 const {
   Order,
   OrderItem,
@@ -39,6 +40,21 @@ function roundMoney(value) {
   return Math.round((toNumber(value) + Number.EPSILON) * 100) / 100;
 }
 
+const EXTERNAL_FEE_EXEMPT_CATEGORIES = new Set(['选件', '配件', '电脑配件', '售后']);
+
+function isExternalFeeExemptProduct(product, categoryById = new Map()) {
+  let node = categoryById.get(String(product.category_id || ''));
+  const hasCatalogCategory = Boolean(node);
+  const visited = new Set();
+  while (node && !visited.has(node.category_id)) {
+    if (EXTERNAL_FEE_EXEMPT_CATEGORIES.has(String(node.name || '').trim())) return true;
+    visited.add(node.category_id);
+    node = categoryById.get(String(node.parent_id || ''));
+  }
+  if (hasCatalogCategory) return false;
+  return String(product.category || '').split('/').some(part => EXTERNAL_FEE_EXEMPT_CATEGORIES.has(part.trim()));
+}
+
 function isExternalAdjustmentEligibleProduct(item = {}) {
   if (Object.prototype.hasOwnProperty.call(item, 'externalAdjustmentEligible')) {
     return item.externalAdjustmentEligible === true;
@@ -58,7 +74,7 @@ function isPurchasePricedLine(item = {}) {
 }
 
 function isExternalAdjustmentEligibleLine(item = {}) {
-  if (!isPurchasePricedLine(item)) return false;
+  if (item.externalAdjustmentExempt === true || !isPurchasePricedLine(item)) return false;
   return item.externalAdjustmentEligible === true || item.external_adjustment_eligible === true ||
     toNumber(item.grossProfitUpliftAmount ?? item.gross_profit_uplift_amount) > 0;
 }
@@ -209,6 +225,7 @@ function calculateGrossProfitValues({
   invoiceAmount = 0,
   invoiceStatus = '',
   frozenVatAmount,
+  includeMallCouponTax = false,
   externalAdjustmentEligible = false,
   formulaVersion = FORMULA_VERSION
 } = {}) {
@@ -220,6 +237,7 @@ function calculateGrossProfitValues({
       return {
         ...item,
         amount,
+        ...(includeMallCouponTax && isMallCoupon(item) ? { mallCouponVatIncluded: true } : {}),
         taxRate
       };
     });
@@ -277,10 +295,13 @@ function calculateGrossProfitValues({
   const hasPurchaseTaxBasis = normalizedProductPricing.some(line => line.purchaseTaxBasis);
   const purchaseVat = hasPurchaseTaxBasis
     ? require('./purchaseVat').calculateVat(normalizedProductPricing, normalizedInvoiceAmount, invoiceStatus) : null;
-  const vatTaxableAmount = purchaseVat ? purchaseVat.taxableAmount : invoiceNotRequired
+  const productVatTaxableAmount = purchaseVat ? purchaseVat.taxableAmount : invoiceNotRequired
     ? 0
     : roundMoney(Math.max(0, normalizedInvoiceAmount - productPricingAmount));
-  const vatAmount = frozenVatAmount ?? (purchaseVat ? purchaseVat.amount : roundMoney(vatTaxableAmount * VAT_RATE));
+  const couponVat = mallCouponTax(normalizedPayments.filter(item => item.mallCouponVatIncluded));
+  const productVatAmount = purchaseVat ? purchaseVat.amount : roundMoney(productVatTaxableAmount * VAT_RATE);
+  const vatTaxableAmount = roundMoney(productVatTaxableAmount + couponVat.faceAmount);
+  const vatAmount = frozenVatAmount ?? roundMoney(productVatAmount + couponVat.taxAmount);
   const supplementAmount = roundMoney(normalizedSupplements.reduce((sum, item) => sum + item.signedAmount, 0));
   const freightCostAmount = roundMoney(normalizedFreightCosts.reduce((sum, item) => sum + item.amount, 0));
   const grossProfitBeforeExternalAdjustment = roundMoney(
@@ -305,6 +326,9 @@ function calculateGrossProfitValues({
     invoiceAmount: normalizedInvoiceAmount,
     vatTaxableAmount,
     vatAmount,
+    mallCouponInvoiceAmount: couponVat.faceAmount,
+    mallCouponVatAmount: couponVat.taxAmount,
+    productVatAmount: roundMoney(vatAmount - couponVat.taxAmount),
     supplementAmount,
     freightCostAmount,
     grossProfitBeforeExternalAdjustment,
@@ -374,6 +398,8 @@ function snapshotToResponse(snapshot, order = null) {
     ? Math.max(0, roundMoney(grossProfitBeforeExternalAdjustment - roundMoney(row.gross_profit_amount)))
     : row.snapshot_status === 'final' ? null : estimatedExternalAdjustmentFee;
   const storedAdjustmentDetails = parseJsonArray(row.supplement_details);
+  const storedPayments = parseJsonArray(row.payment_fee_details);
+  const couponVat = mallCouponTax(storedPayments.filter(item => item.mallCouponVatIncluded));
   return {
     grossProfitId: row.gross_profit_id,
     orderId: row.order_id,
@@ -393,6 +419,9 @@ function snapshotToResponse(snapshot, order = null) {
     vatTaxableAmount: roundMoney(row.vat_taxable_amount),
     vatRate: VAT_RATE,
     vatAmount,
+    mallCouponInvoiceAmount: couponVat.faceAmount,
+    mallCouponVatAmount: couponVat.taxAmount,
+    productVatAmount: roundMoney(vatAmount - couponVat.taxAmount),
     supplementAmount,
     freightCostAmount,
     grossProfitBeforeExternalAdjustment,
@@ -402,7 +431,7 @@ function snapshotToResponse(snapshot, order = null) {
     grossProfitAmount: pricingCompleteness(productPricingDetails).pricingComplete || row.snapshot_status === 'final'
       ? roundMoney(row.gross_profit_amount) : null,
     ...pricingCompleteness(productPricingDetails),
-    paymentDetails: parseJsonArray(row.payment_fee_details),
+    paymentDetails: storedPayments,
     productPricingDetails,
     supplementDetails: storedAdjustmentDetails.filter(item => item.source !== 'freight_cost'),
     freightCostDetails: storedAdjustmentDetails.filter(item => item.source === 'freight_cost'),
@@ -684,7 +713,8 @@ async function buildProductPricingDetails(orderId, transaction) {
       source: unitPricing === null ? 'missing_product_price' : mode === 'COMPANY_PRICE' ? (specialPrice !== null ? 'sn_special_price' : 'product_standard_price') : 'purchase_price'
     };
     const quantity = Number(row.quantity || 1);
-    const externalAdjustmentEligible = !effectivePricing.isCompanyPriced && effectivePricing.grossProfitUpliftAmount > 0 &&
+    const externalAdjustmentExempt = isExternalFeeExemptProduct(product, categoryById);
+    const externalAdjustmentEligible = !externalAdjustmentExempt && !effectivePricing.isCompanyPriced && effectivePricing.grossProfitUpliftAmount > 0 &&
       isExternalAdjustmentEligibleProduct({
         category: product.category,
         productName: row.product_name || product.name,
@@ -716,6 +746,7 @@ async function buildProductPricingDetails(orderId, transaction) {
       supplierName: supplier?.name || row.supplier_name || inboundSupplier?.supplier_name || '',
       isCompanyPriced: effectivePricing.isCompanyPriced,
       externalAdjustmentEligible,
+      externalAdjustmentExempt,
       externalAdjustmentRuleVersion: 'SUPPLIER_UPLIFT_V3',
       costModeSnapshot: effectivePricing.isCompanyPriced ? 'COMPANY_PRICE' : 'PURCHASE_PRICE',
       pricingOrigin: snRow ? { snId: snRow.sn_id } : inboundSupplier ? { sourceType: String(inboundSupplier.source_type || '').toLowerCase(), sourceId: inboundSupplier.purchase_request_id || '', sourceNo: inboundSupplier.receipt_source_no || '', receiptItemId: inboundSupplier.receipt_item_id } : null,
@@ -1030,6 +1061,17 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
     frozenInputs ? Promise.resolve(parseJsonArray(existing.product_pricing_details)) : buildProductPricingDetails(orderId, transaction),
     buildSupplementDetails(orderId, transaction)
   ]);
+  if (!frozenInputs && String(order.invoice_status).trim() !== '不开票' && mallCouponTax(paymentDetails).faceAmount > 0) {
+    const { salesInvoiceDefaults } = require('./invoiceDefaults');
+    const maximum = salesInvoiceDefaults({
+      totalAmount: order.total_amount, discountAmount: order.discount_amount,
+      nationalSubsidy: order.national_subsidy, educationSubsidy: order.education_subsidy,
+      payments: paymentDetails
+    }).invoiceAmount;
+    if (maximum != null && roundMoney(order.invoice_amount) > Number(maximum)) {
+      throw Object.assign(new Error(`商品开票金额须扣除商场券面额，最高可开 ¥${maximum}`), { status: 400 });
+    }
+  }
   // Final snapshots keep commercial inputs frozen, but their embedded tax
   // basis must stay synchronized with the canonical inventory foundation.
   // Never re-infer purchase documents during this reconciliation.
@@ -1099,6 +1141,7 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
     freightCostDetails,
     invoiceAmount: order.invoice_amount,
     invoiceStatus: order.invoice_status,
+    includeMallCouponTax: !frozenInputs || parseJsonArray(existing.payment_fee_details).some(item => item.mallCouponVatIncluded),
     formulaVersion,
     externalAdjustmentEligible: productPricingDetails.some(item => item.externalAdjustmentEligible)
   }); } catch (error) {
@@ -1229,6 +1272,8 @@ module.exports = {
   roundMoney,
   isExternalAdjustmentEligibleProduct,
   isExternalAdjustmentEligibleLine,
+  isExternalFeeExemptProduct,
+  calculateExternalAdjustmentFee,
   calculateNationalSubsidyCustomerReceiptAmount,
   normalizeMethodName,
   isPolicySubsidyReceivable,

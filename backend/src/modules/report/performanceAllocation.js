@@ -49,7 +49,9 @@ function isInstantRetail(order) {
   const day = created instanceof Date
     ? new Date(created.getTime() + 8 * 3600000).toISOString().slice(0, 10)
     : String(created || '').slice(0, 10);
-  return String(order.customer_source || '').trim() === '即时零售' && day >= '2026-10-01';
+  const source = String(order.customer_source || '').trim();
+  const sourceGroup = source.split('/', 1)[0].trim();
+  return day >= '2026-10-01' && (source === '即时零售' || sourceGroup === '到家平台');
 }
 
 function splitInstantRetail(total, participantCount = 0) {
