@@ -78,6 +78,7 @@ function fixtures(t) {
 }
 
 test('多类型费用由后台合计，仅创建一份整单审批并冻结所有类型',async t=>{
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-01T00:00:00+08:00'));
  const f=fixtures(t);
  t.mock.method(M.ExpenseType,'findAll',async()=>[{type_id:'TYPE',name:'交通'},{type_id:'TYPE2',name:'住宿'}]);
  const body={storeId:'S1',expenseParty:'费用单位',expenseItems:[{expenseTypeId:'TYPE',amount:10.01},{expenseTypeId:'TYPE2',amount:20.02}],paymentMethod:'PERSONAL_ADVANCE',expenseDate:'2026-11-16',attachmentUrls:[file],attributionType:'STORE'};
@@ -91,6 +92,7 @@ test('多类型费用由后台合计，仅创建一份整单审批并冻结所�
 });
 
 test('员工垫付和经营承担方相互独立；跨经销商平均分摊校验两边月份且不扩大付款来源', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-10-01T00:00:00+08:00'));
   const fixture = fixtures(t);
   t.mock.method(M.ExpensePerformanceAllocation, 'create', async () => { throw Error('Must not deduct employee performance'); });
   const request = ctx({ storeId: 'S1', expenseTypeId: 'TYPE', expenseParty: '费用单位', amount: 100.01, paymentMethod: 'PERSONAL_ADVANCE',
@@ -108,6 +110,7 @@ test('员工垫付和经营承担方相互独立；跨经销商平均分摊校�
 });
 
 test('公司其他账户申请保留单据快照，不修改供应商档案；缺附件及个人自动绩效归属被阻止', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-10-01T00:00:00+08:00'));
   const fixture = fixtures(t);
   t.mock.method(M.Supplier, 'update', async () => { throw Error('Must not change master data'); });
   const body = { storeId: 'S1', expenseTypeId: 'TYPE', expenseParty: '费用收款方', amount: 200, paymentMethod: 'CORPORATE_OTHER',
@@ -122,6 +125,7 @@ test('公司其他账户申请保留单据快照，不修改供应商档案；�
 });
 
 test('申请保存跨月摊销，审批更改起止月份后保留申请期间', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-10-01T00:00:00+08:00'));
   const fixture = fixtures(t);
   t.mock.method(M.sequelize, 'query', async sql => {
     assert.match(sql, /T_FINANCIAL_PROFIT_PERIOD/);
@@ -135,7 +139,7 @@ test('申请保存跨月摊销，审批更改起止月份后保留申请期间',
   await C.createExpense(application);
   const expense = fixture.created[0];
   assert.deepEqual([expense.amortization_start_month, expense.amortization_end_month], ['2026-10', '2026-12']);
-  const instance = row({ instance_id: 'I', payload_json: JSON.stringify(fixture.instances[0].payload) });
+  const instance = row({ instance_id: 'I', create_time: new Date('2026-10-21T00:00:00+08:00'), payload_json: JSON.stringify(fixture.instances[0].payload) });
   t.mock.method(M.Expense, 'findByPk', async () => expense);
   t.mock.method(M.ApprovalFlowInstance, 'findOne', async () => instance);
   t.mock.method(M.ApprovalTask, 'findOne', async () => ({ node_name: '最终审核' }));
@@ -156,7 +160,7 @@ test('申请保存跨月摊销，审批更改起止月份后保留申请期间',
 test('当前审批人可切换产品端或跨经销商分摊，保存前重查节点，保留收款及附件快照', async t => {
   fixtures(t);
   const expense = row({ expense_id: 'E', source_type: 'expense', status: 'pending_approval', amount: 100, store_id: 'S1', distributor_id: 'D1', accounting_month: '2026-10', attribution_type: 'STORE', attribution_details_json: '[]', recipient_snapshot_json: JSON.stringify(recipient) });
-  const instance = row({ instance_id: 'I', payload_json: JSON.stringify({ attachmentUrls: [file], recipient }) });
+  const instance = row({ instance_id: 'I', create_time: new Date('2026-10-21T00:00:00+08:00'), payload_json: JSON.stringify({ attachmentUrls: [file], recipient }) });
   let logs = [];
   t.mock.method(M.Expense, 'findByPk', async () => expense);
   t.mock.method(M.ApprovalFlowInstance, 'findOne', async () => instance);

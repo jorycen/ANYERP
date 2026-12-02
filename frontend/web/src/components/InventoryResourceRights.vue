@@ -300,10 +300,11 @@
       <el-alert title="选择教育优惠Excel文件后开始导入；完成后可在此查看成功商品、更新库存SN数及失败原因。" type="info" :closable="false" style="margin-bottom:14px" />
       <input ref="educationFileInput" type="file" accept=".xlsx,.xls" style="display:none" @change="onEducationFileChange" />
       <el-button :disabled="educationImporting" @click="educationFileInput?.click()">选择Excel文件</el-button>
-      <span v-if="educationFile" class="file-name">{{ educationFile.name }}</span>
-      <el-button v-if="educationImportResult" link type="primary" @click="educationImportResult=null">清除上次结果</el-button>
+      <span v-if="educationFile || educationSubmittedFileName" class="file-name">{{ educationFile?.name || educationSubmittedFileName }}</span>
+      <el-button v-if="educationImportResult" link type="primary" @click="clearEducationImportResult">清除上次结果</el-button>
+      <el-alert v-if="educationImporting" title="正在导入，请等待结果。" type="info" :closable="false" />
       <div v-if="educationImportResult" class="import-result">
-        <el-result :icon="educationImportResult.failed ? 'warning' : 'success'" :title="educationImportResult.message" :sub-title="`成功 ${educationImportResult.success} 个商品，过期/未生效跳过 ${educationImportResult.skipped} 个，失败 ${educationImportResult.failed} 条，清理过期权益 ${educationImportResult.clearedRights} 条，更新在库SN ${educationImportResult.affectedSn} 台`" />
+        <el-result :icon="educationImportResult.pendingConfirmation || educationImportResult.failed ? 'warning' : 'success'" :title="educationImportResult.message" :sub-title="educationImportResult.pendingConfirmation ? undefined : `成功 ${educationImportResult.success} 个商品，过期/未生效跳过 ${educationImportResult.skipped} 个，失败 ${educationImportResult.failed} 条，清理过期权益 ${educationImportResult.clearedRights} 条，更新在库SN ${educationImportResult.affectedSn} 台`" />
         <el-table v-if="educationImportResult.rows.length" :data="educationImportResult.rows" border max-height="300">
           <el-table-column prop="productCode" label="商品编号" min-width="150" />
           <el-table-column prop="sheet" label="工作表" min-width="120" />
@@ -315,7 +316,7 @@
       </div>
       <template #footer>
         <el-button @click="educationImportDialog=false">关闭</el-button>
-        <el-button type="primary" :loading="educationImporting" :disabled="!educationFile" @click="submitEducationImport">开始导入</el-button>
+        <el-button v-if="educationFile && !educationImporting" type="primary" @click="submitEducationImport">开始导入</el-button>
       </template>
     </el-dialog>
 
@@ -702,7 +703,12 @@ async function submitBatchImport(){
   finally{batchImporting.value=false}
 }
 
-function openEducationImport(){ educationFile.value=null; educationImportResult.value=null; educationImportDialog.value=true }
+const educationSubmittedFileName = ref('')
+function clearEducationImportResult(){
+  educationImportResult.value=null
+  educationSubmittedFileName.value=''
+}
+function openEducationImport(){ educationImportDialog.value=true }
 function onEducationFileChange(event){
   const file=event.target.files?.[0]
   event.target.value=''
@@ -714,7 +720,7 @@ async function submitEducationImport(){
   if(!educationFile.value)return ElMessage.warning('请选择教育优惠表')
   educationImporting.value=true
   try{
-    const res=await api.importEducationSubsidyPolicies(educationFile.value)
+    const res=await api.importEducationSubsidyPolicies(file)
     const data=res.data || res
     const rows=data.results||[]
     const success=rows.filter(item=>item.status==='success').length
@@ -727,11 +733,11 @@ async function submitEducationImport(){
     await loadEducationPolicies()
   }catch(e){
     const message=e.response?.data?.message||e.message||'教育优惠表导入失败'
-    const responseMissing=!e.response && (/网络连接失败|请求超时|Network Error|timeout/i.test(String(message)) || ['ERR_NETWORK','ECONNABORTED','ETIMEDOUT'].includes(e.code))
+    const responseMissing=[502,503,504].includes(e.response?.status) || (!e.response && (/网络连接失败|请求超时|Network Error|timeout/i.test(String(message)) || ['ERR_NETWORK','ECONNABORTED','ETIMEDOUT'].includes(e.code)))
     if(responseMissing){
       await Promise.all([loadRights(),loadEducationPolicies()])
       const uncertainMessage='上传请求未收到最终响应，系统已刷新数据；请以政策列表和库存权益结果核对，避免重复上传。'
-      educationImportResult.value={message:uncertainMessage,success:0,failed:0,skipped:0,clearedRights:0,affectedSn:0,rows:[{status:'unknown',message:uncertainMessage}]}
+      educationImportResult.value={message:uncertainMessage,pendingConfirmation:true,rows:[]}
       ElMessage.warning(uncertainMessage)
     }else{
       educationImportResult.value={message,success:0,failed:1,skipped:0,clearedRights:0,affectedSn:0,rows:[{status:'failed',message}]}

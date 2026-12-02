@@ -1,7 +1,8 @@
 <template>
   <el-alert title="费用审批全部通过后扣减指定月份个人毛利，不产生待付款；已关账月份不可抵扣。" type="info" :closable="false" />
   <el-alert v-if="error" :title="error" type="warning" :closable="false" style="margin-top:10px" />
-  <el-form-item label="抵扣月份" required><el-date-picker :model-value="modelValue.performanceMonth" type="month" value-format="YYYY-MM" @update:model-value="patch({performanceMonth:$event})" /></el-form-item>
+  <el-form-item label="抵扣起始月" required><el-date-picker :model-value="modelValue.performanceMonth" type="month" value-format="YYYY-MM" @update:model-value="patch({performanceMonth:$event})" /></el-form-item>
+  <el-form-item label="抵扣结束月"><el-date-picker :model-value="modelValue.performanceEndMonth" type="month" value-format="YYYY-MM" placeholder="留空按起始月计入" @update:model-value="patch({performanceEndMonth:$event})" /></el-form-item>
   <el-form-item label="分摊方式"><el-radio-group :model-value="modelValue.method || 'MANUAL'" @update:model-value="patch({method:$event})"><el-radio value="MANUAL">按金额</el-radio><el-radio value="AVERAGE">平均分摊</el-radio></el-radio-group></el-form-item>
   <el-form-item label="抵扣人员" required>
     <div style="width:100%" v-loading="loading">
@@ -12,8 +13,14 @@
         <el-button link type="danger" @click="patch({allocations:rows.filter((_,i)=>i!==index)})">移除</el-button>
       </div>
       <el-button link type="primary" @click="patch({allocations:[...rows,{staffId:'',amount:null}]})">增加人员</el-button>
+      <el-button link :disabled="!employees.some(s=>s.storeId===storeId)" @click="patch({allocations:employees.filter(s=>s.storeId===storeId).map(s=>({staffId:s.staffId,amount:null})),method:'AVERAGE'})">本门店全员均摊</el-button>
       <el-button link :disabled="!employees.length" @click="patch({allocations:employees.map(s=>({staffId:s.staffId,amount:null})),method:'AVERAGE'})">选择全部并平均分摊</el-button>
       <div v-if="preview">已分摊 ¥{{preview.totalAmount}}；费用总额 ¥{{preview.expenseAmount}}；剩余 ¥{{preview.remainingAmount}}</div>
+      <el-table v-if="preview && preview.performanceMonth !== preview.performanceEndMonth" :data="preview.monthlyAllocations" max-height="230" size="small">
+        <el-table-column prop="month" label="月份" />
+        <el-table-column prop="staffName" label="员工" />
+        <el-table-column prop="amount" label="抵扣金额" />
+      </el-table>
     </div>
   </el-form-item>
 </template>

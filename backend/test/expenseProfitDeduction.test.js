@@ -60,3 +60,21 @@ test('staff store snapshot must stay within the expense distributor',async t=>{
  setup(t);M.Staff.findAll.mock.restore();t.mock.method(M.Staff,'findAll',async()=>[{staff_id:1,name:'甲',store_id:'OTHER',distributor_id:'D'}]);t.mock.method(M.Store,'findAll',async()=>[]);
  await assert.rejects(normalize({performanceMonth:'2026-10',method:'MANUAL',allocations:[{staffId:1,amount:100}]}),/所属门店/);
 });
+
+test('multi-month deductions preserve cents, post once and guard later months on reversal',async t=>{
+ setup(t);
+ const e=expense(), allocations=[];
+ const snapshot={...D.read(e),performanceEndMonth:'2026-12'};
+ e.recipient_snapshot_json=JSON.stringify(snapshot);
+ t.mock.method(M.ExpensePerformanceAllocation,'findAll',async()=>allocations);
+ t.mock.method(M.ExpensePerformanceAllocation,'create',async data=>{allocations.push(row(data));return data});
+ await D.apply(e,user,tx);
+ await D.apply(e,user,tx);
+ assert.equal(allocations.length,6);
+ assert.deepEqual(allocations.filter(r=>r.staff_id==='2').map(r=>[r.performance_month,r.amount]),[['2026-10',13.34],['2026-11',13.33],['2026-12',13.33]]);
+ assert.equal(allocations.reduce((total,r)=>total+Math.round(r.amount*100),0),10000);
+ A.assertPeriodOpen.mock.restore();
+ t.mock.method(A,'assertPeriodOpen',async(_,month)=>{if(month==='2026-12')throw Error('已锁定')});
+ await assert.rejects(D.reverse(e,user,tx,'撤销'),/已锁定/);
+ assert(allocations.every(r=>r.status==='approved'));
+});

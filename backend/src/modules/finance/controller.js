@@ -1392,6 +1392,24 @@ async function updateExpenseAttribution(ctx) {
       attribution_details_json: JSON.stringify(attribution.details) };
     const schedule = scheduleFields(body, nextExpense);
     const newSchedule = { startMonth: schedule.amortization_start_month, endMonth: schedule.amortization_end_month };
+    const deduction = require('./expenseProfitDeduction');
+    const oldDeduction = deduction.read(locked);
+    let nextDeduction = oldDeduction;
+    if (body.profitDeduction !== undefined) {
+      if (!oldDeduction) ctx.throw(400, '只有申请时明确选择员工承担的费用可以调整员工分摊');
+      for (const period of require('./expenseAmortization').monthsBetween(oldDeduction.performanceMonth, oldDeduction.performanceEndMonth || oldDeduction.performanceMonth)) {
+        await deduction.assertOpen(locked.distributor_id, period, transaction);
+      }
+      const store = await deduction.storeContext(locked.store_id, user, transaction);
+      nextDeduction = await deduction.normalize(body.profitDeduction, { amount: locked.amount, store, user, transaction });
+    }
+    const submittedMonth = new Date(new Date(instance.create_time).getTime() + 8 * 3600000).toISOString().slice(0, 7);
+    const changedMonths = [
+      ...(month !== locked.accounting_month ? [month] : []),
+      ...(newSchedule.startMonth !== originalSchedule.startMonth || newSchedule.endMonth !== originalSchedule.endMonth ? [newSchedule.startMonth || month] : []),
+      ...(body.profitDeduction !== undefined ? [nextDeduction.performanceMonth] : [])
+    ];
+    if (changedMonths.some(value => value && value < submittedMonth)) ctx.throw(400, '分摊月份不得早于原提交月份');
     await validateSavedSchedule(locked, transaction);
     await validateSavedSchedule({ ...nextExpense, ...schedule }, transaction);
     const oldDetails = parseExpenseDetails(locked.attribution_details_json);
@@ -1402,6 +1420,7 @@ async function updateExpenseAttribution(ctx) {
       attribution_details_json: JSON.stringify(attribution.details),
       accounting_month: month,
       ...schedule,
+      ...(body.profitDeduction !== undefined ? { recipient_snapshot_json: JSON.stringify(nextDeduction) } : {}),
       update_time: new Date()
     }, { transaction });
     let payload = {};
@@ -1412,6 +1431,7 @@ async function updateExpenseAttribution(ctx) {
       expenseNo: locked.expense_no,
       amount: Number(locked.amount || 0),
       accountingMonth: locked.accounting_month,
+      ...(body.profitDeduction !== undefined ? { requestedProfitDeduction: payload.requestedProfitDeduction || oldDeduction, profitDeduction: nextDeduction } : {}),
       requestedAmortization: payload.requestedAmortization || originalSchedule,
       amortizationStartMonth: newSchedule.startMonth,
       amortizationEndMonth: newSchedule.endMonth,
@@ -1423,7 +1443,7 @@ async function updateExpenseAttribution(ctx) {
     await recordBusinessAction({
       businessType: 'expense', businessId: locked.expense_id, businessNo: locked.expense_no,
       action: 'update_attribution', fromStatus: locked.status, toStatus: locked.status, user,
-      detail: { before: oldDetails, after: attribution.details, beforeType: oldType, afterType: attribution.type, beforeMethod: oldMethod, afterMethod: attribution.method, beforeMonth: oldMonth, afterMonth: month, beforeSchedule: originalSchedule, afterSchedule: newSchedule, node: task.node_name }, transaction
+      detail: { before: oldDetails, after: attribution.details, beforeType: oldType, afterType: attribution.type, beforeMethod: oldMethod, afterMethod: attribution.method, beforeMonth: oldMonth, afterMonth: month, beforeProfitDeduction: oldDeduction, afterProfitDeduction: nextDeduction, beforeSchedule: originalSchedule, afterSchedule: newSchedule, node: task.node_name }, transaction
     });
   });
   ctx.body = { code: 0, message: '费用归属已调整', data: { attributionType: attribution.type, attributionMethod: attribution.method, allocationDetails: attribution.details } };

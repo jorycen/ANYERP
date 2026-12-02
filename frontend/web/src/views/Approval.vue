@@ -150,7 +150,7 @@
           <el-descriptions-item label="申请摊销期间">{{ formatExpenseSchedule(currentInstance.payload.requestedAmortization.startMonth, currentInstance.payload.requestedAmortization.endMonth) }}</el-descriptions-item>
           <el-descriptions-item label="当前摊销期间">{{ formatExpenseSchedule(currentInstance.payload.amortizationStartMonth, currentInstance.payload.amortizationEndMonth) }}</el-descriptions-item>
         </el-descriptions>
-        <section v-if="expenseDeductionDetail" style="margin-bottom:16px"><el-alert :closable="false" type="warning" :title="`抵扣毛利：${expenseDeductionDetail.performanceMonth}，审批全部通过后生效，无现金付款`" /><el-table :data="expenseDeductionDetail.allocations" border><el-table-column prop="staffName" label="抵扣人员" /><el-table-column prop="amount" label="分摊抵扣金额" /></el-table></section>
+        <section v-if="expenseDeductionDetail" style="margin-bottom:16px"><el-alert :closable="false" type="warning" :title="`抵扣毛利：${expenseDeductionDetail.performanceMonth}${expenseDeductionDetail.performanceEndMonth && expenseDeductionDetail.performanceEndMonth !== expenseDeductionDetail.performanceMonth ? ' 至 ' + expenseDeductionDetail.performanceEndMonth : ''}，审批全部通过后生效，无现金付款`" /><el-table :data="expenseDeductionDetail.allocations" border><el-table-column prop="staffName" label="抵扣人员" /><el-table-column prop="amount" label="分摊抵扣金额" /></el-table></section>
         <ResourceRewardProof :data="currentInstance.moduleData || currentInstance.originalData || currentInstance.payload || {}" />
         <PurchaseApprovalEditor v-if="purchaseApprovalEdit" :model-value="purchaseApprovalEdit" read-only style="margin-bottom:18px" />
         <el-descriptions :column="2" border>
@@ -346,6 +346,7 @@
     </el-dialog>
 
     <el-dialog v-model="attributionEditVisible" title="调整费用归属及摊销" width="720px">
+      <ExpenseProfitDeductionFields v-if="attributionProfitDeduction" v-model="attributionProfitDeduction" :store-id="attributionSourceStoreId" :amount="attributionEditAmount" />
       <el-form-item label="经营归属月份" required><el-date-picker v-model="attributionEditMonth" type="month" value-format="YYYY-MM" :clearable="false" /></el-form-item>
       <el-form-item label="费用计入期间">
         <el-date-picker v-model="attributionAmortizationRange" type="monthrange" value-format="YYYY-MM" start-placeholder="起始月份" end-placeholder="结束月份" range-separator="至" />
@@ -402,6 +403,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import ExpenseProfitDeductionFields from '../components/ExpenseProfitDeductionFields.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
@@ -499,6 +501,7 @@ const attributionEditExpenseId = ref('')
 const attributionEditAmount = ref(0)
 const attributionEditRows = ref([])
 const attributionEditMonth = ref('')
+const attributionProfitDeduction = ref(null)
 const attributionAmortizationRange = ref(null)
 const formatExpenseSchedule = (start, end) => start && end ? `${start} 至 ${end}` : '按归属月一次计入'
 const attributionEditType = ref('STORE'), attributionStores = ref([]), attributionSourceStoreId = ref('')
@@ -1126,6 +1129,7 @@ async function openAttributionEditor(row) {
     const options = await api.getExpenseFormOptions()
     attributionStores.value = options.data?.allocationStores || []
     attributionSourceStoreId.value = data.store_id
+    attributionProfitDeduction.value = data.profit_deduction || null
     attributionEditMonth.value = data.accounting_month || data.expense_date?.slice(0, 7) || ''
     attributionAmortizationRange.value = data.amortization_start_month && data.amortization_end_month
       ? [data.amortization_start_month, data.amortization_end_month] : null
@@ -1153,6 +1157,7 @@ async function saveAttributionEditor() {
   try {
     const response = await api.updateExpenseAttribution(attributionEditExpenseId.value, {
       accountingMonth: attributionEditMonth.value,
+      ...(attributionProfitDeduction.value ? { profitDeduction: attributionProfitDeduction.value } : {}),
       amortizationStartMonth: attributionAmortizationRange.value?.[0] || '',
       amortizationEndMonth: attributionAmortizationRange.value?.[1] || '',
       attributionType: attributionEditType.value,

@@ -31,10 +31,18 @@ async function assertOpen(distributorId,month,transaction){
  if(rows.length)fail(`抵扣月份 ${parsed} 已关账`);
  return parsed;
 }
+function splitEmployeeMonths(allocations,months){
+ return allocations.flatMap(row=>{
+  const amount=Math.round(row.amount*100), base=Math.floor(amount/months.length), remainder=amount%months.length;
+  return months.map((month,index)=>({...row,month,amount:(base+(index<remainder?1:0))/100})).filter(item=>item.amount>0);
+ });
+}
 async function normalize(input,{amount,store,user,transaction,draft=false,enforceScope=true}){
  if(enforceScope&&!canAccessDistributor(user,store.distributor_id))fail('无权操作该经销商',403);
  input=input||{};const performanceMonth=String(input.performanceMonth||currentMonth());
- await assertOpen(store.distributor_id,performanceMonth,transaction);
+ const performanceEndMonth=String(input.performanceEndMonth||performanceMonth);
+ const months=require('./expenseAmortization').monthsBetween(performanceMonth,performanceEndMonth);
+ for(const month of months) await assertOpen(store.distributor_id,month,transaction);
  const method=input.method||'MANUAL';if(!['MANUAL','AVERAGE'].includes(method))fail('分摊方式无效');
  const values=Array.isArray(input.allocations)?input.allocations:[];
  if(!draft&&(!values.length||values.length>100))fail('请选择1至100名抵扣人员');
@@ -49,7 +57,7 @@ async function normalize(input,{amount,store,user,transaction,draft=false,enforc
  const allocations=values.map((r,i)=>{const target=staff.find(s=>String(s.staff_id)===ids[i]);const value=method==='AVERAGE'?(i===values.length-1?total-per*i:per):((draft&&(r.amount===''||r.amount==null))?0:cents(r.amount));if(!draft&&value<=0)fail('每人的抵扣金额必须大于0');return {staffId:String(target.staff_id),staffName:target.name,storeId:target.store_id||store.store_id,amount:value/100}});
  const sum=allocations.reduce((s,r)=>s+Math.round(r.amount*100),0);
  if(!draft&&sum!==total)fail('人员分摊金额合计必须等于费用金额');
- return {version:1,mode:METHOD,performanceMonth,method,allocations,totalAmount:sum/100,expenseAmount:total/100,remainingAmount:(total-sum)/100};
+ return {version:months.length>1?2:1,mode:METHOD,performanceMonth,performanceEndMonth,method,allocations,monthlyAllocations:splitEmployeeMonths(allocations,months),totalAmount:sum/100,expenseAmount:total/100,remainingAmount:(total-sum)/100};
 }
 async function options(ctx){const store=await storeContext(ctx.query.storeId,ctx.state.user);const rows=await M.Staff.findAll({where:staffWhere(store,ctx.state.user),attributes:['staff_id','name','store_id'],order:[['name','ASC'],['staff_id','ASC']],raw:true});ctx.body={code:0,data:{currentMonth:currentMonth(),employees:rows.map(s=>({staffId:String(s.staff_id),name:s.name,storeId:s.store_id}))}}}
 async function preview(ctx){const body=ctx.request.body;const store=await storeContext(body.storeId,ctx.state.user);ctx.body={code:0,data:await normalize(body.profitDeduction,{amount:body.amount,store,user:ctx.state.user})}}
@@ -61,12 +69,15 @@ async function apply(expense,actor,transaction){
  await assertOpen(expense.distributor_id,expense.accounting_month,transaction);
  const normalized=await normalize(snapshot,{amount:expense.amount,store,transaction,enforceScope:false});
  const existing=await M.ExpensePerformanceAllocation.findAll({where:{expense_id:expense.expense_id},transaction,lock:transaction.LOCK.UPDATE});
- const expected=new Set(normalized.allocations.map(r=>`EPD-${expense.expense_id}-${r.staffId}`));
+ const months=require('./expenseAmortization').monthsBetween(normalized.performanceMonth,normalized.performanceEndMonth);
+ const postings=normalized.monthlyAllocations;
+ const allocationNo=row=>['EPD',expense.expense_id,row.staffId,...(months.length===1?[]:[row.month])].join('-');
+ const expected=new Set(postings.map(allocationNo));
  if(existing.some(r=>r.status!=='cancelled'&&!expected.has(r.allocation_no)))fail('该费用已有其他绩效分摊，不能重复扣减');
- for(const row of normalized.allocations){
-  const no=`EPD-${expense.expense_id}-${row.staffId}`,old=existing.find(r=>r.allocation_no===no);
-  const values={expense_id:expense.expense_id,expense_no:expense.expense_no,distributor_id:expense.distributor_id,region_id:expense.region_id,store_id:row.storeId,performance_month:normalized.performanceMonth,staff_id:row.staffId,staff_name:row.staffName,amount:row.amount,reason:`费用抵扣毛利：${expense.expense_no}；${expense.remark||expense.expense_party}`.slice(0,1000),status:'approved',applicant_staff_id:expense.applicant_staff_id,applicant_name:expense.applicant_name,admin_reviewer_id:actor.staffId,admin_reviewer_name:actor.name||'',admin_review_comment:'费用原审批流程全部通过，自动生效',admin_review_time:new Date(),update_time:new Date()};
-  if(old&&old.status==='approved'){if(Number(old.amount)!==row.amount||old.performance_month!==normalized.performanceMonth)fail('已入账抵扣记录与审批资料不一致');continue;}
+ for(const row of postings){
+  const no=allocationNo(row),old=existing.find(r=>r.allocation_no===no);
+  const values={expense_id:expense.expense_id,expense_no:expense.expense_no,distributor_id:expense.distributor_id,region_id:expense.region_id,store_id:row.storeId,performance_month:row.month,staff_id:row.staffId,staff_name:row.staffName,amount:row.amount,reason:`费用抵扣毛利：${expense.expense_no}；${expense.remark||expense.expense_party}`.slice(0,1000),status:'approved',applicant_staff_id:expense.applicant_staff_id,applicant_name:expense.applicant_name,admin_reviewer_id:actor.staffId,admin_reviewer_name:actor.name||'',admin_review_comment:'费用原审批流程全部通过，自动生效',admin_review_time:new Date(),update_time:new Date()};
+  if(old&&old.status==='approved'){if(Number(old.amount)!==row.amount||old.performance_month!==row.month)fail('已入账抵扣记录与审批资料不一致');continue;}
   if(old)await old.update(values,{transaction});else await M.ExpensePerformanceAllocation.create({allocation_id:generateUUID(),allocation_no:no,...values},{transaction});
  }
  await recordBusinessAction({businessType:'expense_profit_deduction',businessId:expense.expense_id,businessNo:expense.expense_no,action:'approved_deduction',user:actor,detail:normalized,transaction});
@@ -75,7 +86,8 @@ async function reverse(expense,actor,transaction,reason){
  const snapshot=read(expense);if(!snapshot)return;
  const rows=await M.ExpensePerformanceAllocation.findAll({where:{expense_id:expense.expense_id,status:'approved'},transaction,lock:transaction.LOCK.UPDATE});
  if(!rows.length)return;
- await assertOpen(expense.distributor_id,snapshot.performanceMonth,transaction);await assertOpen(expense.distributor_id,expense.accounting_month,transaction);
+ for(const month of new Set(rows.map(row=>row.performance_month||snapshot.performanceMonth))) await assertOpen(expense.distributor_id,month,transaction);
+ await assertOpen(expense.distributor_id,expense.accounting_month,transaction);
  for(const row of rows)await row.update({status:'cancelled',update_time:new Date(),admin_review_comment:`已撤销抵扣：${reason}`.slice(0,512)},{transaction});
  await recordBusinessAction({businessType:'expense_profit_deduction',businessId:expense.expense_id,businessNo:expense.expense_no,action:'reversed_deduction',user:actor,comment:reason,detail:{performanceMonth:snapshot.performanceMonth,allocations:rows.map(r=>({staffId:r.staff_id,amount:r.amount}))},transaction});
 }
