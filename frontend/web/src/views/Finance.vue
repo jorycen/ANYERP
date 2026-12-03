@@ -3,6 +3,7 @@
     <el-card>
       <template #header>
         <span>财务管理</span>
+        <el-button link type="primary" @click="router.push('/finance/profit-statement')">财务月结与差异</el-button>
       </template>
 
       <el-tabs v-model="activeTab" class="module-tabs">

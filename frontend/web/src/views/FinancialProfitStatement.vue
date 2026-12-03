@@ -1,7 +1,7 @@
 <template>
   <div class="page-container financial-profit-page">
     <el-card shadow="never">
-      <template #header><div class="header"><div><strong>公司利润分析</strong><p>销售、退货、政策调整与费用按发生期间核对；月结后保留快照</p></div><div><el-button v-if="canClose" @click="openClose">月结预览</el-button><el-button type="success" :loading="exporting" @click="exportReport">导出全部页签</el-button></div></div></template>
+      <template #header><div class="header"><div><strong>公司利润分析</strong><p>销售、退货、政策调整与费用按发生期间核对；月结后保留快照</p></div><div><el-button v-if="canClose" type="primary" @click="openClose">财务月结</el-button><el-button @click="tab='issues'">查看关账后差异</el-button><el-button type="success" :loading="exporting" @click="exportReport">导出全部页签</el-button></div></div></template>
       <el-alert :title="reportNote" type="info" :closable="false" show-icon />
       <div class="filters">
         <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" />
@@ -10,7 +10,7 @@
         <el-select v-model="params.status" clearable placeholder="核算状态" style="width:150px"><el-option v-for="(label,value) in statuses" :key="value" :label="label" :value="value" /></el-select>
         <el-button type="primary" @click="search">查询</el-button><el-button @click="resetFilters">重置</el-button>
       </div>
-      <div v-if="periods.length" class="periods"><el-tag v-for="period in periods" :key="period.month" type="success">{{ period.month }} 已月结 · {{ period.closedBy }}</el-tag></div>
+      <div v-if="periods.length" class="periods"><el-tag v-for="period in periods" :key="period.month" type="success">{{ period.month }} 已月结 · {{ period.closedBy }} · {{ formatClosedAt(period.closedAt) }}</el-tag></div>
       <el-tabs v-model="tab">
         <el-tab-pane label="公司利润汇总" name="summary">
           <div class="summary-grid">
@@ -95,11 +95,11 @@
     </el-dialog>
     <el-dialog v-model="closeVisible" title="全公司月结" width="800px" :close-on-click-modal="false">
       <el-alert title="月结覆盖全部门店及公司费用。核实完成后保存快照，之后通过开放月份的调整记录反映变化。" :closable="false" />
-      <el-date-picker v-model="closeMonth" type="month" value-format="YYYY-MM" placeholder="已结束月份" @change="closePreview=null" style="margin:14px 0" /><el-button :loading="saving" @click="previewClose">预览检查</el-button>
+      <el-date-picker v-model="closeMonth" type="month" value-format="YYYY-MM" placeholder="已结束月份" @change="closePreview=null" style="margin:14px 0" /><el-button :loading="saving" @click="previewClose">关账前核对</el-button>
       <p v-if="closePreview">待处理项目：{{ closePreview.blockers.length }}；商品毛利：{{ money(closePreview.summary.grossProfit) }}；政策调整：{{ money(closePreview.summary.policyAdjustment) }}；费用：{{ money(closePreview.summary.operatingExpense) }}</p>
-      <el-table v-if="closePreview?.blockers.length" :data="closePreview.blockers" border max-height="260"><el-table-column prop="entryNo" label="单据" /><el-table-column prop="status" label="状态" /><el-table-column prop="reason" label="待处理原因" min-width="250" /></el-table>
+      <el-table v-if="closePreview?.blockers.length" :data="closePreview.blockers" border max-height="260"><el-table-column prop="entryNo" label="单据" /><el-table-column label="状态"><template #default="{row}">{{ row.status === 'pending_approval' ? '费用待审批' : stateText(row) }}</template></el-table-column><el-table-column prop="reason" label="待处理原因" min-width="250" /></el-table>
       <el-input v-model="closeEvidence" type="textarea" placeholder="月结核对依据" style="margin:14px 0" /><el-input v-model="closeReason" placeholder="月结说明" />
-      <template #footer><el-button @click="closeVisible=false">关闭</el-button><el-button type="primary" :loading="saving" :disabled="!closePreview || closePreview.blockers.length > 0" @click="confirmClose">确认保存月结快照</el-button></template>
+      <template #footer><el-button @click="closeVisible=false">关闭</el-button><el-button type="primary" :loading="saving" :disabled="!closePreview || closePreview.blockers.length > 0 || !closeEvidence.trim() || !closeReason.trim()" @click="confirmClose">确认保存月结快照</el-button></template>
     </el-dialog>
     <el-dialog v-model="adjustVisible" title="开放月份跨期调整" width="730px" :close-on-click-modal="false">
       <p>原事件：{{ selected?.eventKey }}；原期间：{{ selected?.businessDate }}。正数增加该项目，负数减少；冲回通过另一条调整记录留痕。</p>
@@ -122,6 +122,7 @@ const dateRange = ref([monthStart, localDate]), rows = ref([]), policies = ref([
 const loading = ref(false), exporting = ref(false), saving = ref(false), canReview = ref(false), canClose = ref(false), reportNote = ref('加载财务分析口径…'), summary = reactive({}), params = reactive({ storeId:'', orderNo:'', status:'', page:1, pageSize:20 }), policyDetail = ref(null)
 const statuses = { period_pending:'待补费用归属', estimated:'税务暂估', cost_pending:'待补成本', source_changed:'依据已变化', confirmed:'已核实', policy_unreviewed:'政策待分类', policy_pending:'政策待核销' }
 const treatments = { reduce_cost:'冲减已售商品成本', other_income:'其他收入调整', defer_inventory:'待分摊库存/以后期间', excluded:'不计入本期损益' }
+const formatClosedAt = value => value ? new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', dateStyle:'short', timeStyle:'short'}).format(new Date(value)) : '—'
 const stateText = row => row.closed ? '已月结' : statuses[row.status] || row.status
 const typeText = value => ({sale:'销售',return:'退货',adjustment:'跨期调整',expense:'费用'})[value] || value
 const money = value => value === null || value === undefined ? '待核实/不适用' : `¥${Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}`

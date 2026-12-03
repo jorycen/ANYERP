@@ -84,14 +84,18 @@ test('review endpoint scopes, rejects stale preview, validates registered invoic
   assert.equal(writes.length,1);assert.equal(logs.length,1);assert.equal(JSON.parse(writes[0].json).invoiceReference.invoiceId,'I');
 });
 test('closing is preview-bound, company-wide, role checked and auditable',async t=>{
-  let closed=false;const writes=[],tx={LOCK:{UPDATE:'UPDATE'}};
+  let closed=false, pending=true;const writes=[],tx={LOCK:{UPDATE:'UPDATE'}};
   t.mock.method(M.sequelize,'transaction',async fn=>fn(tx));
   t.mock.method(M.Store,'findAll',async options=>{if(options.transaction)assert.equal(options.lock,'UPDATE');return[{store_id:'S'}]});
   t.mock.method(M.BusinessActionLog,'create',async(value,options)=>{assert.equal(options.transaction,tx);return value});
   t.mock.method(M.sequelize,'query',async(sql,options)=>{if(sql.includes('INSERT INTO T_FINANCIAL_PROFIT_PERIOD')){closed=true;writes.push(options.replacements);return[]}
+    if(sql.includes('SELECT EXPENSE_ID, EXPENSE_NO FROM T_EXPENSE'))return pending?[{EXPENSE_ID:'E',EXPENSE_NO:'EXP-1'}]:[];
     if(sql.includes('SELECT MONTH_KEY FROM T_FINANCIAL_PROFIT_PERIOD'))return closed?[{MONTH_KEY:'2026-01'}]:[];return[]});
   const request=ctx({month:'2026-01',...proof});await assert.rejects(C.previewClose(request),/BOSS/);
   request.state.user.roles=['boss'];request.state.user.accessibleStoreIds=['*'];await C.previewClose(request);
+  assert.equal(request.body.data.blockers[0].entryNo,'EXP-1');
+  await assert.rejects(C.close(request),/费用待审批/);
+  pending=false;await C.previewClose(request);
   request.request.body.previewHash='stale';await assert.rejects(C.close(request),/重新预览/);assert.equal(writes.length,0);
   request.request.body.previewHash=request.body.data.previewHash;await C.close(request);assert.equal(writes.length,1);
   await assert.rejects(C.close(request),/已经关账/);

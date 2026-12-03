@@ -129,12 +129,22 @@ async function monthFilters(ctx, transaction) {
   const stores = await M.Store.findAll({ attributes: ['store_id'], order: [['store_id','ASC']], ...(transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {}), raw: true });
   return { ...dates, storeIds: stores.map(row => String(row.store_id)) };
 }
+async function pendingExpenseBlockers(month, transaction) {
+  const rows = await E.select(`SELECT EXPENSE_ID, EXPENSE_NO FROM T_EXPENSE
+    WHERE IS_DELETED = 0 AND STATUS = 'pending_approval'
+      AND (CASE WHEN AMORTIZATION_START_MONTH IS NOT NULL AND AMORTIZATION_END_MONTH IS NOT NULL
+        THEN :month BETWEEN AMORTIZATION_START_MONTH AND AMORTIZATION_END_MONTH
+        ELSE COALESCE(NULLIF(ACCOUNTING_MONTH, ''), DATE_FORMAT(EXPENSE_DATE, '%Y-%m')) = :month END)
+    ORDER BY EXPENSE_NO`, { month }, transaction);
+  return rows.map(row => ({ eventKey: 'pending-expense:' + row.EXPENSE_ID,
+    entryNo: row.EXPENSE_NO, status: 'pending_approval', reason: '费用单仍待审批，请先完成审批' }));
+}
 async function previewClose(ctx) {
   roles(ctx);
   const filters = await monthFilters(ctx);
   if (await isClosed(ctx.request.body.month)) ctx.throw(409, '该月份已经关账');
   const report = await rawReport(filters, undefined, false);
-  ctx.body = { code: 0, data: { month: ctx.request.body.month, summary: report.summary, blockers: closeBlockers(report), previewHash: snapshot(report, ctx.request.body.month, filters.storeIds).hash } };
+  ctx.body = { code: 0, data: { month: ctx.request.body.month, summary: report.summary, blockers: [...closeBlockers(report), ...await pendingExpenseBlockers(ctx.request.body.month)], previewHash: snapshot(report, ctx.request.body.month, filters.storeIds).hash } };
 }
 async function close(ctx) {
   roles(ctx);
@@ -146,7 +156,7 @@ async function close(ctx) {
     const filters = await monthFilters(ctx, transaction);
     if (await isClosed(body.month, transaction)) ctx.throw(409, '该月份已经关账');
     const report = await rawReport(filters, transaction, false);
-    if (closeBlockers(report).length) ctx.throw(409, '仍有成本、税务或政策分类待核实项目，不能关账');
+    if (closeBlockers(report).length || (await pendingExpenseBlockers(body.month, transaction)).length) ctx.throw(409, '仍有费用待审批或核算事项待处理，不能关账');
     const frozen = snapshot(report, body.month, filters.storeIds);
     if (body.previewHash !== frozen.hash) ctx.throw(409, '报表已变化，请重新预览月结');
     await M.sequelize.query('INSERT INTO T_FINANCIAL_PROFIT_PERIOD (MONTH_KEY,SNAPSHOT_JSON,SNAPSHOT_HASH,CLOSED_BY,CLOSED_AT) VALUES (:month,:json,:hash,:name,NOW(3))',

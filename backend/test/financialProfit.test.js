@@ -111,7 +111,7 @@ test('财务查询带出确认状态与冻结成本，且只读不写回历史�
   const salesQuery = queries.find(sql => sql.includes('FROM T_ORDER o'));
   assert.match(salesQuery, /COST_STATUS AS purchaseCostStatus/);
   assert.match(salesQuery, /PRODUCT_PRICING_DETAILS AS frozenPricingDetails/);
-  assert.match(salesQuery, /COALESCE\(o.ARCHIVE_TIME,o.CREATE_TIME\)/);
+  assert.ok(salesQuery.includes(require('../src/modules/report/commissionDates').saleSql()));
   assert.ok(queries.every(sql => !/\b(?:UPDATE|INSERT|DELETE)\b/i.test(sql)));
 });
 
