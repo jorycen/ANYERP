@@ -517,6 +517,66 @@ class DashboardService {
     return this.salesQuantityDetails(user, query, filters, range);
   }
 
+  async buildEmployeeSummary(user, query, loadTasks) {
+    const range = buildRanges(query).current;
+    const filters = await this.resolveOperatingFilters(user, query);
+    const canSeeProfit = canViewProfit(user);
+    const taskMonth = range.endDate.slice(0, 7);
+    const [orders, adjustments, quantities, tasks] = await Promise.all([
+      this.dataSource.getEmployeeOrderRows(filters, range),
+      this.dataSource.getApprovedAdjustments(filters, range),
+      this.salesQuantityDetails(user, query, filters, range),
+      loadTasks(taskMonth, filters, range)
+    ]);
+    const rows = new Map();
+    const employee = (id, name) => {
+      const staffId = String(id || '');
+      if (!staffId || (filters.employeeId && staffId !== String(filters.employeeId))) return null;
+      if (!rows.has(staffId)) rows.set(staffId, { staffId, employeeName: name || staffId, salesAmount: 0,
+        grossProfit: canSeeProfit ? 0 : null, taskRate: null, ownedCount: 0, laptopCount: 0, careCount: 0, stores: [] });
+      return rows.get(staffId);
+    };
+    for (const row of buildEmployeePerformance(orders, adjustments, filters.employeeId, canSeeProfit).ranking) {
+      const target = employee(row.staffId, row.employeeName);
+      if (target) Object.assign(target, { salesAmount: row.salesAmount, grossProfit: row.grossProfit });
+    }
+    for (const row of quantities.byEmployee) {
+      const target = employee(row.staffId, row.employeeName);
+      if (!target) continue;
+      target.ownedCount += row.counts.owned;
+      target.laptopCount += row.counts.laptop;
+      target.careCount += row.counts.care;
+      if (row.storeName && !target.stores.includes(row.storeName)) target.stores.push(row.storeName);
+    }
+    for (const task of tasks) {
+      const target = employee(task.targetId, task.targetName);
+      if (!target) continue;
+      target.taskRate = task.overallRate;
+      target.task = { sales: task.sales, ...(canSeeProfit ? { grossProfit: task.grossProfit } : {}) };
+      if (task.storeName && !target.stores.includes(task.storeName)) target.stores.push(task.storeName);
+    }
+    const options = [
+      { key: 'salesAmount', label: '销售额' },
+      ...(canSeeProfit ? [{ key: 'grossProfit', label: '毛利' }] : []),
+      { key: 'taskRate', label: '任务完成率' },
+      { key: 'ownedRate', label: '自有库占比' },
+      { key: 'careRate', label: 'CARE 卡搭配率' }
+    ];
+    const key = options.some(item => item.key === query.sortKey) ? query.sortKey : 'salesAmount';
+    const direction = query.sortOrder === 'asc' ? 1 : -1;
+    const { mixRates } = require('./dashboardSalesQuantities');
+    const output = [...rows.values()].map(row => {
+      const rates = mixRates({ owned: row.ownedCount, laptop: row.laptopCount, care: row.careCount });
+      return { ...row, ownedRate: rates.ownedPercentage, careRate: rates.careAttachment };
+    });
+    output.sort((a, b) => {
+      const x = a[key], y = b[key];
+      if ((x == null) !== (y == null)) return x == null ? 1 : -1;
+      return (x == null ? 0 : (x - y) * direction) || a.employeeName.localeCompare(b.employeeName, 'zh-CN') || a.staffId.localeCompare(b.staffId);
+    });
+    return { rows: output, sortOptions: options, taskMonth, canViewProfit: canSeeProfit };
+  }
+
   async buildOverview(user, query = {}) {
     const selfOnly = isSelfOnlyReportUser(user);
     const leaderboardOnly = String(query.companyWideGrossProfitLeaderboard || '') === '1';

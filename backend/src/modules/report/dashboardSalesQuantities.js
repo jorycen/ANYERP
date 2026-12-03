@@ -61,6 +61,12 @@ function classify(row) {
   return [];
 }
 
+function mixRates(counts) {
+  return {
+    ownedPercentage: counts.laptop > 0 ? Math.trunc(100 * counts.owned / counts.laptop) : null,
+    careAttachment: counts.laptop > 0 ? Math.round(1000 * counts.care / counts.laptop) / 10 : null
+  };
+}
 function summarize(events, sortKey, sortOrder) {
   const stores = new Map();
   const staff = new Map();
@@ -86,7 +92,7 @@ function summarize(events, sortKey, sortOrder) {
       row.percentages = Object.fromEntries([...denominatorByKey].map(([key, totalKey]) => [
         key, row.counts[totalKey] > 0 ? Math.trunc(100 * row.counts[key] / row.counts[totalKey]) : null
       ]));
-      row.percentages.careAttachment = row.counts.laptop > 0 ? Math.round(1000 * row.counts.care / row.counts.laptop) / 10 : null;
+      row.percentages.careAttachment = mixRates(row.counts).careAttachment;
     }
     const canSort = columns.some(column => column.key === sortKey) && ['ascending', 'descending'].includes(sortOrder);
     const direction = sortOrder === 'ascending' ? 1 : -1;
@@ -113,10 +119,8 @@ function summarize(events, sortKey, sortOrder) {
   const totals = { laptop: 0, owned: 0, care: 0 };
   for (const row of byStore) for (const key of Object.keys(totals)) totals[key] += row.counts[key];
   return { columns, groups, byStore, byEmployee: sorted(staff), mixSummary: {
-    counts: totals,
-    ownedPercentage: totals.laptop > 0 ? Math.trunc(100 * totals.owned / totals.laptop) : null,
-    careAttachment: totals.laptop > 0 ? Math.round(1000 * totals.care / totals.laptop) / 10 : null
+    counts: totals, ...mixRates(totals)
   } };
 }
 
-module.exports = { summarize };
+module.exports = { summarize, mixRates };

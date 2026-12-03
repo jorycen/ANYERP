@@ -172,3 +172,24 @@ test('看板查询队列限制并发，失败后也释放连接名额', async t 
   assert.deepEqual((await results).map(row => row.status), ['rejected', 'fulfilled', 'fulfilled', 'fulfilled']);
   assert.equal(source.activeQueries, 0);
 });
+
+test('员工汇总跨店合为一行、按完整分母排序并隐藏无权查看的毛利', async () => {
+  const service = new DashboardService({
+    getEmployeeOrderRows: async () => [],
+    getApprovedAdjustments: async () => []
+  });
+  service.resolveOperatingFilters = async () => ({ storeIds: ['A', 'B'] });
+  service.salesQuantityDetails = async () => ({ byEmployee: [
+    { staffId: '1', employeeName: '甲', storeName: 'A', counts: { owned: 1, laptop: 1, care: 1 } },
+    { staffId: '1', employeeName: '甲', storeName: 'B', counts: { owned: 0, laptop: 9, care: 2 } },
+    { staffId: '2', employeeName: '乙', counts: { owned: 1, laptop: 2, care: 1 } },
+    { staffId: '3', employeeName: '丙', counts: { owned: 0, laptop: 0, care: 1 } }
+  ] });
+  const result = await service.buildEmployeeSummary({}, { startDate: '2026-11-01', endDate: '2026-12-03', sortKey: 'careRate' },
+    async month => { assert.equal(month, '2026-12'); return [{ targetId: '1', overallRate: 80 }]; });
+  assert.deepEqual(result.rows.map(row => [row.staffId, row.careRate]), [['2', 50], ['1', 30], ['3', null]]);
+  assert.equal(result.rows[1].ownedRate, 10);
+  assert.equal(result.rows[1].taskRate, 80);
+  assert.equal(result.rows[1].grossProfit, null);
+  assert.ok(!result.sortOptions.some(option => option.key === 'grossProfit'));
+});

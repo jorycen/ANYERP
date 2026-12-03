@@ -1283,6 +1283,17 @@ async function getDashboardFilters(ctx) {
 }
 
 async function getDashboardOverview(ctx) {
+  if (ctx.query.view === 'employeeSummary') {
+    ctx.body = await dashboardService.buildEmployeeSummary(ctx.state.user, ctx.query, async (monthKey, filters, range) => {
+      const request = { state: ctx.state, throw: ctx.throw.bind(ctx), query: {
+        dimension: 'staff', monthKey, storeId: filters.storeId, staffId: filters.employeeId,
+        startDate: monthKey + '-01', endDate: range.endDate, archiveScope: filters.archiveScope
+      } };
+      await require('./monthlyTaskAchievement').getMonthlyTaskAchievement(request);
+      return request.body?.data?.employees || [];
+    });
+    return;
+  }
   if (ctx.query.view === 'salesQuantities') {
     ctx.body = await dashboardService.buildSalesQuantityDetails(ctx.state.user, ctx.query);
     return;
