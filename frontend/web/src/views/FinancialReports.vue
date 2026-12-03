@@ -8,7 +8,10 @@
             <h1>财务报表</h1>
             <p>汇总经营成果、资金余额、应收应付与库存资产；所有指标均来自 ANY-ERP 实时业务数据。</p>
           </div>
-          <el-button type="primary" :loading="loading" @click="loadOverview">刷新数据</el-button>
+          <div>
+            <router-link to="/finance/profit-statement"><el-button>财务月结与差异</el-button></router-link>
+            <el-button type="primary" :loading="loading" @click="loadOverview">刷新数据</el-button>
+          </div>
         </div>
       </template>
 

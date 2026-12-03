@@ -1112,6 +1112,7 @@ async function getExpenseList(ctx) {
 
   if (expenseType) where[Op.and]=[...(where[Op.and]||[]),sequelize.literal(`(Expense.EXPENSE_TYPE=${sequelize.escape(String(expenseType))} OR EXISTS (SELECT 1 FROM JSON_TABLE(CASE WHEN JSON_VALID(Expense.EXPENSE_ITEMS_JSON) THEN Expense.EXPENSE_ITEMS_JSON ELSE '[]' END, '$[*]' COLUMNS (type_name VARCHAR(128) PATH '$.expenseType')) expense_types WHERE expense_types.type_name=${sequelize.escape(String(expenseType))}))`)];
   if (ctx.query.reimbursementOnly === '1') where.payment_method = 'PERSONAL_ADVANCE';
+  else if (ctx.query.expenseOnly === '1') where.payment_method = { [Op.ne]: 'PERSONAL_ADVANCE' };
   if (scope === 'my') where.applicant_staff_id = user.staffId || user.id || -1;
   if (status) {
     const statuses = status.split(',').map(s => s.trim());

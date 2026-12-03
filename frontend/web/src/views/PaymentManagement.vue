@@ -11,6 +11,11 @@
         <el-tab-pane label="报销付款" name="reimbursement" />
       </el-tabs>
 
+      <el-tabs v-model="paymentListView">
+        <el-tab-pane label="应付清单" name="payable" />
+        <el-tab-pane label="已付款清单" name="paid" />
+      </el-tabs>
+      <div v-show="paymentListView === 'payable'">
       <div class="section-header">
         <span>待付款清单</span>
         <div class="toolbar">
@@ -127,8 +132,10 @@
         @current-change="loadPaymentCandidates"
       />
 
+      </div>
+      <div v-show="paymentListView === 'paid'">
       <div class="section-header batch-header">
-        <span>付款批次</span>
+        <span>已付款清单</span>
         <div class="toolbar">
         <el-input v-model="paymentBatchFilters.batchNo" placeholder="批次号" clearable style="width: 180px" @keyup.enter="searchPaymentBatches" @clear="searchPaymentBatches" />
         <el-input v-model="paymentBatchFilters.supplierName" placeholder="供应商名称" clearable style="width: 190px" @keyup.enter="searchPaymentBatches" @clear="searchPaymentBatches" />
@@ -136,11 +143,6 @@
           <el-option v-for="item in distributorOptions" :key="item.distributor_id" :label="item.name" :value="item.distributor_id" />
         </el-select>
         <el-date-picker v-model="paymentBatchDates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始时间" end-placeholder="结束时间" style="width: 260px" @change="searchPaymentBatches" />
-        <el-select v-model="paymentBatchStatusFilter" placeholder="批次状态" clearable style="width: 140px" @change="searchPaymentBatches">
-          <el-option label="全部" value="" />
-          <el-option label="正常" value="active" />
-          <el-option label="已撤销" value="voided" />
-        </el-select>
         <el-button @click="searchPaymentBatches">查询</el-button>
         <el-button @click="resetPaymentBatchFilters">重置</el-button>
         <el-button type="primary" :loading="paymentBatchExporting" @click="exportPaymentBatches">导出批次</el-button>
@@ -190,6 +192,7 @@
         @size-change="loadPaymentBatches"
         @current-change="loadPaymentBatches"
       />
+      </div>
     </component>
 
     <el-dialog v-model="settlementDetailVisible" title="应付结算单详情" width="820px" destroy-on-close>
@@ -524,6 +527,7 @@ const paymentCandidateTotal = ref(0)
 const paymentCandidatesLoading = ref(false)
 const paymentCandidateStatusFilter = ref('')
 const paymentCandidateSourceFilter = ref(props.initialSource || 'supplier')
+const paymentListView = ref('payable')
 const paymentCandidateDistributorFilter = ref('')
 const paymentCandidateTaxFilter = ref('')
 const paymentCandidateNoFilter = ref('')
@@ -534,7 +538,7 @@ const distributorOptions = ref([
 const paymentBatchData = ref([])
 const paymentBatchTotal = ref(0)
 const paymentBatchesLoading = ref(false)
-const paymentBatchStatusFilter = ref('')
+const paymentBatchStatusFilter = ref('active')
 const paymentBatchFilters = reactive({ batchNo: '', supplierName: '', distributorId: '' })
 const paymentBatchDates = ref([])
 const paymentBatchExporting = ref(false)
@@ -549,7 +553,7 @@ const changePaymentSource = () => {
 const searchPaymentBatches = () => { paymentBatchQuery.page = 1; loadPaymentBatches() }
 const resetPaymentBatchFilters = () => {
   Object.assign(paymentBatchFilters, { batchNo: '', supplierName: '', distributorId: '' })
-  paymentBatchDates.value = []; paymentBatchStatusFilter.value = ''; searchPaymentBatches()
+  paymentBatchDates.value = []; paymentBatchStatusFilter.value = 'active'; searchPaymentBatches()
 }
 const exportPaymentBatches = async () => {
   paymentBatchExporting.value = true

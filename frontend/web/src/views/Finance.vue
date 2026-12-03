@@ -389,10 +389,8 @@
           <div class="filter-bar">
             <el-button :type="expenseView === 'reimbursement-query' ? 'primary' : 'default'" @click="setExpenseView('reimbursement-query')">报销管理</el-button>
             <el-button :type="!expenseView ? 'primary' : 'default'" @click="setExpenseView('')">费用管理</el-button>
-            <el-button v-if="expenseView === 'reimbursement-query'" @click="router.push('/finance/payable?source=reimbursement')">待结算</el-button>
-            <el-button v-if="expenseView === 'reimbursement-query'" @click="router.push('/finance/payment?source=reimbursement')">付款管理</el-button>
-            <el-button type="primary" @click="handleAddExpense">{{ expenseView ? '新增报销' : '新增费用' }}</el-button>
-            <el-button type="success" :loading="exportingList === 'expense'" @click="handleExportExpense">导出</el-button>
+          </div>
+          <div v-if="!expenseView" class="filter-bar">
             <el-date-picker v-if="!expenseView" v-model="expenseAccountingMonth" type="month" value-format="YYYY-MM" placeholder="费用经营月份" style="width: 150px" @change="handleExpenseMonthChange" />
             <el-tag v-if="!expenseView && expensePeriod" :type="expensePeriod.status === 'closed' ? 'danger' : 'success'" effect="plain">
               {{ expenseAccountingMonth }}：{{ expensePeriod.status === 'closed' ? '已锁定' : '开放中' }}
@@ -494,6 +492,11 @@
             @size-change="loadExpenseData"
             @current-change="loadExpenseData"
           />
+
+           <div class="filter-bar" style="margin-top: 12px">
+            <el-button type="primary" @click="handleAddExpense">{{ expenseView ? '新增报销' : '新增费用' }}</el-button>
+            <el-button type="success" :loading="exportingList === 'expense'" @click="handleExportExpense">导出</el-button>
+          </div>
 
           <template v-if="!expenseView"><el-divider content-position="left">待审核的费用绩效分摊</el-divider>
           <el-table :data="expenseAllocationReviews" stripe border size="small" v-loading="expenseAllocationReviewLoading">
@@ -2286,7 +2289,7 @@ const handleExportDaily = () => runListExport('daily', '日结单', api.exportDa
 const handleExportSubsidy = () => runListExport('subsidy', '国补应收单', api.exportNationalSubsidyReceivables, buildSubsidyExportParams())
 const handleExportProductSettlement = () => runListExport('product-settlement', '产品端毛利', api.exportProductSettlementOrders, buildProductSettlementParams())
 const expenseViewParams = () => ({
-  ...(expenseView.value ? { reimbursementOnly: '1' } : {}),
+  ...(expenseView.value ? { reimbursementOnly: '1' } : { expenseOnly: '1' }),
   ...(expenseView.value === 'application' ? { scope: 'my', status: 'draft,withdrawn,pending' } : {}),
   ...(!expenseView.value ? { status: 'draft,withdrawn,pending_payment,pending_approval,pending,approved,paid,processing' } : {})
 })
