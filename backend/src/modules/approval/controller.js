@@ -462,6 +462,10 @@ async function getInstance(ctx) {
   if (!row) ctx.throw(404, '审批实例不存在');
   if (!(await canReadInstance(ctx, row))) ctx.throw(403, '无权查看该审批实例');
   const data = toInstance(row);
+  if (data.business_type === 'monthly_indicator_evidence') {
+    const applicant = data.applicant_staff_id && await Staff.findByPk(data.applicant_staff_id, { attributes: ['name'] });
+    data.applicant_name = applicant?.name || '';
+  }
   if (data.business_type === 'resource_claim') {
     data.moduleData = await require('./resourceClaimDetail').resourceClaimDetail(data.business_id);
   }
