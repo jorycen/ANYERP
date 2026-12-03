@@ -18,12 +18,16 @@ function validCost(value) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
-function snapshotPurchaseCost(row) {
+function snapshotPricingLine(row) {
   let details = row.frozenPricingDetails;
   if (typeof details === 'string') {
     try { details = JSON.parse(details); } catch (_) { return null; }
   }
-  const detail = Array.isArray(details) ? details.find(item => String(item.itemId ?? item.item_id) === String(row.itemId)) : null;
+  return Array.isArray(details) ? details.find(item => String(item.itemId ?? item.item_id) === String(row.itemId)) : null;
+}
+
+function snapshotPurchaseCost(row) {
+  const detail = snapshotPricingLine(row);
   if (!detail) return null;
   const cost = validCost(detail.purchasePrice);
   return cost !== null && (cost > 0 || detail.purchasePriceKnown === true) ? cost : null;
@@ -116,6 +120,8 @@ function calculateOrder(rows) {
   let deductibleInputVat = 0;
   let bookCost = 0;
   let missingCost = false;
+  const noInvoice = String(first.invoiceStatus || '').trim() === '不开票';
+  const taxPendingReasons = noInvoice ? [] : ['销项缺少已核实的实际开票税额'];
   const missingCostItems = [];
   const detailItems = [];
 
@@ -132,14 +138,21 @@ function calculateOrder(rows) {
         }, 0))
       : money(originalGrossRevenue * weight);
     const allocatedGrossRevenue = money(Math.max(0, allocatedOriginalRevenue - Math.abs(number(row.returnedReceivable))));
-    const outputRate = rate(row.outputTaxRate);
+    const outputRate = noInvoice ? 0 : rate(row.outputTaxRate);
     const itemNetRevenue = money(allocatedGrossRevenue / (1 + outputRate));
     const itemOutputVat = money(allocatedGrossRevenue - itemNetRevenue);
     const quantity = Math.max(0, Math.trunc(number(row.quantity) || 1) - Math.abs(Math.trunc(number(row.returnedQuantity))));
     const cost = resolveFinancialCost(row);
     const itemGrossCost = money((cost.unitCost ?? 0) * quantity);
     const inputRate = rate(row.inputTaxRate);
-    const deductible = Number(row.inputTaxDeductible ?? 1) === 1;
+    const basis = snapshotPricingLine(row)?.purchaseTaxBasis;
+    const confirmedNoInput = cost.unitCost === 0 || quantity === 0 ||
+      (basis?.status === 'confirmed' && basis.invoiceType === '收据');
+    if (!confirmedNoInput && cost.unitCost !== null) {
+      taxPendingReasons.push((row.productName || row.itemId || '商品') + '：' +
+        (basis?.status === 'confirmed' ? '待核对实际采购发票及分摊税额' : '缺少已确认采购票据依据'));
+    }
+    const deductible = !confirmedNoInput && Number(row.inputTaxDeductible ?? 1) === 1;
     const itemBookCost = deductible ? money(itemGrossCost / (1 + inputRate)) : itemGrossCost;
     const itemInputVat = deductible ? money(itemGrossCost - itemBookCost) : 0;
 
@@ -179,10 +192,10 @@ function calculateOrder(rows) {
     bookCost,
     grossProfit,
     grossMargin: grossProfit === null || netRevenue <= 0 ? null : Number((grossProfit / netRevenue * 100).toFixed(2)),
-    status: missingCost ? 'cost_pending' : 'estimated',
+    status: missingCost ? 'cost_pending' : taxPendingReasons.length ? 'estimated' : 'confirmed',
     costState: missingCost ? 'pending' : detailItems.every(item => item.quantity === 0) ? 'not_applicable' : grossCost === 0 ? 'confirmed_zero' : 'known',
     missingCostItems,
-    pendingCostReason: missingCostItems.map(item => `${item.productName || item.itemId || '商品'}：${item.reason}`).join('；'),
+    pendingCostReason: [...missingCostItems.map(item => (item.productName || item.itemId || '商品') + '：' + item.reason), ...taxPendingReasons].join('；'),
     detailItems,
     itemCount: rows.length
   };

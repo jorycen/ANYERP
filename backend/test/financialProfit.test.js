@@ -141,3 +141,17 @@ test('财务利润表的税务字段、迁移和导出路由均已注册', () =>
   assert.match(routes, /financial-profit-orders\/export/);
   assert.match(routes, /financial-profit-orders'/);
 });
+
+test('explicit no-invoice and confirmed zero costs require no manual tax review', () => {
+  const flags = { invoiceStatus: '不开票', purchaseUnitCost: 0 };
+  const confirmed = calculateOrder([baseRow({ ...flags, purchaseCostStatus: 'ready' })]);
+  assert.equal(confirmed.status, 'confirmed');
+  assert.equal(confirmed.outputVat, 0);
+  assert.equal(confirmed.deductibleInputVat, 0);
+  const missing = calculateOrder([baseRow({ ...flags, purchaseCostStatus: 'pending' })]);
+  assert.equal(missing.status, 'cost_pending');
+  assert.equal(missing.grossProfit, null);
+  const pending = calculateOrder([baseRow({ invoiceStatus: '不开票' })]);
+  assert.equal(pending.status, 'estimated');
+  assert.match(pending.pendingCostReason, /采购票据/);
+});

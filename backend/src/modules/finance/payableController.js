@@ -2756,10 +2756,11 @@ async function getPaymentBatches(ctx, exportMode = false) {
     if (ctx.query.endDate) where.create_time[Op.lte] = new Date(`${ctx.query.endDate}T23:59:59.999+08:00`);
   }
   if (String(ctx.query.supplierName || '').trim()) {
+    const payeePattern = sequelize.escape("%" + String(ctx.query.supplierName).trim() + "%");
     where[Op.and] = [sequelize.literal(`EXISTS (SELECT 1 FROM T_SETTLEMENT_PAYMENT_RECORD filter_payment
       JOIN T_SETTLEMENT filter_settlement ON filter_settlement.SETTLEMENT_ID = filter_payment.SETTLEMENT_ID
       WHERE filter_payment.BATCH_ID = SettlementPaymentBatch.BATCH_ID
-        AND filter_settlement.SUPPLIER_NAME LIKE ${sequelize.escape(`%${String(ctx.query.supplierName).trim()}%`)})`)];
+        AND (filter_settlement.SUPPLIER_NAME LIKE ${payeePattern} OR filter_settlement.PAYEE_NAME LIKE ${payeePattern}))`)];
   }
   const settlementType = String(ctx.query.settlementType || '').trim();
   if (settlementType) {

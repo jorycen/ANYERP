@@ -390,22 +390,6 @@
             <el-button :type="expenseView === 'reimbursement-query' ? 'primary' : 'default'" @click="setExpenseView('reimbursement-query')">报销管理</el-button>
             <el-button :type="!expenseView ? 'primary' : 'default'" @click="setExpenseView('')">费用管理</el-button>
           </div>
-          <div v-if="!expenseView" class="filter-bar">
-            <el-date-picker v-if="!expenseView" v-model="expenseAccountingMonth" type="month" value-format="YYYY-MM" placeholder="费用经营月份" style="width: 150px" @change="handleExpenseMonthChange" />
-            <el-tag v-if="!expenseView && expensePeriod" :type="expensePeriod.status === 'closed' ? 'danger' : 'success'" effect="plain">
-              {{ expenseAccountingMonth }}：{{ expensePeriod.status === 'closed' ? '已锁定' : '开放中' }}
-            </el-tag>
-            <el-button v-if="!expenseView && (!expensePeriod || expensePeriod.status !== 'closed')" type="warning" @click="closeExpensePeriod">锁定本月</el-button>
-            <el-button v-else-if="!expenseView && canReopenExpensePeriod" type="success" @click="reopenExpensePeriod">重新打开</el-button>
-          </div>
-
-          <div v-if="!expenseView && expenseOverview" class="expense-overview-row">
-            <div class="expense-overview-item">销售经营毛利：<strong>¥{{ formatMoney(expenseOverview.grossProfit) }}</strong></div>
-            <div class="expense-overview-item">经营费用：<strong class="profit-negative">¥{{ formatMoney(expenseOverview.operatingExpense?.amount) }}</strong></div>
-            <div class="expense-overview-item">门店经营利润：<strong :class="Number(expenseOverview.storeOperatingProfit || 0) >= 0 ? 'profit-positive' : 'profit-negative'">¥{{ formatMoney(expenseOverview.storeOperatingProfit) }}</strong></div>
-            <div class="expense-overview-item">费用单数：<strong>{{ expenseOverview.operatingExpense?.expenseCount || 0 }}</strong></div>
-          </div>
-
           <div class="filter-bar">
             <el-select v-model="expenseQuery.distributorId" clearable filterable placeholder="经销商" style="width:180px"><el-option v-for="item in distributorOptions" :key="item.distributor_id" :label="item.name" :value="item.distributor_id" /></el-select>
             <el-input v-model="expenseQuery.creator" clearable placeholder="制单人" style="width:140px" />
@@ -417,7 +401,7 @@
             <el-button type="primary" @click="handleAddExpense">{{ expenseView ? '新增报销' : '新增费用' }}</el-button>
             <el-button type="success" :loading="exportingList === 'expense'" @click="handleExportExpense">导出</el-button>
           </div>
-          <FinanceBatchBar v-if="expenseView !== 'reimbursement-query'" kind="expense" :rows="expenseSelected" :query="expenseQuery" @submitted="loadExpenseData" />
+          <FinanceBatchBar v-if="expenseView !== 'reimbursement-query'" kind="expense" :rows="expenseSelected" :query="{ ...expenseQuery, ...expenseViewParams() }" @submitted="loadExpenseData" />
           <el-table :data="expenseData" stripe border @selection-change="rows => expenseSelected = rows">
             <el-table-column v-if="expenseView !== 'reimbursement-query'" type="selection" :selectable="row => row.can_submit === true" width="45" />
             <el-table-column prop="distributor_name" label="经销商" min-width="160" />
@@ -478,7 +462,8 @@
                   调整归属
                 </el-button>
                 <el-button v-if="canManageExpenseAccounting(row) && row.payment_method !== 'PROFIT_DEDUCTION' && !['PERSONAL', 'REBATE'].includes(row.attribution_type)" link type="warning" @click="openExpenseAllocation(row)">绩效分摊</el-button>
-              <span v-else-if="row.status === 'processing'" style="color: #e6a23c; font-size: 12px;">
+              <el-button v-if="row.status === 'processing' && !row.payable_id" link type="success" @click="handlePayExpense(row)">确认付款</el-button>
+                <span v-else-if="row.status === 'processing'" style="color: #e6a23c; font-size: 12px;">
                   {{ row.payable_id ? '待付款（付款管理）' : '支付中 · ' + (row.submit_user || '-') }}
                 </span>
                 <span v-else-if="['paid', 'approved', 'cancelled', 'rejected'].includes(row.status)" style="color: #67c23a; font-size: 12px;">已完成</span>
@@ -497,76 +482,6 @@
 
 
 
-          <template v-if="!expenseView"><el-divider content-position="left">待审核的费用绩效分摊</el-divider>
-          <el-table :data="expenseAllocationReviews" stripe border size="small" v-loading="expenseAllocationReviewLoading">
-            <el-table-column prop="allocation_no" label="分摊单号" width="180" />
-            <el-table-column prop="expense_no" label="费用单号" width="170" />
-            <el-table-column prop="performance_month" label="绩效月份" width="105" />
-            <el-table-column prop="staff_name" label="员工" width="90" />
-            <el-table-column label="扣减金额" width="110"><template #default="{ row }">¥{{ formatMoney(row.amount) }}</template></el-table-column>
-            <el-table-column prop="reason" label="原因" min-width="180" show-overflow-tooltip />
-            <el-table-column label="操作" width="130">
-              <template #default="{ row }">
-                <el-button link type="success" @click="reviewExpenseAllocation(row, 'approve')">通过</el-button>
-                <el-button link type="danger" @click="reviewExpenseAllocation(row, 'reject')">拒绝</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-
-          <div class="settlement-section">
-            <div class="filter-bar">
-              <span style="font-weight: bold; line-height: 32px;">历史费用直付记录</span>
-              <el-tag type="info" effect="plain">仅未关联应付的旧单；新审批费用统一在付款管理付款</el-tag>
-              <el-select v-model="expenseSettleFilter" placeholder="状态筛选" clearable style="width: 130px" @change="loadExpenseSettleData">
-                <el-option label="全部" value="" />
-                <el-option label="支付中" value="processing" />
-                <el-option label="已付款" value="paid" />
-              </el-select>
-            </div>
-            <el-table :data="expenseSettleData" stripe border>
-              <el-table-column prop="expense_no" label="费用单号" width="160" />
-              <el-table-column prop="create_time" label="时间" width="160"><template #default="{ row }">{{ formatDateTime(row.create_time) }}</template></el-table-column>
-              <el-table-column prop="expense_type" label="费用类型" width="100" />
-              <el-table-column prop="amount" label="金额" width="120">
-                <template #default="{ row }">¥{{ row.amount }}</template>
-              </el-table-column>
-              <el-table-column prop="store_name" label="门店" width="120" />
-              <el-table-column prop="submit_user" label="发起人" width="80" />
-              <el-table-column label="状态" width="90">
-                <template #default="{ row }">
-                  <el-tag :type="row.status === 'paid' ? 'success' : 'warning'" size="small">
-                    {{ row.status === 'paid' ? '已付款' : '付款中' }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column prop="settled_payment_method" label="付款方式" width="150">
-                <template #default="{ row }">
-                  <template v-if="row.SettlementAccount">
-                    {{ row.SettlementAccount.account_name }}{{ row.SettlementAccount.bank_name ? ' - ' + row.SettlementAccount.bank_name : '' }}
-                  </template>
-                  <template v-else>{{ row.settled_payment_method || '-' }}</template>
-                </template>
-              </el-table-column>
-              <el-table-column prop="settle_user" label="付款人" width="80" />
-              <el-table-column prop="settled_at" label="付款时间" width="160" />
-              <el-table-column label="操作" width="120">
-                <template #default="{ row }">
-                  <el-button v-if="row.status === 'processing'" link type="success" @click="handlePayExpense(row)">
-                    确认付款
-                  </el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-            <el-pagination
-              v-model:current-page="expenseSettleQuery.page"
-              v-model:page-size="expenseSettleQuery.pageSize"
-              :total="expenseSettleTotal"
-              layout="total, sizes, prev, pager, next"
-              @size-change="loadExpenseSettleData"
-              @current-change="loadExpenseSettleData"
-            />
-          </div>
-        </template>
         </el-tab-pane>
 
         <el-tab-pane label="应付管理" name="payable">
@@ -1940,11 +1855,6 @@ const subsidyOrderDetailLoading = ref(false)
 const subsidyOrderDetail = ref(null)
 const expenseData = ref([])
 const expenseTotal = ref(0)
-const expenseOverview = ref(null)
-const expenseAccountingMonth = ref(new Date().toISOString().slice(0, 7))
-const expensePeriod = ref(null)
-const expenseAllocationReviews = ref([])
-const expenseAllocationReviewLoading = ref(false)
 const expenseAllocationVisible = ref(false)
 const expenseAllocationSubmitting = ref(false)
 const expenseAllocationExpense = ref(null)
@@ -1953,13 +1863,9 @@ const expenseStaffOptions = ref([])
 const expenseAllocationForm = reactive({ performanceMonth: '', reason: '' })
 const financeRoles = String(getRoleCode() || '').split(',').map(role => role.trim().toLowerCase()).filter(Boolean)
 const canManageExpenseAllocations = financeRoles.some(role => ['finance', 'admin', 'boss'].includes(role))
-const canReopenExpensePeriod = financeRoles.some(role => ['admin', 'boss'].includes(role))
 
 const expenseDialogVisible = ref(false)
 const submitLoading = ref(false)
-const expenseSettleData = ref([])
-const expenseSettleTotal = ref(0)
-const expenseSettleFilter = ref('')
 const payExpenseVisible = ref(false)
 const payExpenseRow = ref(null)
 const payExpenseMethod = ref('银行转账')
@@ -2074,12 +1980,6 @@ const purchaseItemActualAmount = (item) => {
   return Math.max(0, purchaseItemSubtotal(item) - toNumber(item?.rebate_deduction))
 }
 
-const expenseSettleQuery = reactive({
-  page: 1,
-  pageSize: 20
-})
-
-// 应付管理
 const suppliers = ref([])
 const payableData = ref([])
 const payableTotal = ref(0)
@@ -2233,7 +2133,6 @@ const productSettlementQuery = reactive({
 const expenseQuery = reactive({
   page: 1,
   pageSize: 20,
-  accountingMonth: expenseAccountingMonth.value
 })
 const expenseSelected = ref([])
 const expenseFilterDates = ref([])
@@ -2515,10 +2414,6 @@ onMounted(() => {
   loadSubsidyReceivables()
   loadSubsidyAuxiliary()
   loadExpenseData()
-  loadExpenseSettleData()
-  loadExpensePeriod()
-  loadExpenseOverview()
-  loadExpenseAllocationReviews()
   loadExpenseTypes()
   loadPayableData()
   loadPayableDistributors()
@@ -2949,7 +2844,6 @@ const loadExpenseData = async () => {
   const sequence = ++expenseRequestSequence
   expenseSelected.value=[]
   try {
-    expenseQuery.accountingMonth = expenseView.value || expenseQuery.startDate || expenseQuery.endDate ? '' : expenseAccountingMonth.value
     if(!expenseTypeOptions.value.length) await loadExpenseTypes()
     const params = { ...expenseQuery, ...expenseViewParams() }
     const res = await api.getExpenseList(params)
@@ -2960,24 +2854,6 @@ const loadExpenseData = async () => {
     }
   } catch (err) {
     ElMessage.error('加载数据失败')
-  }
-}
-
-const loadExpenseSettleData = async () => {
-  try {
-    const params = { ...expenseSettleQuery }
-    if (expenseSettleFilter.value) {
-      params.status = expenseSettleFilter.value
-    } else {
-      params.status = 'processing,paid'
-    }
-    const res = await api.getExpenseList(params)
-    if (res.code === 0) {
-      expenseSettleData.value = (res.data?.list || []).filter(row => !row.payable_id)
-      expenseSettleTotal.value = res.data?.pagination?.total || res.data?.total || 0
-    }
-  } catch (err) {
-    ElMessage.error('加载结算单失败')
   }
 }
 
@@ -3001,7 +2877,6 @@ const handleSubmitExpense = async (row) => {
     if (res.code === 0) {
       ElMessage.success(res.message || '报销申请已提交')
       loadExpenseData()
-      loadExpenseSettleData()
     } else {
       ElMessage.error(res.message || '操作失败')
     }
@@ -3070,25 +2945,9 @@ const handleEditExpense = (row) => {
   expenseDialogVisible.value = true
 }
 
-const loadExpenseOverview = async () => {
-  try {
-    const res = await api.getFinanceOverview({
-      periodType: 'month',
-      date: `${expenseAccountingMonth.value}-01`
-    })
-    if (res.code === 0) expenseOverview.value = res.data || null
-  } catch (err) {
-    console.error('加载门店经营费用概览失败', err)
-  }
-}
-
-const handleExpenseMonthChange = async () => {
-  await Promise.all([loadExpenseData(), loadExpensePeriod(), loadExpenseOverview()])
-}
-
 const openExpenseAllocation = async (row) => {
   expenseAllocationExpense.value = row
-  expenseAllocationForm.performanceMonth = row.accounting_month || expenseAccountingMonth.value
+  expenseAllocationForm.performanceMonth = row.accounting_month || new Date(Date.now() + 28800000).toISOString().slice(0, 7)
   expenseAllocationForm.reason = ''
   expenseAllocationRows.value = [{ staffId: '', amount: 0 }]
   expenseAllocationVisible.value = true
@@ -3135,36 +2994,11 @@ const submitExpenseAllocation = async () => {
       ElMessage.success(res.message || '已提交审批')
       expenseAllocationVisible.value = false
       await loadExpenseData()
-      await loadExpenseAllocationReviews()
     }
   } catch (err) {
     ElMessage.error(err?.response?.data?.message || '提交费用绩效分摊失败')
   } finally {
     expenseAllocationSubmitting.value = false
-  }
-}
-
-const reviewExpenseAllocation = async (row, action) => {
-  try {
-    const result = await ElMessageBox.prompt(
-      action === 'approve' ? '可填写审核意见' : '请填写拒绝原因',
-      action === 'approve' ? '审核费用绩效分摊' : '拒绝费用绩效分摊',
-      {
-        confirmButtonText: '确认',
-        cancelButtonText: '取消',
-        inputValidator: value => action === 'approve' || !!String(value || '').trim() || '拒绝原因不能为空'
-      }
-    )
-    const res = await api.reviewExpensePerformanceAllocation(row.allocation_id, {
-      action,
-      comment: String(result.value || '').trim()
-    })
-    if (res.code === 0) {
-      ElMessage.success(res.message || '审核完成')
-      await loadExpenseAllocationReviews()
-    }
-  } catch (err) {
-    if (err !== 'cancel' && err !== 'close') ElMessage.error(err?.response?.data?.message || '审核失败')
   }
 }
 
@@ -3179,7 +3013,6 @@ const handleSubmitExpenseDraft = async (row) => {
     if (res.code === 0) {
       ElMessage.success(res.message || '费用单已提交')
       await loadExpenseData()
-      await loadExpenseSettleData()
     } else {
       ElMessage.error(res.message || '提交失败')
     }
@@ -3230,7 +3063,6 @@ const doPayExpense = async () => {
       ElMessage.success(res.message || '付款完成')
       payExpenseVisible.value = false
       loadExpenseData()
-      loadExpenseSettleData()
     } else {
       ElMessage.error(res.message || '操作失败')
     }
@@ -3297,61 +3129,9 @@ const loadPayableData = async () => {
   }
 }
 
-const loadExpensePeriod = async () => {
-  try {
-    const res = await api.getExpenseAccountingPeriods({ monthKey: expenseAccountingMonth.value })
-    if (res.code === 0) expensePeriod.value = (res.data || [])[0] || null
-  } catch (err) {
-    console.error('加载费用经营月份失败', err)
-  }
-}
-
-const loadExpenseAllocationReviews = async () => {
-  if (!canManageExpenseAllocations) return
-  expenseAllocationReviewLoading.value = true
-  try {
-    const res = await api.getExpensePerformanceAllocationReviews({ page: 1, pageSize: 100 })
-    if (res.code === 0) expenseAllocationReviews.value = res.data?.list || []
-  } catch (err) {
-    console.error('加载费用绩效分摊审批失败', err)
-  } finally {
-    expenseAllocationReviewLoading.value = false
-  }
-}
-
 const canManageExpenseAccounting = (row) => canManageExpenseAllocations
   && ['pending_payment', 'pending', 'processing', 'approved', 'paid'].includes(String(row?.status || ''))
   && Number(row?.affects_store_profit ?? 1) === 1
-
-const closeExpensePeriod = async () => {
-  try {
-    await ElMessageBox.confirm(`锁定费用经营月份 ${expenseAccountingMonth.value}？锁定后只能通过冲销或调整流程修改。`, '锁定费用月份', {
-      confirmButtonText: '确认锁定', cancelButtonText: '取消', type: 'warning'
-    })
-    const res = await api.closeExpenseAccountingPeriod(expenseAccountingMonth.value)
-    if (res.code === 0) {
-      ElMessage.success(res.message || '费用月份已锁定')
-      await loadExpensePeriod()
-    }
-  } catch (err) {
-    if (err !== 'cancel') ElMessage.error(err?.response?.data?.message || '锁定费用月份失败')
-  }
-}
-
-const reopenExpensePeriod = async () => {
-  try {
-    await ElMessageBox.confirm(`重新打开费用经营月份 ${expenseAccountingMonth.value}？`, '重新打开费用月份', {
-      confirmButtonText: '确认打开', cancelButtonText: '取消', type: 'warning'
-    })
-    const res = await api.reopenExpenseAccountingPeriod(expenseAccountingMonth.value)
-    if (res.code === 0) {
-      ElMessage.success(res.message || '费用月份已重新打开')
-      await loadExpensePeriod()
-    }
-  } catch (err) {
-    if (err !== 'cancel') ElMessage.error(err?.response?.data?.message || '重新打开费用月份失败')
-  }
-}
 
 const loadPayableDistributors = async () => {
   try {
@@ -4740,25 +4520,8 @@ const restoreAccountTxnDraft = () => {
   margin-bottom: 10px;
 }
 
-.expense-overview-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 18px;
-  padding: 12px 16px;
-  margin-bottom: 14px;
-  background: #f5f7fa;
-  border-radius: 4px;
-}
 
-.expense-overview-item {
-  color: #606266;
-  font-size: 13px;
-}
 
-.expense-overview-item strong {
-  color: #303133;
-  margin-left: 4px;
-}
 
 .module-tabs :deep(.el-tabs__header) {
   display: none;

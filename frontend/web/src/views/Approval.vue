@@ -162,7 +162,23 @@
           <el-descriptions-item label="说明" :span="2">{{ currentInstance.summary || '-' }}</el-descriptions-item>
           <el-descriptions-item v-if="currentInstance.returnReason !== undefined" label="退单缘由" :span="2">{{ currentInstance.returnReason || '-' }}</el-descriptions-item>
         </el-descriptions>
-        <template v-if="currentInstance.moduleData">
+        <template v-if="currentInstance.business_type === 'monthly_indicator_evidence'">
+          <el-descriptions border :column="1">
+            <el-descriptions-item label="提交人">{{ currentInstance.applicant_name || taskApplicant(detailReviewRow || currentInstance) }}</el-descriptions-item>
+            <el-descriptions-item label="管理指标">{{ currentInstance.title || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="提交时间">{{ currentInstance.create_time || '—' }}</el-descriptions-item>
+            <el-descriptions-item v-if="currentInstance.payload?.resultText" label="检查结果">{{ currentInstance.payload.resultText }}</el-descriptions-item>
+            <el-descriptions-item v-else-if="currentInstance.payload?.indicatorEvidenceId" label="提交证明">
+              <div v-if="indicatorImage.loading">正在加载证明图片…</div>
+              <el-image v-else-if="indicatorImage.url" :src="indicatorImage.url"
+                :preview-src-list="[indicatorImage.url]" preview-teleported fit="contain"
+                style="display: block; width: min(100%, 480px); max-height: 320px" />
+              <div v-else-if="indicatorImage.error">图片加载失败，可尝试下载附件。</div>
+              <el-link type="primary" @click="downloadIndicatorEvidence(currentInstance.payload)">下载附件</el-link>
+            </el-descriptions-item>
+          </el-descriptions>
+        </template>
+        <template v-else-if="currentInstance.moduleData">
           <el-divider>发起信息</el-divider>
           <el-skeleton v-if="currentInstance.detailLoading" :rows="3" animated />
           <template v-else>
@@ -236,20 +252,6 @@
               </el-table>
             </div>
           </template>
-        </template>
-        <template v-else-if="currentInstance.business_type === 'monthly_indicator_evidence'">
-          <el-descriptions border :column="1">
-            <el-descriptions-item label="提交人">{{ currentInstance.applicant_name || taskApplicant(detailReviewRow || currentInstance) }}</el-descriptions-item>
-            <el-descriptions-item v-if="currentInstance.payload?.resultText" label="检查结果">{{ currentInstance.payload.resultText }}</el-descriptions-item>
-            <el-descriptions-item v-else-if="currentInstance.payload?.indicatorEvidenceId" label="提交证明">
-              <div v-if="indicatorImage.loading">正在加载证明图片…</div>
-              <el-image v-else-if="indicatorImage.url" :src="indicatorImage.url"
-                :preview-src-list="[indicatorImage.url]" preview-teleported fit="contain"
-                style="display: block; width: min(100%, 480px); max-height: 320px" />
-              <div v-else-if="indicatorImage.error">图片加载失败，可尝试下载附件。</div>
-              <el-link type="primary" @click="downloadIndicatorEvidence(currentInstance.payload)">下载附件</el-link>
-            </el-descriptions-item>
-          </el-descriptions>
         </template>
         <template v-else-if="currentInstance.payload !== undefined && currentInstance.payload !== null">
           <el-divider>发起信息</el-divider>
@@ -473,7 +475,7 @@ watch(() => {
   const instance = currentInstance.value
   if (!detailVisible.value || instance?.business_type !== 'monthly_indicator_evidence') return null
   const file = instance.payload
-  return ['image/jpeg', 'image/png'].includes(file?.mime_type) ? file.indicatorEvidenceId : null
+  return file?.mime_type === 'application/pdf' ? null : file?.indicatorEvidenceId || null
 }, async (id, _, onCleanup) => {
   Object.assign(indicatorImage, { url: '', loading: Boolean(id), error: false })
   if (!id) return
@@ -486,7 +488,10 @@ watch(() => {
   try {
     const response = await api.downloadMonthlyIndicatorEvidence(id)
     if (!active) return
-    url = URL.createObjectURL(response.data)
+    const imageTypes = ['image/jpeg', 'image/png']
+    const type = [response.data?.type, currentInstance.value?.payload?.mime_type].find(value => imageTypes.includes(value))
+    if (!type) return
+    url = URL.createObjectURL(new Blob([response.data], { type }))
     indicatorImage.url = url
   } catch {
     if (active) indicatorImage.error = true

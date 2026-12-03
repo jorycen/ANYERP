@@ -19,11 +19,11 @@ function sourceHash(event) {
 function finish(event) {
   event.businessDate = date(event.businessDate);
   event.sourceHash = sourceHash(event);
-  event.taxStatus = 'estimated';
+  event.taxStatus = event.status === 'confirmed' ? 'confirmed' : 'estimated';
   event.estimatedOutputVat = event.outputVat || 0;
   event.estimatedInputVat = event.deductibleInputVat || 0;
-  event.confirmedOutputVat = null;
-  event.confirmedInputVat = null;
+  event.confirmedOutputVat = event.taxStatus === 'confirmed' ? event.outputVat : null;
+  event.confirmedInputVat = event.taxStatus === 'confirmed' ? event.deductibleInputVat : null;
   return event;
 }
 async function select(sql, replacements = {}, transaction) {
@@ -70,7 +70,7 @@ function returnEvent(rows, original, calculateOrder) {
   });
   const result = { entryType: 'return', eventKey: `return:${first.returnId}`, entryNo: first.returnNo,
     orderId: first.orderId, orderNo: first.orderNo, storeId: first.storeId, storeName: first.storeName, businessDate: first.returnDate,
-    status: missing ? 'cost_pending' : 'estimated', detailItems, originalTaxBasis: original.review && original.status === 'confirmed' ? hash({ amounts: original.review.amounts, itemTaxes: original.review.itemTaxes }) : null,
+    status: missing ? 'cost_pending' : original.status === 'confirmed' && !original.review ? 'confirmed' : 'estimated', detailItems, originalTaxBasis: original.review && original.status === 'confirmed' ? hash({ amounts: original.review.amounts, itemTaxes: original.review.itemTaxes }) : null,
     pendingCostReason: missing ? '原销售商品缺少可确认成本，无法确认退回成本' : '', itemCount: detailItems.length };
   result.costState = missing ? 'pending' : detailItems.every(item => item.unitCost === 0) ? 'confirmed_zero' : 'known';
   for (const key of ['grossRevenue','netRevenue','outputVat','grossCost','bookCost']) result[key] = money(detailItems.reduce((n, item) => n + Number(item[key] || 0), 0));
@@ -120,7 +120,7 @@ async function loadFacts(filters, calculateOrder, transaction) {
     WHERE returnDate BETWEEN :start AND :end`, p, transaction);
   const returnOrders = [...new Set(returns.map(row => row.orderId))];
   const rows = await select(`SELECT o.ORDER_ID orderId, o.ORDER_NO orderNo, DATE(${commissionDates.saleSql()}) businessDate,
-      o.CREATE_TIME create_time, o.CUSTOMER_SOURCE customer_source,
+      o.CREATE_TIME create_time, o.CUSTOMER_SOURCE customer_source, o.INVOICE_STATUS invoiceStatus,
       o.STORE_ID storeId, s.NAME storeName, o.CUSTOMER_NAME customerName, o.TOTAL_AMOUNT totalAmount, o.DISCOUNT_AMOUNT discountAmount,
       oi.ITEM_ID itemId, oi.PRODUCT_NAME productName, oi.QUANTITY quantity, oi.SUBTOTAL subtotal, oi.ORIGINAL_INVENTORY_COST originalInventoryCost,
       psi.PURCHASE_UNIT_COST AS purchaseUnitCost, psi.COST_STATUS AS purchaseCostStatus, psi.COST_SOURCE AS purchaseCostSource, gp.PRODUCT_PRICING_DETAILS AS frozenPricingDetails,
