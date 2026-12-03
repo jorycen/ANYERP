@@ -5,19 +5,17 @@
         <span>付款管理</span>
       </template>
 
-      <el-tabs v-model="paymentCandidateSourceFilter" @tab-change="changePaymentSource">
-        <el-tab-pane label="采购付款" name="supplier" />
-        <el-tab-pane label="费用付款" name="expense" />
-        <el-tab-pane label="报销付款" name="reimbursement" />
-      </el-tabs>
-
       <el-tabs v-model="paymentListView">
-        <el-tab-pane label="应付清单" name="payable" />
+        <el-tab-pane label="待付款清单" name="payable" />
         <el-tab-pane label="已付款清单" name="paid" />
       </el-tabs>
       <div v-show="paymentListView === 'payable'">
       <div class="section-header">
-        <span>待付款清单</span>
+        <el-radio-group v-model="paymentCandidateSourceFilter" @change="changePaymentSource">
+          <el-radio-button value="expense">费用待付</el-radio-button>
+          <el-radio-button value="reimbursement">报销待付</el-radio-button>
+          <el-radio-button value="supplier">采购待付</el-radio-button>
+        </el-radio-group>
         <div class="toolbar">
           <el-select v-model="paymentAccountId" placeholder="选择付款账户" clearable filterable style="width: 260px">
             <el-option
@@ -526,7 +524,7 @@ const paymentCandidateData = ref([])
 const paymentCandidateTotal = ref(0)
 const paymentCandidatesLoading = ref(false)
 const paymentCandidateStatusFilter = ref('')
-const paymentCandidateSourceFilter = ref(props.initialSource || 'supplier')
+const paymentCandidateSourceFilter = ref(props.initialSource || 'expense')
 const paymentListView = ref('payable')
 const paymentCandidateDistributorFilter = ref('')
 const paymentCandidateTaxFilter = ref('')
@@ -542,13 +540,14 @@ const paymentBatchStatusFilter = ref('active')
 const paymentBatchFilters = reactive({ batchNo: '', supplierName: '', distributorId: '' })
 const paymentBatchDates = ref([])
 const paymentBatchExporting = ref(false)
-const paymentBatchFilterParams = () => ({ ...paymentBatchFilters, settlementType: paymentCandidateSourceFilter.value, status: paymentBatchStatusFilter.value,
+const paymentBatchFilterParams = () => ({ ...paymentBatchFilters, status: paymentBatchStatusFilter.value,
   startDate: paymentBatchDates.value?.[0] || '', endDate: paymentBatchDates.value?.[1] || '' })
 const changePaymentSource = () => {
   paymentCandidateData.value = []
-  paymentBatchData.value = []
+  paymentCandidateTotal.value = 0
+  selectedPaymentCandidates.value = []
+  paymentCandidateStatusFilter.value = ''
   searchPaymentCandidates()
-  searchPaymentBatches()
 }
 const searchPaymentBatches = () => { paymentBatchQuery.page = 1; loadPaymentBatches() }
 const resetPaymentBatchFilters = () => {

@@ -3,7 +3,7 @@
     <el-card>
       <template #header>
         <span>财务管理</span>
-        <el-button link type="primary" @click="router.push('/finance/profit-statement')">财务月结与差异</el-button>
+        <el-button v-if="!['expense', 'payment'].includes(activeTab)" link type="primary" @click="router.push('/finance/profit-statement')">财务月结与差异</el-button>
       </template>
 
       <el-tabs v-model="activeTab" class="module-tabs">
@@ -414,6 +414,8 @@
             <el-select v-model="expenseQuery.expenseType" clearable filterable placeholder="费用类别" style="width:160px"><el-option v-for="item in expenseTypeOptions" :key="item.type_id" :label="item.name" :value="item.name" /></el-select>
             <el-button type="primary" @click="searchExpenseFilters">筛选</el-button>
             <el-button @click="resetExpenseFilters">重置</el-button>
+            <el-button type="primary" @click="handleAddExpense">{{ expenseView ? '新增报销' : '新增费用' }}</el-button>
+            <el-button type="success" :loading="exportingList === 'expense'" @click="handleExportExpense">导出</el-button>
           </div>
           <FinanceBatchBar v-if="expenseView !== 'reimbursement-query'" kind="expense" :rows="expenseSelected" :query="expenseQuery" @submitted="loadExpenseData" />
           <el-table :data="expenseData" stripe border @selection-change="rows => expenseSelected = rows">
@@ -493,10 +495,7 @@
             @current-change="loadExpenseData"
           />
 
-           <div class="filter-bar" style="margin-top: 12px">
-            <el-button type="primary" @click="handleAddExpense">{{ expenseView ? '新增报销' : '新增费用' }}</el-button>
-            <el-button type="success" :loading="exportingList === 'expense'" @click="handleExportExpense">导出</el-button>
-          </div>
+
 
           <template v-if="!expenseView"><el-divider content-position="left">待审核的费用绩效分摊</el-divider>
           <el-table :data="expenseAllocationReviews" stripe border size="small" v-loading="expenseAllocationReviewLoading">
