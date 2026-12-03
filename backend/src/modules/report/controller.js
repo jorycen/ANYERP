@@ -624,14 +624,29 @@ async function customerSourceReport(ctx, detail = false) {
     categories: [...categories].map(([name, orderCount]) => ({ name, orderCount })).sort((a, b) => b.orderCount - a.orderCount || a.name.localeCompare(b.name, 'zh-CN'))
   })).sort((a, b) => b.salesAmount - a.salesAmount || String(a.dimensionName).localeCompare(String(b.dimensionName), 'zh-CN'));
   const summary = metrics(orders);
+  const distribution = [...sourceGroups].map(([customerSource, events]) => ({ customerSource, ...metrics(events) }))
+    .sort((a, b) => b.salesAmount - a.salesAmount || a.customerSource.localeCompare(b.customerSource, 'zh-CN'));
+  const ringTotal = distribution.reduce((sum, row) => sum + Math.max(0, row.orderCount), 0);
+  const categoriesBySource = new Map();
+  for (const row of categorySourceGroups.values()) {
+    if (!categoriesBySource.has(row.customerSource)) categoriesBySource.set(row.customerSource, []);
+    categoriesBySource.get(row.customerSource).push(row);
+  }
+  let angle = 0;
+  const ringRows = distribution.filter(row => row.orderCount > 0).map(row => {
+    const startAngle = angle;
+    angle += row.orderCount * 360 / ringTotal;
+    return { ...row, startAngle, endAngle: angle, share: roundMoney(row.orderCount * 100 / ringTotal),
+      categories: (categoriesBySource.get(row.customerSource) || []).sort((a, b) => b.orderCount - a.orderCount || a.category.localeCompare(b.category, 'zh-CN')) };
+  });
   return {
     dimension, formulaVersion, canViewProfit: profitVisible,
     summary: { ...summary, afterSalesOrderCount: rows.reduce((sum, row) => sum + row.afterSalesOrderCount, 0),
       storeCount: new Set(orders.map(row => String(row.store_id))).size,
       averageOrderValue: summary.orderCount ? roundMoney(summary.salesAmount / summary.orderCount) : null,
       grossMargin: profitVisible ? calcRate(summary.grossProfit, summary.salesAmount) : null },
-    sourceDistribution: [...sourceGroups].map(([customerSource, events]) => ({ customerSource, ...metrics(events) }))
-      .sort((a, b) => b.salesAmount - a.salesAmount || a.customerSource.localeCompare(b.customerSource, 'zh-CN')),
+    sourceDistribution: distribution,
+    sourceOrderRing: { total: ringTotal, rows: ringRows },
     chartRows: [...dimensionSourceGroups.values()].map(({ id, name, sources }) => ({
       id, name, ...metrics([...sources.values()].flat()),
       sources: Object.fromEntries([...sources].map(([source, events]) => [source, metrics(events)]))

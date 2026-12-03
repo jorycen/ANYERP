@@ -47,6 +47,10 @@ test('来源汇总、门店图表与明细复用经营流水，退货和调整�
   assert.equal(summary.afterSalesOrderCount, 1);
   assert.deepEqual(sourceDistribution.map(({ customerSource, salesAmount, grossProfit }) => [customerSource, salesAmount, grossProfit]),
     [['线下', 65, 10], ['未填写来源', 25, 4], ['积分兑换', 5, -2]]);
+  const { sourceOrderRing, categorySourceDistribution } = ctx.body;
+  assert.equal(sourceOrderRing.rows[0].startAngle, 0);
+  assert.ok(Math.abs(sourceOrderRing.rows.at(-1).endAngle - 360) < 0.000001);
+  assert.deepEqual(sourceOrderRing.rows[0].categories, categorySourceDistribution.filter(row => row.customerSource === sourceOrderRing.rows[0].customerSource));
   assert.deepEqual(chartRows[0].sources['线下'], { salesAmount: 65, grossProfit: 10, orderCount: 1 });
   const detail = context({ customerSource: '线下', sourceDetail: '路过' });
   await report.getCustomerSourceDetail(detail);

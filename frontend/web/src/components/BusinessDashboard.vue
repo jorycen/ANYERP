@@ -154,6 +154,13 @@
             </el-select>
           </template>
           <div ref="sourceTrendRef" class="medium-chart"></div>
+          <div v-if="selectedSourceCategoryName">
+            <strong>{{ selectedSourceCategoryName }} · 商品一级分类</strong>
+            <el-table :data="selectedSourceCategories" size="small" empty-text="暂无分类数据">
+              <el-table-column prop="category" label="一级分类" />
+              <el-table-column prop="orderCount" label="订单数" width="90" />
+            </el-table>
+          </div>
         </DashboardPanel>
       </div>
       <DashboardPanel :title="customerSourceDimension === 'employee' ? '个人客户来源分析' : '门店渠道销售对比（全部门店）'">
@@ -745,6 +752,8 @@ const customerSourceChartRef = ref(null)
 const sourceSalesRef = ref(null)
 const sourceProfitRef = ref(null)
 const sourceTrendRef = ref(null)
+const selectedSourceCategoryName = ref('')
+const selectedSourceCategories = computed(() => categorySourceDistribution.value.filter(row => row.customerSource === selectedSourceCategoryName.value))
 const sourceDistribution = ref([])
 const categorySourceDistribution = ref([])
 const customerSourceCategoryOptions = ref([])
@@ -927,6 +936,7 @@ async function loadCustomerSourceAnalysis() {
       customerSourceRows.value = res.data?.rows || []
       customerSourceSummary.value = res.data?.summary || {}
       sourceDistribution.value = res.data?.sourceDistribution || []
+      if (!sourceDistribution.value.some(row => row.customerSource === selectedSourceCategoryName.value)) selectedSourceCategoryName.value = ''
       categorySourceDistribution.value = res.data?.categorySourceDistribution || []
       customerSourceCategoryOptions.value = res.data?.productCategoryOptions || []
       if (customerSourceCategory.value && !customerSourceCategoryOptions.value.includes(customerSourceCategory.value)) customerSourceCategory.value = ''
@@ -1086,6 +1096,10 @@ function getChart(element, key) {
   return chart
 }
 
+function selectSourceCategories(event) {
+  if (event.seriesType === 'pie') selectedSourceCategoryName.value = event.name || ''
+}
+
 function renderCustomerSourceChart() {
   for (const [element, key, field] of [[sourceSalesRef.value, 'sourceSales', 'salesAmount'], [sourceProfitRef.value, 'sourceProfit', 'grossProfit']]) {
     const chart = getChart(element, key)
@@ -1105,6 +1119,8 @@ function renderCustomerSourceChart() {
   }
   const trendChart = getChart(sourceTrendRef.value, 'sourceTrend')
   if (trendChart) {
+    trendChart.off('click', selectSourceCategories)
+    trendChart.on('click', selectSourceCategories)
     const rows = categorySourceDistribution.value.filter(row => !customerSourceCategory.value || row.category === customerSourceCategory.value)
     const counts = customerSourceCategory.value ? rows : sourceDistribution.value
     trendChart.setOption({ color: ['#3084ff', '#66c587', '#ffd43b', '#ff766c', '#60cddd', '#9c80ed', '#a5adba'], tooltip: { trigger: 'item', formatter: '{b}<br/>单数：{c} 单（{d}%）' }, legend: { type: 'scroll', orient: 'vertical', right: 0, top: 'middle' }, series: [{ type: 'pie', radius: ['48%', '73%'], center: ['32%', '50%'], label: { show: false }, data: counts.map(row => ({ name: row.customerSource, value: row.orderCount })) }] }, true)

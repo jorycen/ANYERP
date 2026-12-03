@@ -86,6 +86,7 @@ function summarize(events, sortKey, sortOrder) {
       row.percentages = Object.fromEntries([...denominatorByKey].map(([key, totalKey]) => [
         key, row.counts[totalKey] > 0 ? Math.trunc(100 * row.counts[key] / row.counts[totalKey]) : null
       ]));
+      row.percentages.careAttachment = row.counts.laptop > 0 ? Math.round(1000 * row.counts.care / row.counts.laptop) / 10 : null;
     }
     const canSort = columns.some(column => column.key === sortKey) && ['ascending', 'descending'].includes(sortOrder);
     const direction = sortOrder === 'ascending' ? 1 : -1;
@@ -108,7 +109,14 @@ function summarize(events, sortKey, sortOrder) {
         || (a.employeeName || '').localeCompare(b.employeeName || '', 'zh-CN');
     });
   };
-  return { columns, groups, byStore: sorted(stores), byEmployee: sorted(staff) };
+  const byStore = sorted(stores);
+  const totals = { laptop: 0, owned: 0, care: 0 };
+  for (const row of byStore) for (const key of Object.keys(totals)) totals[key] += row.counts[key];
+  return { columns, groups, byStore, byEmployee: sorted(staff), mixSummary: {
+    counts: totals,
+    ownedPercentage: totals.laptop > 0 ? Math.trunc(100 * totals.owned / totals.laptop) : null,
+    careAttachment: totals.laptop > 0 ? Math.round(1000 * totals.care / totals.laptop) / 10 : null
+  } };
 }
 
 module.exports = { summarize };

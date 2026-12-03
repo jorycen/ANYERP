@@ -259,8 +259,15 @@ async function listTasks(ctx) {
     include: [{ model: Store, attributes: ['store_id', 'name'], required: false }]
   }) : [];
   const expenseMap = new Map(expenses.map(row => [String(row.expense_id), row.toJSON()]));
+  const evidenceTasks = tasks.filter(task => task.Instance?.business_type === 'monthly_indicator_evidence');
+  const applicantIds = [...new Set(evidenceTasks.map(task => task.Instance.applicant_staff_id).filter(Boolean))];
+  const applicants = applicantIds.length ? await Staff.findAll({ where: { staff_id: applicantIds }, attributes: ['staff_id', 'name'] }) : [];
+  const proofApplicants = new Map(applicants.map(person => [String(person.staff_id), person.name]));
   const list = tasks.map(task => {
     const data = task.toJSON();
+    if (data.Instance?.business_type === 'monthly_indicator_evidence') {
+      data.Instance.applicant_name = proofApplicants.get(String(data.Instance.applicant_staff_id)) || '';
+    }
     if (data.Instance?.business_type === 'payable_settlement') {
       const settlement = settlementMap.get(String(data.Instance.business_id));
       data.Instance.display = settlement ? {
