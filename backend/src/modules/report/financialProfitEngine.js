@@ -188,7 +188,7 @@ async function loadFacts(filters, calculateOrder, transaction) {
   const policies = await select(`SELECT CONCAT('policy:',e.ENTRY_ID) eventKey, e.ENTRY_ID entryId, e.SETTLEMENT_ID settlementId,
       r.SETTLEMENT_NO entryNo, e.STORE_ID storeId, s.NAME storeName, DATE(e.BUSINESS_DATE) businessDate, e.SOURCE_ORDER_NO orderNo,
       r.RESOURCE_TYPE resourceType, (CASE WHEN e.AMOUNT < 0 THEN -1 ELSE 1 END) * ABS(COALESCE(NULLIF(CAST(JSON_UNQUOTE(JSON_EXTRACT(e.DETAIL_JSON, '$.matchedAmount')) AS DECIMAL(12,2)),0),r.AMOUNT)) policyAmount,
-      e.AMOUNT productAllocation, 'policy' entryType
+      e.AMOUNT productAllocation, NULLIF(JSON_UNQUOTE(JSON_EXTRACT(e.DETAIL_JSON, '$.productId')), 'null') productId, 'policy' entryType
     FROM T_PRODUCT_PROFIT_INCOME e JOIN T_RESOURCE_SETTLEMENT r ON r.SETTLEMENT_ID = e.SETTLEMENT_ID JOIN T_STORE s ON s.STORE_ID = e.STORE_ID
     WHERE e.STORE_ID IN (:storeIds) AND DATE(e.BUSINESS_DATE) BETWEEN :start AND :end`, p, transaction);
   const { pendingPolicySql } = require('./productIncomeSql');

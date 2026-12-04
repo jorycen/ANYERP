@@ -15,7 +15,7 @@
       </div>
     </header>
 
-    <section v-if="activeDimension !== 'warehouse'" class="filter-panel">
+    <section v-if="!['warehouse', 'productLine'].includes(activeDimension)" class="filter-panel">
       <label>区域：</label>
       <el-select v-model="filters.regionId" placeholder="全部区域" clearable>
         <el-option label="全部区域" value="" />
@@ -194,7 +194,8 @@
       </DashboardPanel>
     </section>
 
-    <section v-if="dashboard.kpis && activeDimension !== 'customerSource'" class="kpi-grid">
+    <ProductCategoryOperations v-if="activeDimension === 'productLine'" />
+    <section v-if="dashboard.kpis && !['customerSource', 'productLine'].includes(activeDimension)" class="kpi-grid">
       <article v-for="card in kpiCards" :key="card.key" class="kpi-card">
         <div class="kpi-icon" :class="card.color">
           <el-icon><component :is="card.icon" /></el-icon>
@@ -390,7 +391,7 @@
       </div>
     </section>
 
-    <section v-show="activeDimension !== 'employee' && (showSection('store') || showSection('employee') || showSection('productLine'))" class="analysis-grid ranking-section">
+    <section v-show="activeDimension !== 'employee' && (showSection('store') || showSection('employee'))" class="analysis-grid ranking-section">
       <DashboardPanel v-show="showSection('store')" :title="activeDimension === 'store' ? '门店销售品类明细' : '门店经营排名'">
         <template v-if="activeDimension === 'overall'" #actions>
           <el-select v-model="storeRankingSort" style="width:160px" size="small" @change="loadOverview"><el-option label="按销售额排名" value="salesAmount" /><el-option v-if="dashboard.meta.canViewProfit" label="按毛利额排名" value="grossProfit" /><el-option v-if="dashboard.meta.canViewProfit" label="按毛利率排名" value="grossMargin" /><el-option v-if="dashboard.meta.canViewProfit" label="按任务完成率排名" value="taskCompletionRate" /><el-option v-if="dashboard.meta.canViewProfit" label="按库存金额排名" value="inventoryAmount" /></el-select>
@@ -442,26 +443,6 @@
         </el-table>
       </DashboardPanel>
 
-      <DashboardPanel v-show="showSection('productLine')" title="产品线经营分析">
-        <template #actions><el-button v-if="filters.productLine" link type="primary" @click="resetProductCategory">返回一级分类</el-button></template>
-        <div class="category-breadcrumb">
-          <button class="category-crumb" :class="{ active: !filters.productLine }" @click="resetProductCategory">全部产品线</button>
-          <template v-for="(part, index) in productCategoryPath" :key="part.path"><span class="category-separator">/</span><button class="category-crumb" :class="{ active: index === productCategoryPath.length - 1 }" @click="selectProductCategory(part.path)">{{ part.name }}</button></template>
-          <span class="category-hint">点击分类进入下一级</span>
-        </div>
-        <div class="category-analysis-grid">
-          <div ref="productLineRef" class="medium-chart category-chart"></div>
-          <el-table :data="currentProductCategories" size="small" class="category-table" empty-text="当前范围暂无分类数据">
-            <el-table-column type="index" label="排名" width="56" />
-            <el-table-column label="分类" min-width="140"><template #default="{ row }"><el-button v-if="row.children?.length" link type="primary" @click="selectProductCategory(row.path)">{{ row.name }}</el-button><span v-else>{{ row.name }}</span></template></el-table-column>
-            <el-table-column label="销售额" width="130" align="right"><template #default="{ row }">{{ formatCurrency(row.salesAmount) }}</template></el-table-column>
-            <el-table-column label="销售占比" width="100" align="right"><template #default="{ row }">{{ categoryShare(row) }}%</template></el-table-column>
-            <el-table-column label="毛利额" width="120" align="right"><template #default="{ row }">{{ dashboard.meta.canViewProfit ? formatCurrency(row.grossProfit) : '不可用' }}</template></el-table-column>
-            <el-table-column label="毛利率" width="95" align="right"><template #default="{ row }">{{ dashboard.meta.canViewProfit && row.grossMargin != null ? `${row.grossMargin}%` : '不可用' }}</template></el-table-column>
-            <el-table-column prop="orderCount" label="成交单量" width="90" align="right" />
-          </el-table>
-        </div>
-      </DashboardPanel>
     </section>
 
     <section v-show="showSection('product')" class="product-grid product-section">
@@ -545,6 +526,8 @@
 </template>
 
 <script setup>
+import ProductCategoryOperations from './ProductCategoryOperations.vue'
+import { isDistributorAccount } from '../utils/user'
 import {
   computed,
   defineComponent,
@@ -663,7 +646,6 @@ const storeFinance = reactive({ state: 'hidden', rows: [] })
 const storeTrendMetric = ref('salesAmount')
 const salesTrendRef = ref(null)
 const profitTrendRef = ref(null)
-const productLineRef = ref(null)
 const employeeTrendRef = ref(null)
 const employeeContributionRef = ref(null)
 const inventoryAgeRef = ref(null)
@@ -676,7 +658,7 @@ const dimensionTabs = [
   { label: '总体', value: 'overall', icon: DataAnalysis },
   { label: '门店', value: 'store', icon: Shop },
   { label: '员工', value: 'employee', icon: UserFilled },
-  { label: '产品线', value: 'productLine', icon: Coin },
+  ...(isDistributorAccount() ? [{ label: '产品类目', value: 'productLine', icon: Coin }] : []),
   { label: '产品', value: 'product', icon: Box },
   { label: '客户来源', value: 'customerSource', icon: DataAnalysis },
   { label: '自营仓', value: 'warehouse', icon: Box }
@@ -762,21 +744,6 @@ const customerSourceRows = ref([])
 const customerSourceSummary = ref({})
 const customerSourceCanViewProfit = ref(false)
 const customerSourceLoading = ref(false)
-// 顶部“产品线”是全局筛选；产品线经营分析内部点击的下级分类只在本板块内导航。
-const productCategoryPathValue = ref('')
-const productCategoryPath = computed(() => String(productCategoryPathValue.value || '').split('/').filter(Boolean).map((name, index, parts) => ({ name, path: parts.slice(0, index + 1).join('/') })))
-function findCategoryNode(nodes, path) {
-  for (const node of nodes || []) {
-    if (node.path === path) return node
-    const found = findCategoryNode(node.children, path)
-    if (found) return found
-  }
-  return null
-}
-const currentProductCategories = computed(() => {
-  const tree = dashboard.productCategoryAnalysis || []
-  return productCategoryPathValue.value ? (findCategoryNode(tree, productCategoryPathValue.value)?.children || []) : tree
-})
 const customerSourceKpiCards = computed(() => [
   { key: 'orders', label: '销售单数', value: formatNumber(customerSourceSummary.value.orderCount), icon: Document, color: 'blue' },
   { key: 'sales', label: '销售额', value: formatCurrency(customerSourceSummary.value.salesAmount), icon: Money, color: 'green' },
@@ -882,30 +849,15 @@ function openCustomRange() {
 
 async function selectDimension(value) {
   activeDimension.value = value
+  if (value === 'productLine') return
   if (value === 'customerSource') {
     await nextTick()
     await loadCustomerSourceAnalysis()
   } else await loadOverview()
 }
 
-function selectProductCategory(path) {
-  productCategoryPathValue.value = path
-  renderCharts()
-}
-
-function resetProductCategory() {
-  productCategoryPathValue.value = ''
-  renderCharts()
-}
-
 function onProductLineFilterChange() {
-  productCategoryPathValue.value = ''
   loadOverview()
-}
-
-function categoryShare(row) {
-  const total = currentProductCategories.value.reduce((sum, item) => sum + Number(item.salesAmount || 0), 0)
-  return total ? ((Number(row.salesAmount || 0) / total) * 100).toFixed(2) : '0.00'
 }
 
 function employeeMargin(row) {
@@ -965,7 +917,7 @@ async function loadCustomerSourceAnalysis() {
 function showSection(section) {
   if (activeDimension.value === 'overall') return ['trend', 'store'].includes(section)
   if (activeDimension.value === 'customerSource') return false
-  if (section === 'trend') return ['employee', 'productLine', 'product'].includes(activeDimension.value)
+  if (section === 'trend') return ['employee', 'product'].includes(activeDimension.value)
   return activeDimension.value === section
 }
 
@@ -1300,14 +1252,6 @@ function renderCharts() {
       true
     )
   }
-
-  getChart(productLineRef.value, 'productLine')?.setOption({
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: params => `${params[0]?.name}<br/>销售额：${formatCurrency(params[0]?.value)}` },
-    grid: { left: 12, right: 24, top: 16, bottom: 36, containLabel: true },
-    xAxis: { type: 'category', data: currentProductCategories.value.map(row => row.name), axisLabel: { color: '#53627a', interval: 0, rotate: currentProductCategories.value.length > 6 ? 25 : 0 } },
-    yAxis: { type: 'value', axisLabel: { color: '#7a8799', formatter: value => compactNumber(value) }, splitLine: { lineStyle: { type: 'dashed', color: '#e8edf4' } } },
-    series: [{ type: 'bar', barMaxWidth: 28, itemStyle: { color: '#4d8df7', borderRadius: [4, 4, 0, 0] }, data: currentProductCategories.value.map(row => row.salesAmount) }]
-  }, true)
 
   getChart(employeeTrendRef.value, 'employeeTrend')?.setOption({
     tooltip: { trigger: 'axis' },

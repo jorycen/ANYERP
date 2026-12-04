@@ -106,7 +106,7 @@ test('截图提交不可省略，缺少凭证时不创建审批或收益', async
   await assert.rejects(require('../src/modules/inventory/resourceRights').submitSaleResourceTask(ctx), error => error.status === 400 && /证明图片/.test(error.message));
 });
 
-test('无快照历史报号重新提交仍保持160元，不使用当前规则重算', async t => {
+test('历史待提交报号必须手填金额，提交后冻结手填值', async t => {
   const { tx } = fixture(t, [node('or', [2])]);
   const task = { change_id: 'OLD', resource_type: 'SALES_REPORT', change_reason: 'SALE_RESOURCE_TASK', approval_status: 'pending_submit',
     related_sale_order_id: 'ORDER', applicant_staff_id: 1, sn_id: 'SN', async reload() {}, async update(values) { Object.assign(this, values); } };
@@ -118,8 +118,16 @@ test('无快照历史报号重新提交仍保持160元，不使用当前规则�
   const ctx = { params: { changeId: 'OLD' }, request: { body: { attachments: ['https://example.com/proof.jpg'] } },
     state: { user: { staffId: 1, roles: ['clerk'], accessibleStoreIds: ['STORE'] } },
     throw(status, message) { throw Object.assign(new Error(message), { status }); } };
-  await require('../src/modules/inventory/resourceRights').submitSaleResourceTask(ctx);
-  assert.equal(JSON.parse(task.reward_snapshot_json).amount, 160); assert.equal(task.change_amount, 160);
+  const { submitSaleResourceTask } = require('../src/modules/inventory/resourceRights');
+  await assert.rejects(submitSaleResourceTask(ctx), { status: 400 });
+  assert.equal(task.approval_status, 'pending_submit');
+  ctx.request.body.rewardAmount = '120.50';
+  await submitSaleResourceTask(ctx);
+  assert.equal(JSON.parse(task.reward_snapshot_json).amount, 120.5);
+  assert.equal(task.change_amount, 120.5);
+  ctx.request.body.rewardAmount = '160';
+  await assert.rejects(submitSaleResourceTask(ctx), { status: 409 });
+  assert.equal(task.change_amount, 120.5);
 });
 
 test('销量报号同样等待三级全部通过才按快照增加CARE余额', async t => {

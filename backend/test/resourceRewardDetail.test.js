@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const M = require('../src/models');
 const { resourceRewardDetail } = require('../src/modules/approval/resourceRewardDetail');
 function fixture(t, origins) {
-  t.mock.method(M.ResourceRightChangeOrder, 'findByPk', async () => ({ sn_id: 'sn', sn_code: 'SERIAL', product_id: 'p', related_sale_order_id: 'o' }));
+  t.mock.method(M.ResourceRightChangeOrder, 'findByPk', async () => ({ sn_id: 'sn', sn_code: 'SERIAL', product_id: 'p', related_sale_order_id: 'o',
+    resource_type: 'SALES_REPORT', change_amount: '120.50', reward_snapshot_json: '{"version":1,"amount":120.5}', attachment_url: '[]' }));
   t.mock.method(M.ProductSn, 'findByPk', async () => ({ pn_code: 'current-pn', supplier_name: 'current supplier' }));
   t.mock.method(M.Order, 'findByPk', async () => ({ order_id: 'o', order_no: 'SO1', archive_time: '2026-10-01' }));
   t.mock.method(M.OrderItem, 'findAll', async options => {
@@ -22,7 +23,8 @@ function fixture(t, origins) {
 }
 test('reward approval exposes original purchase source and frozen sale PN without cost amounts', async t => {
   fixture(t, [{ supplierName: 'original supplier', requestNo: 'PO1', inboundNo: 'IN1' }]);
-  assert.deepEqual(await resourceRewardDetail('r'), { product_name: 'machine', pn_code: 'frozen-pn', sn_code: 'SERIAL',
+  assert.deepEqual(await resourceRewardDetail('r'), { resource_type: 'SALES_REPORT', change_amount: '120.50',
+    reward_snapshot_json: '{"version":1,"amount":120.5}', attachment_url: '[]', product_name: 'machine', pn_code: 'frozen-pn', sn_code: 'SERIAL',
     order_no: 'SO1', original_supplier_name: 'original supplier', original_purchase_no: 'PO1', original_inbound_no: 'IN1' });
 });
 test('missing purchase association keeps numbers unknown and uses order supplier snapshot', async t => {

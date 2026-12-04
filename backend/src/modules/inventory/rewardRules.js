@@ -82,4 +82,12 @@ function rewardAmount(snapshot, legacyAmount = 160) {
   if (parsed.version !== 1 || !Number.isFinite(parsed.amount) || parsed.amount < 0) throw Object.assign(new Error('奖励快照无效，请核查销售资源任务'), { status: 409 });
   return parsed.amount;
 }
-module.exports = { configObject, validateRules, defaultRules, configuredRules, resolveCategoryId, matchRule, rewardAmount };
+function submittedSalesReportReward(value) {
+  const text = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(text) || Number(text) <= 0) {
+    throw Object.assign(new Error('请输入大于 0 且最多两位小数的可用金额度'), { status: 400 });
+  }
+  return JSON.stringify({ version: 1, resourceType: 'SALES_REPORT', amount: Number(text), reason: 'applicant_entered' });
+}
+
+module.exports = { configObject, validateRules, defaultRules, configuredRules, resolveCategoryId, matchRule, rewardAmount, submittedSalesReportReward };

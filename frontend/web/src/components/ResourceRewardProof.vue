@@ -1,7 +1,7 @@
 <template>
   <div v-if="isResource" style="margin-bottom:16px">
     <el-alert :closable="false" type="info" title="店长 → 张欢 → 邓红梅；全部通过后才入账" />
-    <p>{{ data.resource_type === 'EDU_SUBSIDY' ? '教育补贴' : '销量报号' }} · SN：{{ data.sn_code }} · 配置金额：¥{{ amount }}</p>
+    <p>{{ data.resource_type === 'EDU_SUBSIDY' ? '教育补贴' : '销量报号' }} · SN：{{ data.sn_code }} · {{ data.resource_type === 'SALES_REPORT' ? '申请金额' : '配置金额' }}：¥{{ amount }}</p>
     <p v-if="data.resource_type === 'EDU_SUBSIDY'">员工业绩毛利：¥{{ snapshot.employeeAmount }}；产品端毛利：¥{{ snapshot.productAmount }}；公司确认全额：¥{{ amount }}</p>
     <el-image v-for="url in urls" :key="url" :src="url" :preview-src-list="urls" fit="contain" style="width:160px;height:160px;margin-right:8px" />
     <p v-if="error">{{ error }}</p>

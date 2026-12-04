@@ -1,5 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+
+test('销售报号提交冻结手填金额，旧申请仍按原快照读取', () => {
+  const { submittedSalesReportReward, rewardAmount } = require('../src/modules/inventory/rewardRules');
+  assert.equal(rewardAmount(submittedSalesReportReward('120.50')), 120.5);
+  for (const value of [undefined, '', '0', '-1', '1.005', '1e2', true, '10000000000']) {
+    assert.throws(() => submittedSalesReportReward(value), { status: 400 });
+  }
+  assert.equal(rewardAmount(null), 160);
+  assert.equal(rewardAmount('{"version":1,"amount":125}'), 125);
+});
 const { validateRules, configuredRules, matchRule, resolveCategoryId, rewardAmount } = require('../src/modules/inventory/rewardRules');
 const categories = [
   { category_id: 'laptop', parent_id: null, name: '笔记本', status: 1 },

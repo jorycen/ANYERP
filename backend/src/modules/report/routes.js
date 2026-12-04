@@ -57,6 +57,8 @@ router.post('/employee-profit-summary/review-preview', upload.single('file'), re
 router.post('/employee-profit-summary/review-apply', upload.single('file'), require('./employeeProfitImport').apply);
 router.get('/dashboard/filters', getDashboardFilters);
 router.get('/dashboard/overview', getDashboardOverview);
+router.get('/product-category-operations/profit', requireDistributorAccount(), require('./productCategoryOperations').profit);
+router.get('/product-category-operations/pickup', requireDistributorAccount(), require('./serviceProviderPickup').report);
 router.get('/operating-profit', require('./operatingProfit').getOperatingProfit);
 router.get('/finance-overview', requireDistributorAccount(), getFinanceOverview);
 router.get('/product-settlement-orders/export', requireDistributorAccount(), exportProductSettlementOrders);

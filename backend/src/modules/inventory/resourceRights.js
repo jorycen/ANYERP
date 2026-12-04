@@ -1,7 +1,7 @@
 const { Op } = require('sequelize');
 const XLSX = require('xlsx');
 const { freezeSalesReportReward } = require('./rewardConfig');
-const { rewardAmount } = require('./rewardRules');
+const { rewardAmount, submittedSalesReportReward } = require('./rewardRules');
 const {
   sequelize, Product, ProductPn, ProductSn, OrderItem, InventoryResourceRight, ResourceRightChangeOrder,
   ProductResourceCostConfig, InventoryResourceCostAdjustment, ResourceCategory,
@@ -2806,7 +2806,7 @@ async function createSaleResourceTasks(order, items, transaction) {
         transaction
       });
       if (existing) continue;
-      const rewardSnapshot = ['SALES_REPORT', 'EDU_SUBSIDY'].includes(resourceType)
+      const rewardSnapshot = resourceType === 'EDU_SUBSIDY'
         ? await freezeSalesReportReward({ category, item, order, transaction }) : null;
       await ResourceRightChangeOrder.create({
         change_id: generateUUID(), change_order_no: businessNo('SRT'), sn_id: item.sn_id, sn_code: item.sn_code,
@@ -2865,7 +2865,9 @@ async function listSaleResourceTasks(ctx) {
   where.related_sale_order_id = orderId;
   const rows = await ResourceRightChangeOrder.findAll({ where, order: [['create_time', 'DESC']] });
   const result = await Promise.all(rows.map(async row => ({ ...row.toJSON(), resource_name: resourceTaskLabel(row.resource_type),
-    reward_amount: ['SALES_REPORT', 'EDU_SUBSIDY'].includes(row.resource_type) ? (row.reward_snapshot_json ? rewardAmount(row.reward_snapshot_json) : row.resource_type === 'SALES_REPORT' ? 160 : null) : null,
+    reward_amount: row.resource_type === 'SALES_REPORT' && ['pending_submit', 'rejected'].includes(row.approval_status)
+      ? null : ['SALES_REPORT', 'EDU_SUBSIDY'].includes(row.resource_type)
+        ? (row.reward_snapshot_json ? rewardAmount(row.reward_snapshot_json) : row.resource_type === 'SALES_REPORT' ? rewardAmount(null) : null) : null,
     ...(await resourceReviewState(ctx, row)) })));
   if (rows.length) await assertSaleResourceTaskReadable(ctx, rows[Math.max(0, result.findIndex(row => row.can_review))]);
   ctx.body = result;
@@ -2888,14 +2890,12 @@ async function submitSaleResourceTask(ctx) {
     if (!order || !['已归档', 'completed', 'archived'].includes(order.order_status)) ctx.throw(409, '订单未归档或正在退货，不能提交资源奖励');
     const item = await OrderItem.findOne({ where: { order_id: order.order_id, sn_id: task.sn_id }, transaction });
     if (!item) ctx.throw(409, '找不到关联订单商品');
-    if (!task.reward_snapshot_json) {
-      if (task.resource_type === 'SALES_REPORT') {
-        task.reward_snapshot_json = JSON.stringify({ version: 1, resourceType: 'SALES_REPORT', amount: 160, reason: 'legacy_fixed_reward' });
-      } else {
-        const category = await ResourceCategory.findOne({ where: { category_code: task.resource_type, status: 1 }, transaction });
-        if (!category) ctx.throw(409, '权益类别未启用');
-        task.reward_snapshot_json = await freezeSalesReportReward({ category, item, order, transaction });
-      }
+    if (task.resource_type === 'SALES_REPORT') {
+      task.reward_snapshot_json = submittedSalesReportReward(ctx.request.body?.rewardAmount);
+    } else if (!task.reward_snapshot_json) {
+      const category = await ResourceCategory.findOne({ where: { category_code: task.resource_type, status: 1 }, transaction });
+      if (!category) ctx.throw(409, '权益类别未启用');
+      task.reward_snapshot_json = await freezeSalesReportReward({ category, item, order, transaction });
     }
     if (task.resource_type === 'EDU_SUBSIDY') {
       require('./educationReward').educationSnapshot(task);

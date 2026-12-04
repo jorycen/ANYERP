@@ -28,7 +28,9 @@ async function resourceRewardDetail(businessId) {
       cutoff: order?.archive_time || order?.create_time || change.create_time || new Date() }, type: QueryTypes.SELECT
   }) : [];
   const origin = purchases[0];
-  return { product_name: item?.product_name || product?.name || '', pn_code: item?.pn_code || sn?.pn_code || '',
+  return { resource_type: change.resource_type, change_amount: change.change_amount,
+    reward_snapshot_json: change.reward_snapshot_json, attachment_url: change.attachment_url,
+    product_name: item?.product_name || product?.name || '', pn_code: item?.pn_code || sn?.pn_code || '',
     sn_code: item?.sn_code || change.sn_code || sn?.sn_code || '', order_no: order?.order_no || '',
     original_supplier_name: origin?.supplierName || item?.supplier_name || sn?.supplier_name || '',
     original_purchase_no: origin?.requestNo || '', original_inbound_no: origin?.inboundNo || '' };

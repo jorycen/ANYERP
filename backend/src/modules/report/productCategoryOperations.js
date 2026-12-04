@@ -1,0 +1,128 @@
+const { QueryTypes, Op } = require('sequelize');
+const { sequelize, Product, ProductCategory, OrderItem } = require('../../models');
+const { resolveFilters, queryFinancialProfit } = require('./financialProfitController');
+const { summarize } = require('./companyProfitDetails');
+const { buildFinanceCategoryIndex } = require('./dashboardDataSource');
+
+const pairs = [
+  { distributorId: 'DIST001', company: '艾诺云', supplier: '长虹佳华', aliases: ['长虹佳华', '四川长虹佳华', '四川长虹佳华信息产品有限责任公司', '佳华'] },
+  { distributorId: 'DIST002', company: '艾诺志兴', supplier: '天津汇一', aliases: ['天津汇一', '天津汇一科技有限公司', '汇一'] }
+];
+const groups = ['笔记本', '台机', '手机', '平板'];
+const cents = value => Math.round(Number(value) * 100);
+const localDate = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format();
+const iso = (year, month, day) => new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
+const select = (sql, replacements) => sequelize.query(sql, { replacements, type: QueryTypes.SELECT });
+
+function monthRanges(value, today) {
+  const month = value || today.slice(0, 7);
+  if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month) || month > today.slice(0, 7)) {
+    throw Object.assign(new Error('请选择有效统计月份'), { status: 400 });
+  }
+  const [year, number] = month.split('-').map(Number);
+  const elapsed = month === today.slice(0, 7) ? Number(today.slice(-2)) : Infinity;
+  const range = (y, m) => ({ startDate: iso(y, m, 1), endDate: iso(y, m, Math.min(elapsed, Number(iso(y, m + 1, 0).slice(-2)))) });
+  return { current: range(year, number), previous: range(year, number - 1), yoy: range(year - 1, number) };
+}
+
+function quarterRange(value, today) {
+  const current = `${today.slice(0, 4)}-Q${Math.ceil(Number(today.slice(5, 7)) / 3)}`;
+  const quarter = value || current;
+  if (!/^20\d\d-Q[1-4]$/.test(quarter) || quarter > current) throw Object.assign(new Error('请选择有效季度'), { status: 400 });
+  const year = Number(quarter.slice(0, 4));
+  const month = Number(quarter.slice(-1)) * 3 - 2;
+  return { quarter, startDate: iso(year, month, 1), endExclusive: iso(year, month + 3, 1), endDate: iso(year, month + 3, 0) };
+}
+
+const comparison = (current, base) => current == null || base == null ? { difference: null, rate: null } : {
+  difference: (cents(current) - cents(base)) / 100,
+  rate: base > 0 ? Number(((current - base) * 100 / base).toFixed(2)) : null
+};
+
+async function eventAllocations(events, categoryByProduct) {
+  const ids = [...new Set(events.flatMap(event => (event.detailItems || []).map(item => item.itemId)).filter(Boolean))];
+  const saleIds = events.filter(e => e.entryType === 'sale' && !e.closed).map(e => e.orderId).filter(Boolean);
+  const returns = events.filter(e => e.entryType === 'return' && !e.closed).map(e => e.eventKey.slice(7));
+  const [items, sales, adjustments] = await Promise.all([
+    ids.length ? OrderItem.findAll({ where: { item_id: { [Op.in]: ids } }, attributes: ['item_id', 'product_id'], raw: true }) : [],
+    saleIds.length ? select(`SELECT h.SOURCE_ORDER_ID AS id, i.PRODUCT_ID AS productId, i.GROSS_PROFIT_AMOUNT AS amount
+      FROM T_PRODUCT_SETTLEMENT_ORDER h JOIN T_PRODUCT_SETTLEMENT_ITEM i ON i.SETTLEMENT_ID = h.SETTLEMENT_ID
+      WHERE h.STATUS = 'posted' AND h.SOURCE_ORDER_ID IN (:ids)`, { ids: saleIds }) : [],
+    returns.length ? select(`SELECT h.SOURCE_RETURN_ID AS id, i.PRODUCT_ID AS productId, i.GROSS_PROFIT_AMOUNT AS amount
+      FROM T_PRODUCT_SETTLEMENT_ADJUSTMENT h JOIN T_PRODUCT_SETTLEMENT_ADJUSTMENT_ITEM i ON i.ADJUSTMENT_ID = h.ADJUSTMENT_ID
+      WHERE h.STATUS = 'posted' AND h.SOURCE_RETURN_ID IN (:ids)`, { ids: returns }) : []
+  ]);
+  const productByItem = new Map(items.map(item => [String(item.item_id), item.product_id]));
+  const index = new Map();
+  for (const [type, rows] of [['sale', sales], ['return', adjustments]]) {
+    for (const row of rows) {
+      const key = `${type}:${row.id}`;
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push({ path: categoryByProduct.get(row.productId) || '', amount: cents(row.amount) });
+    }
+  }
+  return events.flatMap(event => {
+    const detail = event.detailItems || [];
+    const paths = [...new Set(detail.map(item => categoryByProduct.get(productByItem.get(String(item.itemId))) || ''))];
+    const mapped = event.productId ? categoryByProduct.get(event.productId) : paths.length === 1 ? paths[0] : '';
+    const value = event.productGrossProfit;
+    if (value == null) return [{ path: mapped || '', amount: null }];
+    const split = index.get(event.eventKey) || [];
+    if (mapped || !split.length) return [{ path: mapped || '', amount: cents(value) }];
+    const remainder = cents(value) - split.reduce((sum, row) => sum + row.amount, 0);
+    return remainder ? [...split, { path: '', amount: remainder }] : split;
+  });
+}
+
+function distribution(allocations, path) {
+  const result = new Map();
+  for (const row of allocations) {
+    if (row.amount === 0 || (path && row.path !== path && !row.path.startsWith(`${path}/`))) continue;
+    const suffix = path ? row.path.slice(path.length).replace(/^\//, '') : row.path;
+    const name = suffix.split('/')[0] || (path ? '本级商品' : '未归类');
+    const childPath = suffix ? [path, name].filter(Boolean).join('/') : null;
+    const key = JSON.stringify([name, childPath]);
+    const cell = result.get(key) || { name, path: childPath, hasChildren: false, knownCents: 0, pendingCount: 0 };
+    cell.hasChildren ||= suffix.includes('/');
+    if (row.amount === null) cell.pendingCount++;
+    else cell.knownCents += row.amount;
+    result.set(key, cell);
+  }
+  return [...result.values()].map(({ knownCents, ...row }) => ({ ...row, knownAmount: knownCents / 100,
+    amount: row.pendingCount ? null : knownCents / 100 })).sort((a, b) => b.knownAmount - a.knownAmount);
+}
+
+async function categoryIndex() {
+  const categories = await ProductCategory.findAll({ raw: true });
+  return buildFinanceCategoryIndex(categories.map(row => ({ categoryId: row.category_id, parentId: row.parent_id,
+    name: row.name, level: row.level, sortOrder: row.sort_order, status: row.status })));
+}
+
+async function profit(ctx) {
+  const ranges = monthRanges(String(ctx.query.month || ''), localDate());
+  const filters = await resolveFilters({ ...ctx, state: ctx.state, query: { ...ranges.current, storeId: ctx.query.storeId, regionId: ctx.query.regionId } });
+  const [current, previous, yoy, index] = await Promise.all([
+    queryFinancialProfit({ ...ranges.current, storeIds: filters.storeIds }),
+    queryFinancialProfit({ ...ranges.previous, storeIds: filters.storeIds }),
+    queryFinancialProfit({ ...ranges.yoy, storeIds: filters.storeIds }), categoryIndex()
+  ]);
+  const path = String(ctx.query.categoryPath || '');
+  if (path && !index.byPath.has(path)) ctx.throw(400, '商品分类不存在');
+  const products = await Product.findAll({ attributes: ['product_id', 'category_id'], raw: true });
+  const categoryByProduct = new Map(products.map(p => [p.product_id, index.byId.get(String(p.category_id))?.path || '']));
+  const amounts = Object.fromEntries(Object.entries({ current, previous, yoy }).map(([key, report]) => [key, {
+    ...ranges[key], amount: report.summary.productGrossProfit, knownAmount: report.summary.knownProductGrossProfit,
+    pendingCount: report.profitDetails.filter(event => event.productGrossProfit === null).length
+  }]));
+  const days = new Map();
+  for (const event of current.profitDetails) {
+    if (!days.has(event.businessDate)) days.set(event.businessDate, []);
+    days.get(event.businessDate).push(event);
+  }
+  ctx.body = { code: 0, data: { month: ranges.current.startDate.slice(0, 7), amounts, path,
+    yoy: comparison(amounts.current.amount, amounts.yoy.amount), mom: comparison(amounts.current.amount, amounts.previous.amount),
+    trend: [...days].sort(([a], [b]) => a.localeCompare(b)).map(([date, events]) => ({ date, amount: summarize(events).productGrossProfit })),
+    categories: distribution(await eventAllocations(current.profitDetails, categoryByProduct), path) } };
+}
+
+module.exports = { profit, monthRanges, quarterRange, distribution, comparison, categoryIndex, groups, pairs, select, localDate, cents };
