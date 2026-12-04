@@ -82,7 +82,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as echarts from 'echarts'
 import api from '../api'
 
-const prefix = '/report/product-category-operations'
 const metrics = [{ key: 'current', label: '本期产品端毛利' }, { key: 'yoy', label: '去年同期', compare: 'yoy' }, { key: 'previous', label: '上月同期', compare: 'mom' }]
 const month = ref('')
 const year = ref('')
@@ -110,8 +109,8 @@ let profitRequest = 0
 let pickupRequest = 0
 let detailRequest = 0
 
-async function get(path, params) {
-  const result = await api.get(`${prefix}/${path}`, { params })
+async function readReport(request) {
+  const result = await request
   if (result.code !== 0) throw new Error(result.message || '数据查询失败')
   return result.data
 }
@@ -127,7 +126,7 @@ async function loadProfit(path = '') {
   profitLoading.value = true
   profitError.value = ''
   try {
-    const report = await get('profit', { month: month.value, categoryPath: path })
+    const report = await readReport(api.getProductCategoryProfit({ month: month.value, categoryPath: path }))
     if (request !== profitRequest) return
     profit.value = report
     month.value = report.month
@@ -151,7 +150,7 @@ async function loadPickup() {
   pickupLoading.value = true
   pickupError.value = ''
   try {
-    const report = await get('pickup', { quarter: year.value && quarter.value ? `${year.value}-Q${quarter.value}` : undefined })
+    const report = await readReport(api.getServiceProviderPickup({ quarter: year.value && quarter.value ? `${year.value}-Q${quarter.value}` : undefined }))
     if (request !== pickupRequest) return
     pickup.value = report
     year.value = report.quarter.slice(0, 4)
@@ -173,7 +172,7 @@ async function loadDetails(page) {
   detailLoading.value = true
   detailError.value = ''
   try {
-    const report = await get('pickup', { ...detailParams, page })
+    const report = await readReport(api.getServiceProviderPickup({ ...detailParams, page }))
     if (request !== detailRequest) return
     detail.value = report
     detailError.value = report.issue || ''

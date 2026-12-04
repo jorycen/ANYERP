@@ -80,7 +80,7 @@ async function load(next) {
   loading.value = true
   error.value = ''
   try {
-    const result = await api.get('/inventory/secondary-quotes/comparison', { params: { keyword: keyword.value, page: next } })
+    const result = await api.getSecondaryQuoteComparison({ keyword: keyword.value, page: next })
     if (result.code !== 0) throw new Error(result.message || '比价查询失败')
     rows.value = result.data.rows
     page.value = result.data.page
@@ -105,7 +105,7 @@ async function loadHistory(next) {
   historyLoading.value = true
   historyError.value = ''
   try {
-    const result = await api.get('/inventory/secondary-quotes/history', { params: { pnId, page: next } })
+    const result = await api.getSecondaryQuoteHistory({ pnId, page: next })
     if (result.code !== 0) throw new Error(result.message || '历史报价查询失败')
     if (historyProduct.value?.pn_id === pnId) {
       historyRows.value = result.data.rows

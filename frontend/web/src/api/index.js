@@ -251,6 +251,10 @@ function exportExcel(url, params, fallbackFileName) {
 }
 
 export default {
+  getProductCategoryProfit: params => api.get('/report/product-category-operations/profit', { params }),
+  getServiceProviderPickup: params => api.get('/report/product-category-operations/pickup', { params }),
+  getSecondaryQuoteComparison: params => api.get('/inventory/secondary-quotes/comparison', { params }),
+  getSecondaryQuoteHistory: params => api.get('/inventory/secondary-quotes/history', { params }),
   getExpenseDeductionOptions: storeId => api.get('/finance/expense/profit-deduction-options',{params:{storeId}}),
   previewExpenseItems: data => api.post('/finance/expense/items-preview', data),
   previewExpenseDeduction: data => api.post('/finance/expense/profit-deduction-preview',data),
