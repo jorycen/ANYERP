@@ -2792,7 +2792,10 @@ const handleSupplierFileChange = async (event) => {
   supplierImporting.value = true
   try {
     const res = await api.importSupplierInventory(file, supplierImportVendor.value)
-    ElMessage.success(res.message || `${supplierImportVendor.value === 'changhong' ? '佳华' : '汇一'}库存导入成功`)
+    const message = res.message || `${supplierImportVendor.value === 'changhong' ? '佳华' : '汇一'}库存导入成功`
+    if (res.data?.quoteCount === 0) ElMessage.warning(`${message}，本次未读取到可用报价`)
+    else if (res.data?.quoteConflictCount) ElMessage.warning(`${message}，更新报价 ${res.data.quoteCount} 条，价格冲突 ${res.data.quoteConflictCount} 条`)
+    else ElMessage.success(res.data?.quoteCount ? `${message}，更新报价 ${res.data.quoteCount} 条` : message)
     await loadSummary()
   } catch (err) {
     ElMessage.error(err.response?.data?.message || err.message || '服务商库存导入失败')

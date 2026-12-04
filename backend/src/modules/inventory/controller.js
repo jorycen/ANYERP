@@ -1742,7 +1742,9 @@ async function importSupplierInventory(ctx) {
     records: parsed.records
   });
   ctx.body = { code: 0, message: `${SUPPLIER_INVENTORY_VENDORS[vendor]}库存导入成功`, data: {
-    vendor, vendorName: SUPPLIER_INVENTORY_VENDORS[vendor], count, ignoredSheets: parsed.ignoredSheets
+    vendor, vendorName: SUPPLIER_INVENTORY_VENDORS[vendor], count, ignoredSheets: parsed.ignoredSheets,
+    quoteCount: parsed.records.filter(record => record.price != null && !record.priceConflict).length,
+    quoteConflictCount: parsed.records.filter(record => record.priceConflict).length
   } };
 }
 

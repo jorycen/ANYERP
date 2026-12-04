@@ -303,6 +303,10 @@
 
         <!-- ========== Tab 3: 价格管理 ========== -->
         <el-tab-pane v-if="!productApprovalOnly" label="价格管理" name="price">
+          <el-button v-if="currentRoleCodes.includes('admin') && (currentUserInfo.distributorId || currentUserInfo.distributor_id)" @click="showQuoteComparison = true">商品比价</el-button>
+          <el-dialog v-model="showQuoteComparison" title="商品比价" width="min(1260px, 96vw)" destroy-on-close>
+            <QuoteComparison v-if="showQuoteComparison" />
+          </el-dialog>
           <el-alert
             title="产品定价用于订单毛利的商品成本；零售价作为销售开单默认价格；最低销售价仅作为经营参考。"
             type="info"
@@ -856,6 +860,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowRight, Folder, Plus, Upload } from '@element-plus/icons-vue'
 import * as XLSX from 'xlsx'
 import api from '../api'
+import QuoteComparison from '../components/QuoteComparison.vue'
+
+const showQuoteComparison = ref(false)
 import InventoryPricingManager from '../components/InventoryPricingManager.vue'
 import InventoryFoundationManager from '../components/InventoryFoundationManager.vue'
 import { saveDraft, loadDraft, clearDraft, cloneDraft } from '../utils/draft'

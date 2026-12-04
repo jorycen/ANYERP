@@ -29,6 +29,8 @@ test('佳华跨报价表汇总，保留文字库存', () => {
   assert.equal(parsed.records.length, 1);
   assert.equal(parsed.records[0].quantity, 6);
   assert.equal(parsed.records[0].text, '少量');
+  assert.equal(parsed.records[0].price, 100);
+  assert.equal(parsed.records[0].priceType, '含税单价');
 });
 
 test('汇一识别双行表头并汇总四个库存列', () => {
@@ -40,4 +42,17 @@ test('汇一识别双行表头并汇总四个库存列', () => {
   const parsed = parseSupplierWorkbook(buffer, 'tianjin');
   assert.equal(parsed.records[0].pn, '83DA0000CD');
   assert.equal(parsed.records[0].quantity, 14);
+  assert.equal(parsed.records[0].price, 3999);
+  assert.equal(parsed.records[0].priceType, '代理价');
+});
+
+test('汇一优先读取促销价并保留代理价', () => {
+  const { records } = parseSupplierWorkbook(workbookBuffer({ 产品: [
+    ['系统编码', '配置', '代理价', '促销价', '库存', '', '', ''],
+    ['', '', '', '', '成都SEC', '成都诚义', '重庆诚义', '重庆SEC'],
+    ['83DA0000CD', '产品A', 3999, 3799, 2, 3, 4, 5]
+  ] }), 'tianjin');
+  assert.equal(records[0].price, 3799);
+  assert.equal(records[0].agent, 3999);
+  assert.equal(records[0].priceType, '促销价');
 });

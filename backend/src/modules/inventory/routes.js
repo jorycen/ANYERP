@@ -19,11 +19,21 @@ const rewardConfig = require('./rewardConfig');
 const batchMaintenance = require('./batchMaintenance');
 const { listProductFlow } = require('./productFlow');
 const thresholdConfig = require('./thresholdConfig');
+const quotes = require('./secondaryQuotes');
+const { compare, history } = require('./quoteComparison');
 
 const router = new Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 router.get('/list', getList);
+router.get('/secondary-quotes/vendors', quotes.vendors);
+router.post('/secondary-quotes/vendors', quotes.createVendor);
+router.post('/secondary-quotes', quotes.save);
+router.get('/secondary-quotes/pending', quotes.pending);
+router.get('/secondary-quotes/candidates', quotes.candidates);
+router.put('/secondary-quotes/:id/confirm', quotes.confirm);
+router.get('/secondary-quotes/comparison', compare);
+router.get('/secondary-quotes/history', history);
 router.get('/threshold-config', thresholdConfig.list);
 router.post('/threshold-config', requireRole('admin', 'boss'), thresholdConfig.save);
 router.get('/list/export', exportList);
