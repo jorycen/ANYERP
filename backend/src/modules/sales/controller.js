@@ -2902,6 +2902,99 @@ function canEditSalesDraft(user, order) {
   return privileged || String(user?.staffId || '') === String(order.create_staff_id || '') || String(user?.name || '') === String(order.create_user || '');
 }
 
+async function orderStoreChangeContext(ctx, transaction) {
+  const user = ctx.state.user;
+  if (isMallReportViewer(getUserRoles(user))) ctx.throw(403, '当前账号不能修改订单');
+  const order = await Order.findOne({ where: { order_id: ctx.params.orderId, is_deleted: 0 },
+    ...(transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {}) });
+  if (!order) ctx.throw(404, '订单不存在');
+  await assertSalesOrderVisible(order, user);
+  const canManage = getUserRoles(user).some(role => ['boss', 'admin', 'manager', 'store_manager', 'store_admin'].includes(role));
+  if (!isSalesOrderCreator(order, user) && !canManage) ctx.throw(403, '无权修改该订单的门店');
+  if (order.order_status !== '未归档' || order.archive_time) ctx.throw(409, '只有未归档订单可以切换门店');
+  const source = await Store.findOne({ where: { store_id: order.store_id, status: 1, is_deleted: 0 }, transaction });
+  if (!source?.distributor_id || !canAccessDistributor(user, source.distributor_id)) ctx.throw(403, '无权操作该订单归属门店');
+  const storeIds = await resolveSalesOrderStoreIds(user);
+  const where = { distributor_id: source.distributor_id, status: 1, is_deleted: 0,
+    store_id: { [Op.ne]: source.store_id, ...(storeIds.includes('*') ? {} : { [Op.in]: storeIds }) } };
+  return { order, source, where };
+}
+
+async function listOrderStoreChanges(ctx) {
+  const { source, where } = await orderStoreChangeContext(ctx);
+  const rows = await Store.findAll({ where, attributes: ['store_id', 'name'], order: [['name', 'ASC']], raw: true });
+  ctx.body = { code: 0, data: { current: { storeId: source.store_id, name: source.name },
+    stores: rows.map(row => ({ storeId: row.store_id, name: row.name })) } };
+}
+
+async function checkOrderStorePayment(ctx, payment, from, to, transaction) {
+  const { PaymentMethodStore } = require('../../models');
+  if (payment.deposit_id || isDepositPayment({ method: payment.payment_method })) ctx.throw(409, '订单关联定金，请先处理定金绑定');
+  if (payment.coupon_snapshot) ctx.throw(409, '订单已绑定优惠券，请先处理优惠券再切换门店');
+  const name = String(payment.payment_method || '').replace(/-(客户实收|政策补贴应收)$/, '');
+  const method = await PaymentMethod.findOne({ where: { name, status: 1 }, transaction });
+  if (!method) ctx.throw(409, `请先核对收款方式「${name}」`);
+  const rows = await PaymentMethodStore.findAll({ where: { method_id: method.method_id, store_id: [from, to] }, raw: true, transaction });
+  const config = storeId => rows.find(row => row.store_id === storeId);
+  const old = config(from);
+  const next = config(to);
+  const global = Number(method.is_global) === 1;
+  const terms = row => JSON.stringify([row?.settlement_account_id || method.settlement_account_id || null,
+    row?.receivable_settlement_account_id || method.receivable_settlement_account_id || null,
+    Number(row?.tax_rate_override ?? method.default_tax_rate ?? 0)]);
+  if ((!global && (!old || !next)) || terms(old) !== terms(next)) ctx.throw(409, `「${name}」的收款账户或税率不同，请先处理收款记录`);
+}
+
+async function changeOrderStore(ctx) {
+  const targetId = String(ctx.request.body?.storeId || '').trim();
+  const expectedStoreId = String(ctx.request.body?.expectedStoreId || '').trim();
+  if (!targetId || !expectedStoreId) ctx.throw(400, '请选择目标门店');
+  const result = await sequelize.transaction(async transaction => {
+    const { order, source, where } = await orderStoreChangeContext(ctx, transaction);
+    if (order.store_id !== expectedStoreId) ctx.throw(409, '订单门店已变化，请刷新后重试');
+    const target = await Store.findOne({ where: { ...where, [Op.and]: [{ store_id: targetId }] }, transaction });
+    if (!target) ctx.throw(403, '目标门店不在本订单的可切换范围');
+    if (order.mall_report_status === 'reported') ctx.throw(409, '订单已上报商场，请先处理上报记录');
+    if (Number(order.inventory_reserved)) ctx.throw(409, '订单已占用库存，请先解除库存占用');
+    if (Number(order.deposit_deduction_total) > 0 || selectedResourcesFromJson(order.deposit_items).length) {
+      ctx.throw(409, '订单关联定金，请先处理定金绑定');
+    }
+    const { DepositRedemption, InventoryResourceRight } = require('../../models');
+    const whereOrder = { order_id: order.order_id };
+    const [items, payments, deposit, right] = await Promise.all([
+      OrderItem.findAll({ where: whereOrder, raw: true, transaction }),
+      OrderPayment.findAll({ where: whereOrder, raw: true, transaction }),
+      DepositRedemption.findOne({ where: { ...whereOrder, status: 'active' }, transaction }),
+      InventoryResourceRight.findOne({ where: { locked_source_type: 'SALE_ORDER', locked_source_id: order.order_id }, transaction })
+    ]);
+    if (deposit || right) ctx.throw(409, '订单已绑定定金或资源，请先处理绑定');
+    if (items.some(item => item.sn_id || item.sn_code)) ctx.throw(409, '订单已选 SN，请先清除序列号再切换门店');
+    const auxiliary = selectedResourcesFromJson(order.auxiliary_sales_list);
+    if (auxiliary.some(person => (person.storeId || person.store_id) && String(person.storeId || person.store_id) !== targetId)) {
+      ctx.throw(409, '订单含其他门店的协销人员，请先核对协销归属');
+    }
+    const staffIds = [...new Set([order.create_staff_id, order.operator_staff_id,
+      ...auxiliary.map(person => person.staffId || person.staff_id)].filter(Boolean).map(String))];
+    const { resolveStaffDistributorIds } = require('../../utils/distributorScope');
+    for (const staffId of staffIds) {
+      const staff = await Staff.findOne({ where: { staff_id: staffId, status: 1, is_deleted: 0 }, raw: true, transaction });
+      if (!staff || !(await resolveStaffDistributorIds(staff)).includes(String(target.distributor_id))) {
+        ctx.throw(409, '订单有销售人员无法归属目标门店经销商，请先核对人员归属');
+      }
+    }
+    const snapshot = await OrderGrossProfit.findOne({ where: whereOrder, transaction });
+    if (snapshot?.snapshot_status === 'final') ctx.throw(409, '订单已有最终毛利快照，无法切换门店');
+    for (const payment of payments) await checkOrderStorePayment(ctx, payment, source.store_id, target.store_id, transaction);
+    await order.update({ store_id: target.store_id, update_time: new Date() }, { transaction });
+    if (snapshot) await calculateAndSaveOrderGrossProfit(order.order_id, { transaction, force: true, final: false, calculatedBy: ctx.state.user.name || 'system' });
+    await recordBusinessAction({ businessType: 'sales_order', businessId: order.order_id, businessNo: order.order_no,
+      action: 'change_store', user: ctx.state.user, fromStatus: order.order_status, toStatus: order.order_status,
+      detail: { fromStoreId: source.store_id, toStoreId: target.store_id, fromStoreName: source.name, toStoreName: target.name }, transaction });
+    return { storeId: target.store_id, name: target.name };
+  });
+  ctx.body = { code: 0, data: result, message: '订单门店已切换' };
+}
+
 async function saveSalesDraft(ctx) {
   ctx.request.body = { ...(ctx.request.body || {}), saveDraft: true };
   return create(ctx);
@@ -3511,6 +3604,7 @@ async function update(ctx) {
 
   const nextStatus = data.order_status || data.status;
   const previousStatus = order.order_status;
+  const originalStoreId = order.store_id;
   if (isCancelStatus(nextStatus) && !isCancelStatus(previousStatus) && !isVoidableSalesOrder(previousStatus)) {
     if (String(previousStatus || '').trim() === 'draft') ctx.throw(400, '当前订单是草稿，请通过删除草稿处理');
     if (isArchiveStatus(previousStatus)) ctx.throw(400, '已归档订单请使用退单流程');
@@ -3529,6 +3623,7 @@ async function update(ctx) {
     const hasItemsPayload = hasOrderItemsPayload(data);
     await order.reload({ transaction, lock: transaction.LOCK.UPDATE });
     if (Number(order.is_deleted) === 1) ctx.throw(404, '销售订单不存在');
+    if (order.store_id !== originalStoreId) ctx.throw(409, '订单门店已变化，请刷新后重试');
     saveToken = await saveContract.begin(saveModels, order, ctx.request.body || {}, ctx.state.user, transaction);
     if (saveToken?.replay) { savedResponse = saveToken.replay; replayed = true; return; }
     if (isSalesApprovalPendingStatus(order.order_status)) ctx.throw(400, '待审批订单不能直接修改，请先审批或拒绝');
@@ -6329,6 +6424,8 @@ async function validateAndDeductInventoryForArchive(order, transaction = null, {
 }
 
 module.exports = {
+  listOrderStoreChanges,
+  changeOrderStore,
   previewCouponReturn,
   previewCouponPayments,
   list,

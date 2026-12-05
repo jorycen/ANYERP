@@ -61,15 +61,6 @@
             <el-table-column prop="product_name" label="商品名称" min-width="140" />
             <el-table-column prop="spec" label="产品配置" width="130" />
             <el-table-column prop="pn_code" label="PN" width="140" />
-            <el-table-column label="门店销量（近7天 / 近30天）" min-width="220">
-              <template #default="{ row }">
-                <div v-for="store in row.store_sales" :key="store.store_id" class="breakdown-item">
-                  <span>{{ store.store_name || store.store_id }}</span>
-                  <span>{{ store.sales_7_qty }} / {{ store.sales_30_qty }}</span>
-                </div>
-                <span v-if="!row.store_sales?.length" class="summary-metric-secondary">暂无销量</span>
-              </template>
-            </el-table-column>
             <el-table-column v-if="summaryQuery.modelFilter === 'highMargin7'" label="近7天机型指标" width="150">
               <template #default="{ row }">
                   <div>平均毛利：¥{{ Number(row.avg_gross_profit_7 || 0).toFixed(2) }}</div>
@@ -214,6 +205,15 @@
             </el-table-column>
             <el-table-column prop="changhong_inventory" label="佳华库存" width="95" />
             <el-table-column prop="tianjin_inventory" label="汇一库存" width="95" />
+            <el-table-column label="门店销量（近7天 / 近30天）" min-width="220">
+              <template #default="{ row }">
+                <div v-for="store in row.store_sales" :key="store.store_id" class="breakdown-item">
+                  <span>{{ store.store_name || store.store_id }}</span>
+                  <span>{{ store.sales_7_qty }} / {{ store.sales_30_qty }}</span>
+                </div>
+                <span v-if="!row.store_sales?.length" class="summary-metric-secondary">暂无销量</span>
+              </template>
+            </el-table-column>
           </el-table>
 
           <div v-if="summaryHasSearched && isSummaryQuickModelFilter" class="summary-continue-query">
