@@ -2902,10 +2902,10 @@ function canEditSalesDraft(user, order) {
   return privileged || String(user?.staffId || '') === String(order.create_staff_id || '') || String(user?.name || '') === String(order.create_user || '');
 }
 
-async function orderStoreChangeContext(ctx, transaction) {
+async function orderStoreChangeContext(ctx, transaction, orderId = ctx.params.orderId) {
   const user = ctx.state.user;
   if (isMallReportViewer(getUserRoles(user))) ctx.throw(403, '当前账号不能修改订单');
-  const order = await Order.findOne({ where: { order_id: ctx.params.orderId, is_deleted: 0 },
+  const order = await Order.findOne({ where: { order_id: orderId, is_deleted: 0 },
     ...(transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {}) });
   if (!order) ctx.throw(404, '订单不存在');
   await assertSalesOrderVisible(order, user);
@@ -2920,8 +2920,8 @@ async function orderStoreChangeContext(ctx, transaction) {
   return { order, source, where };
 }
 
-async function listOrderStoreChanges(ctx) {
-  const { source, where } = await orderStoreChangeContext(ctx);
+async function listOrderStoreChanges(ctx, orderId = ctx.params.orderId) {
+  const { source, where } = await orderStoreChangeContext(ctx, null, orderId);
   const rows = await Store.findAll({ where, attributes: ['store_id', 'name'], order: [['name', 'ASC']], raw: true });
   ctx.body = { code: 0, data: { current: { storeId: source.store_id, name: source.name },
     stores: rows.map(row => ({ storeId: row.store_id, name: row.name })) } };

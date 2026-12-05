@@ -143,7 +143,7 @@ router.delete('/draft/:orderId', enforceOrderStoreOwnership, deleteSalesDraft);
 router.put('/order-items', enforceStoreOwnership, updateOrderItems);
 router.post('/order-items', enforceStoreOwnership, updateOrderItems);
 router.get('/:orderId/gross-profit', getGrossProfit);
-router.get('/:orderId/store-options', listOrderStoreChanges);
+router.get('/:orderId/store-options', ctx => listOrderStoreChanges(ctx));
 router.put('/:orderId/store', changeOrderStore);
 router.put('/:orderId/supplements', enforceStoreOwnership, updateSupplements);
 router.get('/:orderId', detail);

@@ -100,10 +100,15 @@ async function getAllStores(ctx) {
 }
 
 /**
- * 新建销售订单门店选项：返回账号已配置经销商权限下的全部有效门店。
+ * 销售订单门店选项：新建使用账号范围，现有订单额外校验订单状态、编辑权限和同经销商范围。
  * 不接受前端传入的单一经销商作为范围来源，避免多经销商权限账号被旧缓存截断。
  */
 async function getOrderStoreOptions(ctx) {
+  if (ctx.query?.orderId !== undefined) {
+    const orderId = String(ctx.query.orderId || '').trim();
+    if (!orderId || orderId.length > 32) ctx.throw(400, '销售订单 ID 无效');
+    return require('../sales/controller').listOrderStoreChanges(ctx, orderId);
+  }
   const user = ctx.state.user || {};
   const storeIds = await resolveOrderStoreIds(user);
   const where = { is_deleted: 0, status: 1 };

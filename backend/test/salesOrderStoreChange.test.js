@@ -39,6 +39,29 @@ test('未归档订单切换门店并保存审计', async t => {
   assert.equal(ctx.body.data.storeId, 'B');
 });
 
+test('开单和订单详情共用选项接口，已有订单额外限制同经销商', async t => {
+  const { getOrderStoreOptions } = require('../src/modules/store/controller');
+  const source = { store_id: 'A', name: '原店', distributor_id: 'D' };
+  const target = { store_id: 'B', name: '目标店', distributor_id: 'D' };
+  t.mock.method(models.Order, 'findOne', async ({ where }) => {
+    assert.equal(where.order_id, 'ORDER');
+    return { Store: source, store_id: 'A', order_status: '未归档' };
+  });
+  t.mock.method(models.Store, 'findOne', async () => source);
+  t.mock.method(models.Store, 'findAll', async ({ where }) => {
+    if (!where.distributor_id) return [{ ...target, toJSON: () => target }];
+    assert.equal(where.distributor_id, 'D');
+    assert.equal(where.store_id[Op.ne], 'A');
+    return [target];
+  });
+  const ctx = { query: {}, state: { user: { roles: ['boss'], staffId: 1 } } };
+  await getOrderStoreOptions(ctx);
+  assert.equal(ctx.body.data[0].store_id, 'B');
+  ctx.query.orderId = 'ORDER';
+  await getOrderStoreOptions(ctx);
+  assert.deepEqual(ctx.body.data, { current: { storeId: 'A', name: '原店' }, stores: [{ storeId: 'B', name: '目标店' }] });
+});
+
 for (const [description, state, status] of [['目标门店不允许', { targetAllowed: false }, 403], ['已占库存', { reserved: true }, 409], ['已绑定 SN', { sn: true }, 409]]) {
   test(`${description}时拦截换店`, async t => {
     const { ctx, result } = setup(t, state);
