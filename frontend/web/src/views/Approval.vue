@@ -415,6 +415,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
 import PurchaseApprovalEditor from '../components/PurchaseApprovalEditor.vue'
 import ResourceRewardProof from '../components/ResourceRewardProof.vue'
+import { confirmNegativeProfitBearer } from '../utils/negativeProfitBearer'
 import { purchaseApprovalForm } from '../utils/purchaseApproval'
 
 const activeTab = ref('tasks')
@@ -900,7 +901,7 @@ const detailFieldLabels = { recipient_display: '\u6536\u6b3e\u4fe1\u606f',
   freight_platform_name: '配送平台', freight_amount: '采购运费',
   invoice_type: '发票类型', product_type: '货型', reason: '申请原因', return_reason: '退单缘由', remark: '备注',
   amount: '金额', total_amount: '申请金额', actual_total: '实际金额', current_actual_total: '当前实际金额',
-  refund_amount: '退款金额', change_amount: '套回金额', signed_amount: '调整金额', base_gross_profit: '调整前毛利',
+  refund_amount: '退款金额', change_amount: '套回金额', signed_amount: '调整金额', base_gross_profit: '调整前毛利', negative_profit_bearer_label: '负毛利承担',
   gross_profit_amount: '毛利金额', adjustment_type: '调整方向', status: '业务状态', approval_status: '审批状态',
   approval_stage: '审批阶段', review_comment: '审批意见', reviewer_name: '审批人', review_time: '审批时间',
   attachment_url: '附件地址', source_type: '来源类型', source_no: '来源单号'
@@ -1383,7 +1384,9 @@ async function openSales(row) {
   detailVisible.value = true
   try {
     const order = responseData(await api.getSalesDetail(row.order_id)) || row
-    if (serial === detailRequestSerial) currentInstance.value = { ...currentInstance.value, moduleData: row, originalData: order, originalTitle: '销售订单', detailLoading: false }
+    const bearer = order.negative_profit_bearer
+    const moduleData = bearer ? { ...row, negative_profit_bearer_label: `${bearer.label} · ${formatProfit(bearer.amount)}${bearer.reason ? ` · ${bearer.reason}` : ''}` } : row
+    if (serial === detailRequestSerial) currentInstance.value = { ...currentInstance.value, moduleData, originalData: order, originalTitle: '销售订单', detailLoading: false }
   } catch (error) {
     if (serial === detailRequestSerial) currentInstance.value = { ...currentInstance.value, detailLoading: false }
   }
@@ -1424,20 +1427,20 @@ async function reviewFromDetail(action) {
 async function reviewSales(row, action) {
   const stage = salesApprovalStage(row)
   let comment = ''
+  let businessData
   if (action === 'reject') {
     const result = await ElMessageBox.prompt('请输入拒绝原因', '拒绝负毛利审批', { inputType: 'textarea' }).catch(() => null)
     if (!result) return
     comment = result.value
-  } else if (!(await ElMessageBox.confirm(
-    stage === 'store' ? '确认通过店长初审？通过后将进入经销商总权限复审。' : '确认通过经销商总权限复审？通过后订单将自动归档。',
-    '审批确认',
-    { type: 'warning' }
-  ).catch(() => false))) return
+  } else {
+    businessData = await confirmNegativeProfitBearer().catch(() => null)
+    if (!businessData) return
+  }
   try {
-    if (action === 'approve') await api.approveOrder(row.order_id)
-    else await api.rejectOrder(row.order_id, { reason: comment })
+    const result = action === 'approve' ? await api.approveOrder(row.order_id, businessData) : null
+    if (action !== 'approve') await api.rejectOrder(row.order_id, { reason: comment })
     ElMessage.success(action === 'approve'
-      ? (stage === 'store' ? '店长初审通过，已进入经销商总权限复审' : '经销商总权限复审通过，订单已自动归档')
+      ? (result?.message || '本次审批已记录')
       : `${stage === 'store' ? '店长初审' : '经销商总权限复审'}已拒绝，订单已退回未归档`)
     await reload()
   } catch (error) {
@@ -1445,6 +1448,7 @@ async function reviewSales(row, action) {
   }
 }
 async function reviewModule(row, action) {
+  if (row.moduleType === 'sales_order_negative_gross_profit') return reviewSales(row.moduleRow, action)
   if (row.manualPath) { await router.push(row.manualPath); return }
   const isPurchaseRequest = ['purchase', 'purchase_request'].includes(row.moduleType)
   let rebateAmount = null

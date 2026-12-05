@@ -3151,6 +3151,7 @@ async function detail(ctx) {
   }
 
   result.action_logs = await listBusinessActions('sales_order', order.order_id);
+  result.negative_profit_bearer = result.action_logs.find(log => log.action === 'approved_and_archived' && log.detail?.negativeProfitBearer)?.detail.negativeProfitBearer || null;
 
   ctx.body = result;
 }
@@ -3322,6 +3323,8 @@ async function approve(ctx) {
       );
       return;
     }
+    const { readBearer, freezeBearer } = require('./negativeProfitBearer');
+    const bearer = readBearer(ctx.request.body?.negativeProfitBearer);
     await archiveSalesOrderEffects(lockedOrder, transaction, {
       inventoryAlreadyReserved: Number(lockedOrder.inventory_reserved || 0) === 1
     });
@@ -3335,23 +3338,19 @@ async function approve(ctx) {
       remark: (lockedOrder.remark || '') + '\n经销商总权限审批通过，已归档',
       update_time: approveTime
     }, { transaction });
-    await recordBusinessAction({
-      businessType: 'sales_order',
-      businessId: lockedOrder.order_id,
-      businessNo: lockedOrder.order_no,
-      action: 'approved_and_archived',
-      fromStatus: previousStatus,
-      toStatus: '已归档',
-      user,
-      comment: '经销商总权限审批通过',
-      transaction
-    });
     await require('../customerOps/service').snapshotOrder(lockedOrder, transaction);
-    await calculateAndSaveOrderGrossProfit(lockedOrder.order_id, {
+    const snapshot = await calculateAndSaveOrderGrossProfit(lockedOrder.order_id, {
       transaction,
       calculatedBy: user.name || 'system',
       force: true,
       final: true
+    });
+    const negativeProfitBearer = freezeBearer(bearer, snapshot, lockedOrder);
+    await recordBusinessAction({
+      businessType: 'sales_order', businessId: lockedOrder.order_id, businessNo: lockedOrder.order_no,
+      action: 'approved_and_archived', fromStatus: previousStatus, toStatus: '已归档', user,
+      comment: `经销商总权限审批通过，${bearer.label}`,
+      detail: { negativeProfitBearer }, transaction
     });
     await activateOrderCareCredit(lockedOrder, transaction);
     await createProductSettlementOrder({

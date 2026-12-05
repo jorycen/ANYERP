@@ -9,12 +9,17 @@
         <div class="profit-grid">
           <div v-for="metric in metrics" :key="metric.key" class="profit-tile">
             <span>{{ metric.label }}</span>
-            <strong>{{ profit.amounts[metric.key].amount == null ? '待核算' : currency(profit.amounts[metric.key].amount) }}</strong>
-            <small>{{ profit.amounts[metric.key].startDate }} 至 {{ profit.amounts[metric.key].endDate }}</small>
-            <small v-if="profit.amounts[metric.key].pendingCount">已知 {{ currency(profit.amounts[metric.key].knownAmount) }}，{{ profit.amounts[metric.key].pendingCount }} 条待核算</small>
-            <small v-if="metric.compare && profit[metric.compare].difference != null">{{ metric.compare === 'yoy' ? '同比' : '环比' }} {{ currency(profit[metric.compare].difference) }}<template v-if="profit[metric.compare].rate != null">（{{ profit[metric.compare].rate }}%）</template></small>
+            <strong>{{ metricValue(metric, profit.kpis[metric.key].value) }}</strong>
+            <small>同比 {{ comparisonText(metric, profit.kpis[metric.key].yoy) }}</small>
+            <small>环比 {{ comparisonText(metric, profit.kpis[metric.key].mom) }}</small>
+            <small v-if="metric.key === 'grossProfit' && profit.amounts.current.pendingCount">已核算金额 · {{ profit.amounts.current.pendingCount }} 条待核算</small>
+            <small v-if="metric.key === 'grossMargin' && profit.marginExcluded">{{ profit.marginExcluded }} 条销售或退货未纳入</small>
+            <small v-if="metric.key === 'inventoryAmount'">当前库存快照</small>
           </div>
         </div>
+        <p class="muted" v-if="profit.amounts.current.pendingCount || profit.amounts.previous.pendingCount || profit.amounts.yoy.pendingCount">
+          毛利按已核算金额比较。待核算明细数：本期 {{ profit.amounts.current.pendingCount }}、去年同期 {{ profit.amounts.yoy.pendingCount }}、上月同期 {{ profit.amounts.previous.pendingCount }}。
+        </p>
         <h3>产品端毛利趋势</h3>
         <div v-if="profit.trend.length" ref="trendElement" class="trend-chart"></div>
         <el-empty v-else description="本期暂无产品端毛利明细" :image-size="55" />
@@ -82,7 +87,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as echarts from 'echarts'
 import api from '../api'
 
-const metrics = [{ key: 'current', label: '本期产品端毛利' }, { key: 'yoy', label: '去年同期', compare: 'yoy' }, { key: 'previous', label: '上月同期', compare: 'mom' }]
+const metrics = [
+  { key: 'salesAmount', label: '销售额' }, { key: 'grossProfit', label: '产品端毛利' },
+  { key: 'grossMargin', label: '产品端毛利率', unit: 'percent' }, { key: 'orderCount', label: '成交单量', unit: 'count' },
+  { key: 'averageOrderValue', label: '客单价' }, { key: 'inventoryAmount', label: '库存经营（自有库）' }
+]
 const month = ref('')
 const year = ref('')
 const quarter = ref(null)
@@ -101,6 +110,20 @@ const detail = ref({ lines: [], total: 0, page: 1 })
 const breadcrumbs = computed(() => (profit.value?.path || '').split('/').filter(Boolean).map((name, i, parts) => ({ name, path: parts.slice(0, i + 1).join('/') })))
 const maxAmount = computed(() => Math.max(1, ...(profit.value?.categories || []).map(row => Math.abs(row.knownAmount))))
 const currency = value => new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(value)
+function metricValue(metric, value) {
+  if (value == null) return metric.key === 'grossProfit' ? '待核算' : '—'
+  if (metric.unit === 'percent') return `${value}%`
+  if (metric.unit === 'count') return Number(value).toLocaleString('zh-CN')
+  return currency(value)
+}
+function comparisonText(metric, comparison) {
+  if (comparison.rate != null) return `${comparison.rate > 0 ? '+' : ''}${comparison.rate}%`
+  if (comparison.difference != null) {
+    const value = metric.unit === 'percent' ? `${comparison.difference} 个百分点` : metricValue(metric, comparison.difference)
+    return `${comparison.difference > 0 ? '+' : ''}${value}`
+  }
+  return profit.value.kpis[metric.key].reason || '暂无可比数据'
+}
 const barStyle = amount => ({ width: `${Math.abs(amount) / maxAmount.value * 50}%` })
 let chart
 let resize

@@ -317,7 +317,7 @@ export default {
   confirmSalesReturnRefund: (id, data) => api.post(`/sales/return-requests/${id}/refund-confirm`, data),
   getAuxiliaryStaff: () => api.get('/sales/auxiliary-staff'),
   updateSales: (id, data) => api.put(`/sales/${id}`, data),
-  approveOrder: (id) => api.post(`/sales/${id}/approve`),
+  approveOrder: (id, data) => api.post(`/sales/${id}/approve`, data),
   rejectOrder: (id, data) => api.post(`/sales/${id}/reject`, data),
   recalculateSalesSettlementCost: (id) => api.post(`/sales/${id}/recalculate-settlement-cost`),
   getPaymentMethods: storeId => api.get('/sales/payment-methods', {params:{storeId}}),

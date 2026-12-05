@@ -2,7 +2,11 @@ const { QueryTypes, Op } = require('sequelize');
 const { sequelize, Product, ProductCategory, OrderItem } = require('../../models');
 const { resolveFilters, queryFinancialProfit } = require('./financialProfitController');
 const { summarize } = require('./companyProfitDetails');
-const { buildFinanceCategoryIndex } = require('./dashboardDataSource');
+const { buildFinanceCategoryIndex, RealtimeSqlDashboardDataSource } = require('./dashboardDataSource');
+const { summarizeTrend } = require('./dashboardService');
+const { isProductWarehouse } = require('./profitAttribution');
+
+const dataSource = new RealtimeSqlDashboardDataSource({ maxConcurrentQueries: 4 });
 
 const pairs = [
   { distributorId: 'DIST001', company: '艾诺云', supplier: '长虹佳华', aliases: ['长虹佳华', '四川长虹佳华', '四川长虹佳华信息产品有限责任公司', '佳华'] },
@@ -38,6 +42,33 @@ const comparison = (current, base) => current == null || base == null ? { differ
   difference: (cents(current) - cents(base)) / 100,
   rate: base > 0 ? Number(((current - base) * 100 / base).toFixed(2)) : null
 };
+
+function productMetrics(report) {
+  const events = report.profitDetails;
+  const transactions = events.filter(row => ['sale', 'return'].includes(row.entryType));
+  const eligible = transactions.filter(row => row.productGrossProfit != null && row.grossRevenue != null && Number.isFinite(Number(row.grossRevenue)));
+  const totals = eligible.reduce((result, row) => ({
+    revenue: result.revenue + cents(row.grossRevenue), profit: result.profit + cents(row.productGrossProfit)
+  }), { revenue: 0, profit: 0 });
+  const pending = events.filter(row => row.productGrossProfit == null).length;
+  const hasKnown = events.some(row => row.productGrossProfit != null &&
+    (['sale', 'return'].includes(row.entryType) || Number(row.productGrossProfit) !== 0));
+  return { grossProfit: pending && !hasKnown ? null : report.summary.knownProductGrossProfit,
+    grossMargin: totals.revenue > 0 ? Number((totals.profit * 100 / totals.revenue).toFixed(2)) : null,
+    pending, excludedFromMargin: transactions.length - eligible.length };
+}
+
+function buildProductKpis(periods, inventory) {
+  const metric = key => ({ value: periods.current[key], yoy: comparison(periods.current[key], periods.yoy[key]),
+    mom: comparison(periods.current[key], periods.previous[key]) });
+  const rate = key => {
+    const result = metric(key);
+    return { ...result, yoy: { ...result.yoy, rate: null }, mom: { ...result.mom, rate: null } };
+  };
+  return { salesAmount: metric('salesAmount'), grossProfit: metric('grossProfit'), grossMargin: rate('grossMargin'),
+    orderCount: metric('orderCount'), averageOrderValue: metric('averageOrderValue'),
+    inventoryAmount: { value: inventory, yoy: comparison(null, null), mom: comparison(null, null), reason: '无库存历史快照' } };
+}
 
 async function eventAllocations(events, categoryByProduct) {
   const ids = [...new Set(events.flatMap(event => (event.detailItems || []).map(item => item.itemId)).filter(Boolean))];
@@ -101,10 +132,17 @@ async function categoryIndex() {
 async function profit(ctx) {
   const ranges = monthRanges(String(ctx.query.month || ''), localDate());
   const filters = await resolveFilters({ ...ctx, state: ctx.state, query: { ...ranges.current, storeId: ctx.query.storeId, regionId: ctx.query.regionId } });
-  const [current, previous, yoy, index] = await Promise.all([
+  const storeIds = filters.storeIds;
+  const warehouses = storeIds.filter(isProductWarehouse);
+  const trend = range => storeIds.length ? dataSource.getTrend({ storeIds, archiveScope: 'archived', employeeId: '', productLine: '' }, {
+    ...range, startAt: `${range.startDate} 00:00:00.000`, endAt: `${range.endDate} 23:59:59.999`
+  }, 'day') : [];
+  const [current, previous, yoy, index, currentSales, previousSales, yoySales, inventory] = await Promise.all([
     queryFinancialProfit({ ...ranges.current, storeIds: filters.storeIds }),
     queryFinancialProfit({ ...ranges.previous, storeIds: filters.storeIds }),
-    queryFinancialProfit({ ...ranges.yoy, storeIds: filters.storeIds }), categoryIndex()
+    queryFinancialProfit({ ...ranges.yoy, storeIds: filters.storeIds }), categoryIndex(),
+    trend(ranges.current), trend(ranges.previous), trend(ranges.yoy),
+    warehouses.length ? dataSource.getInventory({ storeIds: warehouses, allRootCategories: true }) : null
   ]);
   const path = String(ctx.query.categoryPath || '');
   if (path && !index.byPath.has(path)) ctx.throw(400, '商品分类不存在');
@@ -114,15 +152,18 @@ async function profit(ctx) {
     ...ranges[key], amount: report.summary.productGrossProfit, knownAmount: report.summary.knownProductGrossProfit,
     pendingCount: report.profitDetails.filter(event => event.productGrossProfit === null).length
   }]));
+  const periods = { current: { ...summarizeTrend(currentSales), ...productMetrics(current) },
+    previous: { ...summarizeTrend(previousSales), ...productMetrics(previous) }, yoy: { ...summarizeTrend(yoySales), ...productMetrics(yoy) } };
   const days = new Map();
   for (const event of current.profitDetails) {
     if (!days.has(event.businessDate)) days.set(event.businessDate, []);
     days.get(event.businessDate).push(event);
   }
   ctx.body = { code: 0, data: { month: ranges.current.startDate.slice(0, 7), amounts, path,
+    kpis: buildProductKpis(periods, inventory?.inventoryAmount ?? null), marginExcluded: periods.current.excludedFromMargin,
     yoy: comparison(amounts.current.amount, amounts.yoy.amount), mom: comparison(amounts.current.amount, amounts.previous.amount),
     trend: [...days].sort(([a], [b]) => a.localeCompare(b)).map(([date, events]) => ({ date, amount: summarize(events).productGrossProfit })),
     categories: distribution(await eventAllocations(current.profitDetails, categoryByProduct), path) } };
 }
 
-module.exports = { profit, monthRanges, quarterRange, distribution, comparison, categoryIndex, groups, pairs, select, localDate, cents };
+module.exports = { profit, monthRanges, quarterRange, distribution, comparison, categoryIndex, groups, pairs, select, localDate, cents, productMetrics, buildProductKpis };

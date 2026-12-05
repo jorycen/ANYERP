@@ -4,6 +4,24 @@ const { monthRanges, quarterRange, distribution, comparison } = require('../src/
 const { report, pickupCategory } = require('../src/modules/report/serviceProviderPickup');
 const { ProductCategory, sequelize } = require('../src/models');
 
+test('产品端卡片保留已核算毛利，毛利率只比较已配对销售额的销售与退货', () => {
+  const { productMetrics, buildProductKpis } = require('../src/modules/report/productCategoryOperations');
+  const events = [
+    { entryType: 'sale', productGrossProfit: 120, grossRevenue: 1000 },
+    { entryType: 'return', productGrossProfit: -20, grossRevenue: -200 },
+    { entryType: 'sale', productGrossProfit: null, grossRevenue: 300 },
+    { entryType: 'policy', productGrossProfit: 50, grossRevenue: 0 }
+  ];
+  const current = productMetrics({ profitDetails: events, summary: { knownProductGrossProfit: 150 } });
+  assert.deepEqual(current, { grossProfit: 150, grossMargin: 12.5, pending: 1, excludedFromMargin: 1 });
+  const yoy = productMetrics({ profitDetails: [events[2]], summary: { knownProductGrossProfit: 0 } });
+  assert.equal(yoy.grossProfit, null);
+  const kpis = buildProductKpis({ current, yoy, previous: { grossProfit: -100, grossMargin: 10 } }, 1000);
+  assert.deepEqual(kpis.grossProfit.mom, { difference: 250, rate: null });
+  assert.deepEqual(kpis.grossMargin.mom, { difference: 2.5, rate: null });
+  assert.equal(kpis.inventoryAmount.yoy.difference, null);
+});
+
 test('本月对比同进度日，完整月对比完整自然月，负数基数只展示差额', () => {
   const current = monthRanges('2026-03', '2026-03-12');
   assert.equal(current.previous.endDate, '2026-02-12');

@@ -697,6 +697,7 @@
 </template>
 
 <script setup>
+import { confirmNegativeProfitBearer } from '../utils/negativeProfitBearer'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -2101,8 +2102,8 @@ const handleSubmit = async () => {
 
 const handleApprove = async (row) => {
   try {
-    await ElMessageBox.confirm('确认审批通过此订单？', '审批确认', { type: 'warning' })
-    const res = await api.approveOrder(row.order_id)
+    const data = await confirmNegativeProfitBearer()
+    const res = await api.approveOrder(row.order_id, data)
     if (res.code === 0) {
       ElMessage.success(res.message || '审批通过')
       loadData()
