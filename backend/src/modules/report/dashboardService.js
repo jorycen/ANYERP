@@ -702,6 +702,8 @@ class DashboardService {
           grossMargin:profitVisible && Number(row.salesAmount) !== 0 ? roundMoney(Number(row.grossProfit)/Number(row.salesAmount)*100) : null,
           yoy:comparisonRate(row.salesAmount, yoyMap.get(String(store.storeId))?.salesAmount),
           periodCompare:comparisonRate(row.salesAmount,previousStoreMap.get(String(store.storeId))?.salesAmount),
+          grossProfitYoy: profitVisible && row.grossProfit != null ? comparisonRate(row.grossProfit, yoyMap.get(String(store.storeId))?.grossProfit) : null,
+          grossProfitPeriodCompare: profitVisible && row.grossProfit != null ? comparisonRate(row.grossProfit, previousStoreMap.get(String(store.storeId))?.grossProfit) : null,
           taskTarget:target, taskCompletionRate:profitVisible && target > 0 ? roundMoney(Number(row.grossProfit)/target*100) : null,
           inventoryAmount:profitVisible ? (inventory.byStore || []).find(r=>String(r.storeId)===String(store.storeId))?.inventoryAmount ?? 0 : null,
           salesTrend:days.map(bucket => {
