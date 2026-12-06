@@ -213,13 +213,20 @@ async function resolveFilters(ctx, { reportOnly = true } = {}) {
   const dates = resolveDates(ctx.query.periodType
     ? require('./financeOverviewController').resolvePeriod(ctx.query)
     : ctx.query);
-  const storeIds = await resolveStoreIds(ctx.state.user, String(ctx.query.storeId || '').trim(),
+  let storeIds = await resolveStoreIds(ctx.state.user, String(ctx.query.storeId || '').trim(),
     String(ctx.query.regionId || '').trim(), reportOnly);
+  if (ctx.query.dashboardStoresOnly === '1' && storeIds.length) {
+    const active = await sequelize.query(
+      'SELECT STORE_ID AS storeId FROM T_STORE WHERE STORE_ID IN (:storeIds) AND IS_DELETED=0 AND STATUS=1',
+      { replacements: { storeIds }, type: QueryTypes.SELECT }
+    );
+    const valid = new Set(active.map(row => String(row.storeId)));
+    storeIds = storeIds.filter(id => valid.has(String(id)) && !require('./profitAttribution').isProductWarehouse(id));
+  }
   return {
     ...dates,
     includeStores: String(ctx.query.mobile || '') === '1',
-    storeIds: ctx.query.dashboardStoresOnly === '1'
-      ? storeIds.filter(id => !require('./profitAttribution').isProductWarehouse(id)) : storeIds,
+    storeIds,
     orderNo: String(ctx.query.orderNo || '').trim(),
     status: String(ctx.query.status || '').trim()
   };
@@ -256,16 +263,22 @@ async function getFinancialProfitOrders(ctx) {
   if (String(ctx.query.mobile || '') === '1') {
     const data = ctx.body.data;
     const range = require('./dashboardService').buildRanges(filters).current;
-    const operating = await require('./operatingProfit').queryOperatingProfit({ storeIds: filters.storeIds, archiveScope: 'archived' }, range);
-    const metrics = (row, summary) => {
+    const [operating, expensesByStore] = await Promise.all([
+      require('./operatingProfit').queryOperatingProfit({ storeIds: filters.storeIds, archiveScope: 'archived' }, range),
+      ctx.query.dashboardStoresOnly === '1'
+        ? require('./storeOperatingExpenses').load(ctx.state.user, filters, result) : null
+    ]);
+    const metrics = (row, summary, breakdown) => {
       const known = row && row.grossProfit !== null && row.grossProfit !== undefined;
-      const cost = summary.operatingExpense;
+      const cost = breakdown ? breakdown.operatingExpense : summary.operatingExpense;
       const value = known && cost !== null && cost !== undefined ? money(row.grossProfit - cost) : null;
       return { source: operating.source, grossProfit: known ? row.grossProfit : null,
         salesGrossProfit: known ? row.grossProfit : null, approvedAdjustment: row?.approvedAdjustment ?? null,
         grossMargin: known && row.salesAmount ? money(row.grossProfit / row.salesAmount * 100) : null, salesAmount: row?.salesAmount ?? null,
-        cost, estimatedOperatingProfit: value,
-        operatingProfit: summary.taxComplete && !summary.pendingOrderCount ? value : null };
+        cost, expenseBreakdown: breakdown || null, estimatedOperatingProfit: value,
+        expenseStatus: breakdown?.partialMonth ? '月度口径 · 未完月'
+          : breakdown?.commissionPending || breakdown?.facilityPending ? '暂估 · 费用待核实' : '',
+        operatingProfit: !breakdown && summary.taxComplete && !summary.pendingOrderCount ? value : null };
     };
     const operatingByStore = new Map((operating.rows || []).map(row => [String(row.storeId), row]));
     const paginate = (rows, requestedPage) => {
@@ -276,12 +289,13 @@ async function getFinancialProfitOrders(ctx) {
     const issues = paginate(result.issueItems || [], ctx.query.issuePage);
     const fields = (row, names) => Object.fromEntries(names.map(name => [name, row[name]]));
     ctx.body.data = {
-      summary: data.summary, operatingMetrics: metrics(operating.summary, data.summary),
+      summary: data.summary, operatingMetrics: metrics(operating.summary, data.summary, expensesByStore?.total),
       period: { startDate: filters.startDate, endDate: filters.endDate },
-      storeSummaries: (result.storeSummaries || []).map(row => ({ ...row, operatingMetrics: metrics(operatingByStore.get(String(row.storeId)) || { salesAmount: 0, grossProfit: 0, approvedAdjustment: 0 }, row.summary) })), canReview: data.canReview,
+      storeSummaries: (result.storeSummaries || []).map(row => ({ ...row, operatingMetrics: metrics(operatingByStore.get(String(row.storeId)) || { salesAmount: 0, grossProfit: 0, approvedAdjustment: 0 }, row.summary, expensesByStore?.byStore.get(String(row.storeId))) })), canReview: data.canReview,
       scopeLabel: '财务经营利润', total: data.total, pagination: data.pagination,
       items: data.items.map(row => fields(row, ['eventKey', 'orderId', 'orderNo', 'entryNo', 'entryTypeLabel', 'storeName', 'businessDate', 'grossCost', 'grossProfit', 'status', 'taxStatus', 'costState', 'salesGrossProfit', 'productGrossProfit', 'operationsGrossProfit', 'companyGrossProfit', 'profitStatus', 'profitPendingReason'])),
-      expenseEntries: expenses.rows.map(row => fields(row, ['eventKey', 'expenseId', 'expenseType', 'storeId', 'storeName', 'category', 'businessDate', 'bookCost', 'amount', 'status', 'amortizationStartMonth', 'amortizationEndMonth'])),
+      expenseEntries: expenses.rows.map(row => ({ ...fields(row, ['eventKey', 'expenseId', 'expenseType', 'storeId', 'storeName', 'category', 'businessDate', 'bookCost', 'amount', 'status', 'amortizationStartMonth', 'amortizationEndMonth', 'expenseNo', 'expenseSourceNo']),
+        operatingExpenseExcluded: expensesByStore?.excludedEntries.has(row) || false })),
       expensePagination: { page: expenses.page, total: expenses.total },
       issueItems: issues.rows.map(row => fields(row, ['eventKey', 'orderNo', 'entryNo', 'entryType', 'pendingCostReason'])),
       issuePagination: { page: issues.page, total: issues.total }

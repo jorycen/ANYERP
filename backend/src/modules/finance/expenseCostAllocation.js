@@ -47,7 +47,7 @@ async function summarizeAllocatedExpenses({ storeIds = [], dateMode = 'date', st
   const replacements = { storeIds: selectedStoreIds, distributorIds, startDate, endDate, monthKeys,
     startMonth: String(startDate || monthKeys[0] || '').slice(0, 7), endMonth: String(endDate || monthKeys[monthKeys.length - 1] || '').slice(0, 7) };
   const rows = await sequelize.query(
-    `SELECT e.EXPENSE_ID AS expenseId, e.INVOICE_NO AS invoiceNo, e.HAS_INVOICE AS hasInvoice, e.EXPENSE_TYPE AS expenseType, e.EXPENSE_ITEMS_JSON AS expenseItemsJson, e.AMOUNT AS amount,
+    `SELECT e.EXPENSE_ID AS expenseId, e.EXPENSE_NO AS expenseNo, e.SOURCE_TYPE AS expenseSourceType, e.SOURCE_NO AS expenseSourceNo, e.INVOICE_NO AS invoiceNo, e.HAS_INVOICE AS hasInvoice, e.EXPENSE_TYPE AS expenseType, e.EXPENSE_ITEMS_JSON AS expenseItemsJson, e.AMOUNT AS amount,
             e.STORE_ID AS sourceStoreId, e.DISTRIBUTOR_ID AS distributorId,
             e.AMORTIZATION_START_MONTH AS amortizationStartMonth, e.AMORTIZATION_END_MONTH AS amortizationEndMonth,
             ${businessDateSql} AS businessDate, e.ATTRIBUTION_TYPE AS attributionType, e.ATTRIBUTION_DETAILS_JSON AS attributionDetails
@@ -112,7 +112,7 @@ async function summarizeAllocatedExpenses({ storeIds = [], dateMode = 'date', st
     if (!selectedAllocations.length) return;
     const allocatedTotal = amount(selectedAllocations.reduce((sum, item) => sum + item.amount, 0));
     if (allocatedTotal <= 0) return;
-    for (const item of selectedAllocations) entries.push({ expenseId: row.expenseId, expenseTypeKey: row.expenseTypeKey, amortizationMonth: row.amortizationMonth, amortizationStartMonth: row.amortizationStartMonth, amortizationEndMonth: row.amortizationEndMonth, storeName: item.storeName || storeNameMap.get(item.storeId), invoiceEvidence: { invoiceNo: row.invoiceNo || '', hasInvoice: Number(row.hasInvoice || 0) }, storeId: item.storeId || null, scopeStoreIds: item.storeId ? null : [...(storesByDistributor.get(String(row.distributorId || '')) || [])].sort(), businessDate: row.businessDate, category: type === 'COMPANY' && !item.storeId ? 'company' : 'store', expenseType: row.expenseType, amount: item.amount });
+    for (const item of selectedAllocations) entries.push({ expenseId: row.expenseId, expenseNo: row.expenseNo, expenseSourceType: row.expenseSourceType, expenseSourceNo: row.expenseSourceNo, expenseTypeKey: row.expenseTypeKey, amortizationMonth: row.amortizationMonth, amortizationStartMonth: row.amortizationStartMonth, amortizationEndMonth: row.amortizationEndMonth, storeName: item.storeName || storeNameMap.get(item.storeId), invoiceEvidence: { invoiceNo: row.invoiceNo || '', hasInvoice: Number(row.hasInvoice || 0) }, storeId: item.storeId || null, scopeStoreIds: item.storeId ? null : [...(storesByDistributor.get(String(row.distributorId || '')) || [])].sort(), businessDate: row.businessDate, category: type === 'COMPANY' && !item.storeId ? 'company' : 'store', expenseType: row.expenseType, amount: item.amount });
     total += allocatedTotal;
     countedExpenses.add(String(row.expenseId));
 

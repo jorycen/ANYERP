@@ -116,10 +116,12 @@ async function load(user, query) {
       const current = { ...row, reportRole:reportManager?'manager':roles.some(r=>['clerk','staff','salesperson'].includes(r))?'staff':'other',sideName:'销售端',storeId: store?.store_id || '', storeName: store?.name || '未匹配当前门店', role: (option?.roleNames || roles.join(' / '))+(estimate.historicalStoreOwner?'（含历史门店提成）':''),
         commissionBase: estimate.rule === 'staff' ? personalBase ?? null : null,
         breakEvenLine: estimate.rule === 'manager' ? sc?.breakEvenLine ?? null : null,
+        commissionStoreIds: allocation.storeIds,
         storeGrossProfit: (estimate.rule === 'manager'||estimate.historicalStoreOwner)&&!ownershipPending.length ? allocation.grossProfit : null,commissionStoreNames:allocation.storeIds.map(id=>stores.find(s=>String(s.store_id)===String(id))?.name||id).join('、'), ...estimate,issues,
         remark: `${period.month}：${estimate.reason || '已计算'}；销售按归档期、调整按审批期计提；首次测算固定清单归9月；退货当月15%/25%分段；门店整月销售端毛利严格超过盈亏线才按全额计提门店提成，按原业务店长归属；产品/运营提成待定；按月计算，区间内不折算基数` };
       if (previous) {
         for (const field of ['grossProfit','expensePerformanceDeduction','netGrossProfit','salesCommission','storeCommission','performanceEstimate','storeGrossProfit','lowGrossProfit','highGrossProfit','lowDeduction','highDeduction','lowNetGrossProfit','highNetGrossProfit','lowCommission','highCommission']) current[field] = previous[field] == null || current[field] == null ? null : money(previous[field] + Number(current[field]));
+        current.commissionStoreIds = [...new Set([...(previous.commissionStoreIds || []), ...(current.commissionStoreIds || [])])];
         current.commissionDetails=[...(previous.commissionDetails||[]),...(current.commissionDetails||[])];
         current.issues=[...(previous.issues||[]),...current.issues];
         current.commissionStoreNames=[...new Set([previous.commissionStoreNames,current.commissionStoreNames].filter(Boolean))].join('、');

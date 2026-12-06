@@ -291,8 +291,16 @@
         <el-table-column label="总毛利" min-width="120" align="right">
           <template #default="{ row }">{{ storeMoney(row.operatingMetrics?.grossProfit) }}</template>
         </el-table-column>
-        <el-table-column label="成本（经营费用）" min-width="140" align="right">
-          <template #default="{ row }">{{ storeMoney(row.operatingMetrics?.cost ?? row.summary?.operatingExpense) }}</template>
+        <el-table-column label="门店经营费用" min-width="140" align="right">
+          <template #default="{ row }">
+            {{ storeMoney(row.operatingMetrics?.expenseBreakdown ? row.operatingMetrics.cost : (row.operatingMetrics?.cost ?? row.summary?.operatingExpense)) }}
+            <div v-if="row.operatingMetrics?.expenseBreakdown" class="overall-task-note">
+              场地 {{ storeMoney(row.operatingMetrics.expenseBreakdown.facility) }} ·
+              人工 {{ storeMoney(row.operatingMetrics.expenseBreakdown.partialMonth ? row.operatingMetrics.expenseBreakdown.monthlyBasePayrollBudget : row.operatingMetrics.expenseBreakdown.knownPersonnel) }}
+              {{ row.operatingMetrics.expenseBreakdown.partialMonth ? '（整月工资预算）' : '' }} ·
+              日常 {{ storeMoney(row.operatingMetrics.expenseBreakdown.daily) }}
+            </div>
+          </template>
         </el-table-column>
         <el-table-column label="经营利润" min-width="120" align="right">
           <template #default="{ row }">
@@ -301,7 +309,7 @@
         </el-table-column>
         <el-table-column label="核实状态" min-width="115">
           <template #default="{ row }">
-            {{ row.operatingMetrics?.operatingProfit != null ? '已核实' : storeFinancialProfit(row) != null ? '暂估 · 待核实' : '待核算' }}
+            {{ row.operatingMetrics?.expenseStatus || (row.operatingMetrics?.operatingProfit != null ? '已核实' : storeFinancialProfit(row) != null ? '暂估 · 待核实' : '待核算') }}
           </template>
         </el-table-column>
       </el-table>
