@@ -100,6 +100,17 @@
                 />
               </template>
             </el-table-column>
+            <el-table-column label="允许采购" width="90" align="center">
+              <template #default="{ row }">
+                <el-switch
+                  aria-label="允许采购"
+                  :model-value="row.purchase_allowed === 1"
+                  :disabled="!canBatchDeleteProducts || Boolean(purchaseLoadingId)"
+                  :loading="purchaseLoadingId === row.product_id"
+                  @change="value => updatePurchaseAllowed(row, value)"
+                />
+              </template>
+            </el-table-column>
             <el-table-column label="状态" width="75">
               <template #default="{ row }">
                 <el-tag :type="row.status === 1 ? 'success' : 'warning'" size="small">
@@ -887,6 +898,7 @@ const productDraftKey = () => productForm.productId ? `product-edit:${productFor
 // ========== 商品管理 ==========
 const loading = ref(false)
 const focusLoadingId = ref('')
+const purchaseLoadingId = ref('')
 const tableData = ref([])
 const productTableRef = ref(null)
 const selectedProductRows = ref([])
@@ -1342,6 +1354,23 @@ const handleTogglePause = async (row) => {
     else { ElMessage.error(res.message || '操作失败') }
   } catch (err) {
     if (err !== 'cancel') ElMessage.error(err?.response?.data?.message || '操作失败')
+  }
+}
+
+const updatePurchaseAllowed = async (row, value) => {
+  purchaseLoadingId.value = row.product_id
+  try {
+    const res = await api.updateProduct(row.product_id, { purchaseAllowed: Boolean(value) })
+    if (res.code === 0) {
+      row.purchase_allowed = value ? 1 : 0
+      ElMessage.success(value ? '已允许采购' : '已禁止采购')
+    } else {
+      ElMessage.error(res.message || '更新采购设置失败')
+    }
+  } catch (err) {
+    ElMessage.error(err?.response?.data?.message || '更新采购设置失败')
+  } finally {
+    purchaseLoadingId.value = ''
   }
 }
 

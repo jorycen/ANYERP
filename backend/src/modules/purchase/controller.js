@@ -63,7 +63,7 @@ function stringifyNewProductPayload(item) {
 }
 const { executeInbound, updateInventory, getAvailableQty, moveSnInventoryAggregate } = require('../inventory/controller');
 const { getAllocationSummary, getPayableRemaining, refreshPayableState } = require('../finance/settlementAllocation');
-const { assertActiveProducts } = require('../../utils/activeProduct');
+const { assertActiveProducts, normalizeProductIds } = require('../../utils/activeProduct');
 const { advance: advanceApproval } = require('../approval/businessRuntime');
 const { reduceInventoryCostForPurchaseReturn } = require('./purchaseReturnAccounting');
 
@@ -225,7 +225,22 @@ async function assertActivePurchaseProducts(items, transaction = null) {
     .map(item => item.productId || item.product_id)
     .filter(productId => productId && String(productId) !== '__USED_PRODUCT__')
     .map(String))];
-  return assertActiveProducts(Product, productIds, transaction ? { transaction } : {});
+  await assertActiveProducts(Product, productIds, transaction ? { transaction } : {});
+
+  const catalogIds = normalizeProductIds((items || []).map(item => item.productId || item.product_id))
+    .filter(productId => productId !== '__USED_PRODUCT__');
+  if (catalogIds.length === 0) return;
+
+  const blockedProduct = await Product.findOne({
+    where: { product_id: { [Op.in]: catalogIds }, purchase_allowed: 0 },
+    attributes: ['name'],
+    transaction
+  });
+  if (blockedProduct) {
+    const error = new Error(`商品「${blockedProduct.name}」已关闭允许采购`);
+    error.status = 400;
+    throw error;
+  }
 }
 
 async function assertNewPurchasePnsAvailable(items, transaction = null) {

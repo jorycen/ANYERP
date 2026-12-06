@@ -802,10 +802,11 @@ async function findCategoryByName(categoryPath) {
 }
 
 async function getProductList(ctx) {
-  const { keyword, categoryId, activeOnly, page = 1, pageSize = 20 } = ctx.query;
+  const { keyword, categoryId, activeOnly, purchaseOnly, page = 1, pageSize = 20 } = ctx.query;
 
   const where = { is_deleted: 0 };
   if (String(activeOnly || '') === '1') where.status = 1;
+  if (String(purchaseOnly || '') === '1') where.purchase_allowed = 1;
   if (categoryId) {
     const categoryIds = await resolveCategorySubtreeIds(categoryId);
     const categoryPath = await resolveCategoryPath(categoryId);
@@ -868,6 +869,7 @@ async function getProductList(ctx) {
       remark: p.remark || '',
       create_time: p.create_time || '',
       is_focus_product: Number(p.is_focus_product || 0),
+      purchase_allowed: Number(p.purchase_allowed),
       gross_profit_cost_mode: p.gross_profit_cost_mode || 'PURCHASE_PRICE',
       standard_price: Number(p.ProductPrice?.standard_price || 0),
       status: p.status
@@ -1396,6 +1398,18 @@ async function reviewProductApplication(ctx) {
 async function updateProduct(ctx) {
   const { productId } = ctx.params;
   const body = ctx.request.body;
+  if (Object.prototype.hasOwnProperty.call(body, 'purchaseAllowed')) {
+    const roles = getUserRoles(ctx.state.user);
+    if (!roles.includes('admin') && !roles.includes('boss')) ctx.throw(403, '无权修改商品采购设置');
+    if (typeof body.purchaseAllowed !== 'boolean' || Object.keys(body).length !== 1) {
+      ctx.throw(400, '请单独提交允许采购开关');
+    }
+    const product = await Product.findByPk(productId);
+    if (!product) ctx.throw(404, '商品不存在');
+    await product.update({ purchase_allowed: body.purchaseAllowed ? 1 : 0 });
+    ctx.body = { code: 0, message: '采购设置已更新' };
+    return;
+  }
   const {
     name, categoryId, config, needSn, needImei, unit, remark, barcodes, status,
     attributes, manufacturerCode, manufacturer_code, isFocusProduct, is_focus_product, pns,
@@ -3003,8 +3017,10 @@ async function importCostRefresh(ctx) {
 }
 
 async function getPnList(ctx) {
-  const { productId, keyword, status, includeDeleted, activeOnly, storeId, page = 1, pageSize = 20 } = ctx.query;
+  const { productId, keyword, status, includeDeleted, activeOnly, purchaseOnly, storeId, page = 1, pageSize = 20 } = ctx.query;
   const onlyActiveProducts = String(activeOnly || '') === '1';
+
+  const onlyPurchasableProducts = String(purchaseOnly || '') === '1';
 
   // 调拨出库需要读取调出门店的 PN，不应再次套用账号的普通门店查询权限。
   const where = {};
@@ -3024,7 +3040,14 @@ async function getPnList(ctx) {
     include: [{
       model: Product,
       attributes: ['product_id', 'name', 'product_code', 'category', 'config', 'brand', 'series', 'model', 'need_sn', 'status', 'is_deleted'],
-      ...(onlyActiveProducts ? { where: { status: 1, is_deleted: 0 }, required: true } : {}),
+      ...(onlyActiveProducts || onlyPurchasableProducts ? {
+        where: {
+          status: 1,
+          is_deleted: 0,
+          ...(onlyPurchasableProducts ? { purchase_allowed: 1 } : {})
+        },
+        required: true
+      } : {}),
       include: [{ model: ProductPrice, attributes: ['standard_price', 'retail_price', 'min_sale_price'] }]
     }],
     order: [['pn_code', 'ASC']],
@@ -3105,7 +3128,7 @@ async function addPn(ctx) {
 }
 
 async function searchProduct(ctx) {
-  const { keyword, storeId, page = 1, pageSize = 10 } = ctx.query;
+  const { keyword, storeId, purchaseOnly, page = 1, pageSize = 10 } = ctx.query;
   const pageNum = parseInt(page);
   const sizeNum = parseInt(pageSize);
 
@@ -3126,6 +3149,7 @@ async function searchProduct(ctx) {
   }
 
   const where = { is_deleted: 0, status: 1 };
+  if (String(purchaseOnly || '') === '1') where.purchase_allowed = 1;
   where[Op.and] = [sequelize.literal(search.where)];
 
   const rows = await Product.findAll({

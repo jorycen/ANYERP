@@ -7,7 +7,7 @@ const F = require('./foundation');
 const plain = row => row?.toJSON ? row.toJSON() : row;
 function consensus(productId, facts, source) {
   const valid = facts.length && facts.every(f => f && f.status === 'confirmed'
-    && ['收据', '专票13%'].includes(f.invoiceType) && !f.source?.taxScope);
+    && ['收据', '专票13%', '混合票税'].includes(f.invoiceType) && !f.source?.taxScope);
   const types = new Set(facts.map(f => f?.invoiceType));
   const confirmed = valid && types.size === 1;
   const prices = new Set(facts.map(f => f?.purchaseCost));
@@ -18,6 +18,7 @@ function consensus(productId, facts, source) {
     zeroCostConfirmed: hasUniformCost && facts[0].purchaseCost === 0,
     costEstimated: hasUniformCost && facts.some(f => f.costEstimated),
     invoiceType: confirmed ? facts[0].invoiceType : null,
+    deductibleUnitCost: facts.length === 1 ? facts[0]?.deductibleUnitCost : undefined,
     source, basisIds: facts.map(f => f?.basisId).filter(Boolean),
     reason: confirmed ? '流转原始票税依据一致' : '流转来源缺失、未确认或存在不同票种' };
 }
@@ -102,7 +103,7 @@ async function returnReceipt(inbound, item, transaction) {
         else if (savedPrice === 0 && line.purchasePriceKnown === true) receipt.unitCost = 0;
       }
     }
-    receipts.push({ basisId: receipt.basisIds[0], invoiceType: receipt.invoiceType, purchaseCost: receipt.unitCost,
+    receipts.push({ basisId: receipt.basisIds[0], invoiceType: receipt.invoiceType, deductibleUnitCost: receipt.deductibleUnitCost, purchaseCost: receipt.unitCost,
       costEstimated: receipt.costEstimated, quantity: Number(row.quantity),
       status: receipt.invoiceType ? 'confirmed' : 'pending' });
   }
@@ -110,7 +111,7 @@ async function returnReceipt(inbound, item, transaction) {
   if (receipts.length && receipts.every(row => row.quantity > 0) &&
     receipts.reduce((sum, row) => sum + row.quantity, 0) === Number(item.quantity)) {
     result.costLayers = receipts.map(row => ({
-      quantity: row.quantity, unitCost: row.purchaseCost, invoiceType: row.invoiceType, estimated: Boolean(row.costEstimated)
+      quantity: row.quantity, unitCost: row.purchaseCost, invoiceType: row.invoiceType, ...(row.deductibleUnitCost == null ? {} : { deductibleUnitCost: row.deductibleUnitCost }), estimated: Boolean(row.costEstimated)
     }));
   }
   return result;
@@ -123,11 +124,11 @@ async function transferReceipt(inbound, item, transaction) {
   const layers = [];
   for (const row of items) {
     const receipt = await referenceReceipt(`transfer_item:${row.item_id}`, item.product_id, transaction);
-    facts.push({ invoiceType: receipt.invoiceType, purchaseCost: receipt.unitCost, costEstimated: receipt.costEstimated, status: receipt.invoiceType ? 'confirmed' : 'pending', basisId: receipt.basisIds[0] });
+    facts.push({ invoiceType: receipt.invoiceType, deductibleUnitCost: receipt.deductibleUnitCost, purchaseCost: receipt.unitCost, costEstimated: receipt.costEstimated, status: receipt.invoiceType ? 'confirmed' : 'pending', basisId: receipt.basisIds[0] });
     const quantity = Number(row.quantity);
     if (quantity > 0) {
       if (receipt.costLayers?.reduce((sum, layer) => sum + layer.quantity, 0) === quantity) layers.push(...receipt.costLayers);
-      else layers.push({ quantity, unitCost: receipt.unitCost, invoiceType: receipt.invoiceType, estimated: Boolean(receipt.costEstimated) });
+      else layers.push({ quantity, unitCost: receipt.unitCost, invoiceType: receipt.invoiceType, ...(receipt.deductibleUnitCost == null ? {} : { deductibleUnitCost: receipt.deductibleUnitCost }), estimated: Boolean(receipt.costEstimated) });
     }
   }
   const result = consensus(item.product_id, facts, `transfer:${transfer.transfer_id}`);

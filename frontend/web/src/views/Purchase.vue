@@ -1302,7 +1302,7 @@ const onRequestSupplierVisibleChange = async (visible) => {
 const loadProducts = async () => {
   const requestId = ++productSearchRequestId
   try {
-    const res = await api.getProductList({ activeOnly: 1, page: 1, pageSize: 1000 })
+    const res = await api.getProductList({ activeOnly: 1, purchaseOnly: 1, page: 1, pageSize: 1000 })
     if (res.code === 0 && requestId === productSearchRequestId) {
       updateProductOptions(res.data?.list || [])
     }
@@ -1861,7 +1861,7 @@ const searchProducts = async (keyword) => {
   const requestId = ++productSearchRequestId
   productSearchKeyword.value = keyword
   try {
-    const res = await api.getProductList({ activeOnly: 1, keyword, page: 1, pageSize: 50 })
+    const res = await api.getProductList({ activeOnly: 1, purchaseOnly: 1, keyword, page: 1, pageSize: 50 })
     if (res.code === 0 && requestId === productSearchRequestId) {
       updateProductOptions(res.data?.list || [])
     }

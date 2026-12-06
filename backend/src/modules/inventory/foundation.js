@@ -24,12 +24,17 @@ function view(row) {
       row = { ...row, ...facts, purchase_cost: facts.purchase_cost ?? row.purchase_cost };
     }
   }
+  const source = json(row.source_data || {});
+  const tax = source.purchaseBasis;
+  const receipt = tax?.receipt || source.purchaseReceipt || source.movement;
+  const deductibleUnitCost = tax?.deductibleUnitCost ?? (source.costLayers ? source.deductibleUnitCost : receipt?.deductibleUnitCost);
   return { basisId: row.basis_id, identityKey: row.identity_key, productId: row.product_id,
     status: row.status, invoiceType: row.status === 'confirmed' ? row.invoice_type : null,
-    invoiceTypeLabel: row.status !== 'confirmed' ? '待确认' : row.invoice_type === '专票13%' ? '含税' : row.invoice_type === '收据' ? '未税' : '待确认',
+    invoiceTypeLabel: row.status !== 'confirmed' ? '待确认' : row.invoice_type === '专票13%' ? '含税' : row.invoice_type === '收据' ? '未税' : row.invoice_type === '混合票税' ? '混合票税' : '待确认',
+    deductibleUnitCost,
     purchaseCost: money(row.purchase_cost), costEstimated:!!json(row.source_data||{}).costEstimated, costMode: row.cost_mode || null,
     companyPrice: null, revision: Number(row.revision), reason: row.reason || '',
-    source: json(row.source_data || {}), snCode: row.sn_code || '', batchNo: row.batch_no || '' };
+    source, snCode: row.sn_code || '', batchNo: row.batch_no || '' };
 }
 function mergeCandidates(candidates) {
   const fields = ['invoice_type','purchase_cost'];
@@ -91,6 +96,26 @@ async function inventoryTaxConsensus(order,line,transaction) {
     purchaseAmount:money(line.purchasePrice)===null?null:Math.round(Number(line.purchasePrice)*Number(line.quantity)*100)/100,
     source:'confirmed_current_inventory_tax',basisIds:bases.map(x=>x.basisId),reason:'本店当前实存批次的已确认票税全部一致，不指定或合并采购批次'};
 }
+async function conversionInventoryTax(order, line, transaction) {
+  const editable = ['未归档','draft','草稿','pending_store_approval','pending_distributor_approval','pending_approval'];
+  if (!editable.includes(order.order_status) || !order.store_id || line.snCode || line.snId || !line.productId) return null;
+  const stocks = await M.Inventory.findAll({ where: { store_id: order.store_id, product_id: line.productId }, raw: true, transaction });
+  const fields = require('../../utils/inventoryQuantities').FIELDS;
+  const keys = stocks.flatMap(stock => fields.filter(field => Number(stock[field]) > 0).map(field => `inventory:${stock.inventory_id}:${field}`));
+  const found = await load(keys, transaction);
+  const bases = keys.map(key => found.get(key));
+  if (!bases.some(b => /^(conversion|recovery):/.test(b?.source?.purchaseReceipt?.source || ''))) return null;
+  const first = bases[0];
+  const quantity = Number(line.quantity);
+  const version = require('../sales/purchaseVat').VERSION;
+  const confirmed = first?.invoiceType && quantity > 0 && bases.every(b => b?.status === 'confirmed' &&
+    b.invoiceType === first.invoiceType && b.deductibleUnitCost === first.deductibleUnitCost &&
+    b.purchaseCost != null && !b.costEstimated && b.purchaseCost === first.purchaseCost && !b.source?.taxScope);
+  if (!confirmed) return { version, status: 'pending', reason: '库存转换产出的票税依据待核实' };
+  return { version, status: 'confirmed', service: false, invoiceType: first.invoiceType,
+    deductibleUnitCost: first.deductibleUnitCost, purchaseAmount: Math.round(first.purchaseCost * quantity * 100) / 100,
+    source: 'confirmed_conversion_stock_tax', basisIds: bases.map(b => b.basisId) };
+}
 function matchesLine(basis,line){
   if(!basis)return false;
   if(!line.productId || String(basis.productId)!==String(line.productId))return false;
@@ -106,14 +131,18 @@ async function applySalesTaxBasis(order, lines, transaction) {
       return { ...line, purchaseTaxBasis: require('../sales/purchaseVat').confirmedZeroServiceTaxBasis() };
     }
     const b = line.inventoryFoundation;
+    if (!b.basisId || b.source?.purchaseBasis?.source === 'confirmed_conversion_stock_tax') {
+      const tax = line.purchaseTaxBasis;
+      if (tax?.source === 'confirmed_conversion_stock_tax') return line;
+    }
     const service = require('../sales/purchaseVat').isService(line);
     const purchaseAmount = service ? 0 : b.purchaseCost === null ? null : Math.round(b.purchaseCost * Number(line.quantity) * 100) / 100;
     return { ...line, purchaseTaxBasis: { version: require('../sales/purchaseVat').VERSION,
       status: b.status === 'confirmed' && purchaseAmount !== null ? 'confirmed' : 'pending',
-      service, purchaseAmount, invoiceType: b.invoiceType, basisId: b.basisId, basisRevision: b.revision,
+      service, purchaseAmount, invoiceType: b.invoiceType, deductibleUnitCost: b.deductibleUnitCost, basisId: b.basisId, basisRevision: b.revision,
       source: 'inventory_foundation', reason: b.reason || (purchaseAmount === null ? '采购成本尚未确认' : '') } };
   });
-  const unresolved = result.filter(line => line.productId && line.purchaseTaxBasis.status !== 'confirmed' && line.inventoryFoundation.status !== 'conflict');
+  const unresolved = result.filter(line => line.productId && line.purchaseTaxBasis.status !== 'confirmed' && line.inventoryFoundation.status !== 'conflict' && !line.inventoryFoundation.source?.purchaseBasis?.receipt?.components);
   if (!unresolved.length) return result;
   const documented = await require('../sales/purchaseVat').resolveDocumentTaxBasis(order, unresolved, transaction);
   const byItem = new Map(documented.map(line => [String(line.itemId),line.purchaseTaxBasis]));
@@ -138,7 +167,7 @@ async function syncStoredSalesTaxBasis(order, lines, transaction) {
     const purchaseAmount = b?.purchaseCost === null || b?.purchaseCost === undefined ? null : Math.round(Number(b.purchaseCost) * Number(line.quantity) * 100) / 100;
     if (b?.status === 'confirmed' && purchaseAmount !== null && b.invoiceType) {
       return { ...line, purchaseTaxBasis: { version: require('../sales/purchaseVat').VERSION, status: 'confirmed', service: false,
-        invoiceType: b.invoiceType, purchaseAmount, basisId: b.basisId, basisRevision: b.revision,
+        invoiceType: b.invoiceType, purchaseAmount, deductibleUnitCost: b.deductibleUnitCost, basisId: b.basisId, basisRevision: b.revision,
         source: 'inventory_foundation' } };
     }
     return { ...line, purchaseTaxBasis: { ...current, version: require('../sales/purchaseVat').VERSION,
@@ -237,7 +266,7 @@ async function ensureSalesReferences(order,lines,transaction){
 async function confirmTaxEvidence(row,tax,user,reason,transaction) {
   const source=json(row.source_data||{});
   if (source.identityConflict || view(row.toJSON()).status === 'conflict') fail('基础资料存在冲突，不能自动确认票税');
-  if (tax.status !== 'confirmed' || (!tax.service && !['收据','专票13%'].includes(tax.invoiceType))) fail('缺少明确票税依据');
+  if (tax.status !== 'confirmed' || (!tax.service && !['收据','专票13%'].includes(tax.invoiceType) && !(tax.invoiceType === '混合票税' && Number.isFinite(tax.deductibleUnitCost)))) fail('缺少明确票税依据');
   if (row.invoice_type && row.invoice_type !== tax.invoiceType) fail('原票种与确认依据不同，不能自动覆盖');
   const before=row.toJSON();
   await row.update({invoice_type:tax.invoiceType||null,status:'confirmed',reason,
@@ -282,4 +311,4 @@ async function update(basisId, body, user, transaction) {
     comment:body.reason,detail:{before,after:row.toJSON(),note:'归档金额不自动重写，需通过原有纠错流程预览审批'},transaction });
   return (await currentCatalog([row.toJSON()],transaction))[0];
 }
-module.exports = { id, money, snKey, view, mergeCandidates, currentCatalog, matchesLine, load, salesBasis, inventoryTaxConsensus, applySalesTaxBasis, syncStoredSalesTaxBasis, applySalesPricing, ensureSalesReferences, confirmTaxEvidence, clearScopedTax, bind, update };
+module.exports = { id, money, snKey, view, mergeCandidates, currentCatalog, matchesLine, load, salesBasis, inventoryTaxConsensus, conversionInventoryTax, applySalesTaxBasis, syncStoredSalesTaxBasis, applySalesPricing, ensureSalesReferences, confirmTaxEvidence, clearScopedTax, bind, update };

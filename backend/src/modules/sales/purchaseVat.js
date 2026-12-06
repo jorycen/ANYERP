@@ -31,7 +31,7 @@ function calculateVat(lines, invoiceAmount, invoiceStatus) {
   }
   if (new Set(bases.map(x => x.version)).size > 1) throw taxError('税费规则版本不一致');
   if (bases.some(x => !Number.isFinite(Number(x.purchaseAmount)) || Number(x.purchaseAmount) < 0 ||
-    (x.service ? Number(x.purchaseAmount) !== 0 : !['收据', '专票13%'].includes(x.invoiceType)))) {
+    (x.service ? Number(x.purchaseAmount) !== 0 : !['收据', '专票13%'].includes(x.invoiceType) && !(x.invoiceType === '混合票税' && Number.isFinite(x.deductibleUnitCost))))) {
     throw taxError('采购票税金额或凭证类型无效');
   }
   const modes = new Set(bases.filter(x => !x.service).map(x => x.invoiceType));
@@ -40,6 +40,14 @@ function calculateVat(lines, invoiceAmount, invoiceStatus) {
   const cost = receipt ? 0 : money(bases.reduce((s, x, index) => {
     if (x.service || x.invoiceType === '收据') return s;
     const line = lines[index];
+    if (x.deductibleUnitCost != null) {
+      const quantity = Number(line.quantity);
+      const deduction = money(Number(x.deductibleUnitCost) * quantity);
+      if (!Number.isFinite(deduction) || quantity <= 0 || deduction < 0 || deduction > Number(x.purchaseAmount)) {
+        throw taxError('组装组件含税成本依据不完整');
+      }
+      return s + deduction;
+    }
     if (x.version === VERSION && (line.isCompanyPriced === true || line.costModeSnapshot === 'COMPANY_PRICE' ||
       (line.isCompanyPriced === undefined && ['product_standard_price', 'sn_special_price', 'approved_settlement_price_correction', 'historical_pn_cost_override'].includes(line.source)))) {
       if (line.unitPricing === null || line.unitPricing === undefined || !Number.isFinite(Number(line.unitPricing)) || Number(line.unitPricing) < 0 || !Number.isFinite(Number(line.quantity)) || Number(line.quantity) <= 0) throw taxError('公司定价税费依据不完整');
@@ -65,15 +73,22 @@ async function resolveDocumentTaxBasis(order, lines, transaction, originIndex = 
     const attached = line.inventoryFoundation;
     if (!isService(line) && attached?.basisId && attached.status === 'confirmed' &&
         !attached.source?.taxScope && attached.productId === line.productId &&
-        normalizeInvoiceType(attached.invoiceType) &&
+        (normalizeInvoiceType(attached.invoiceType) || (attached.invoiceType === '混合票税' && attached.deductibleUnitCost != null)) &&
         require('../inventory/foundation').matchesLine(attached, line) &&
         line.purchasePrice !== null && line.purchasePrice !== undefined &&
         Number.isFinite(Number(line.purchasePrice)) && Number(line.purchasePrice) >= 0) {
       result.push({ ...line, purchaseTaxBasis: { version: VERSION, status: 'confirmed', service: false,
-        invoiceType: normalizeInvoiceType(attached.invoiceType),
+        invoiceType: attached.invoiceType, deductibleUnitCost: attached.deductibleUnitCost,
         purchaseAmount: money(Number(line.purchasePrice) * Number(line.quantity)),
         source: 'inventory_foundation', basisId: attached.basisId, basisRevision: attached.revision } });
       continue;
+    }
+    if (!originIndex && visited.size === 0 && !isService(line)) {
+      const conversionTax = await require('../inventory/foundation').conversionInventoryTax(order, line, transaction);
+      if (conversionTax) {
+        result.push({ ...line, purchaseTaxBasis: conversionTax });
+        continue;
+      }
     }
     if (line.pricingOrigin?.sourceType === 'sales_return' && !isService(line)) {
       if (line.purchasePrice === null || line.purchasePrice === undefined || !Number.isFinite(Number(line.purchasePrice))) {

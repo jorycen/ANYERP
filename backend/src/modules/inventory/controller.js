@@ -4097,13 +4097,15 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
         : (product.gross_profit_cost_mode === 'COMPANY_PRICE' ? 'COMPANY_PRICE' : 'PURCHASE_PRICE');
       const expectedPricingFlag = receiptCostMode === 'COMPANY_PRICE' ? 1 : 0;
       // 采购申请决定计价方式；入库只继承，不能通过入库请求改写采购事实。
-      const purchaseFoundationReceipt = isPurchaseInbound && purchaseRequest ? {
+      const recoveryFoundationReceipt = String(inbound.source_type).toUpperCase() === 'SALES_COMPONENT_RECOVERY'
+        ? require('./conversionTax').splitReceipt(item.productId, Number(dbItem.unit_price || 0), `recovery:${inbound.source_no}`) : null;
+      const purchaseFoundationReceipt = recoveryFoundationReceipt || (isPurchaseInbound && purchaseRequest ? {
         productId: item.productId, purchaseId: purchaseRequest.request_id,
         purchaseNo: purchaseRequest.request_no, receiptItemId: dbItem.item_id,
         invoiceType: purchaseRequest.invoice_type, unitCost: dbItem.unit_price,
         zeroCostConfirmed: await require('../purchase/zeroCost').hasReceiptEvidence(inbound, dbItem, t),
         costMode: requestedCostMode
-      } : null;
+      } : null);
       if (isPurchaseInbound && receiptPurchaseItem && !requestedCostMode) {
         fail(409, `采购明细 ${receiptPurchaseItem.item_id} 缺少有效计价方式，请先修正采购申请`);
       }
@@ -6295,13 +6297,16 @@ async function createConversion(ctx) {
     const targetAction = conversionType === 'assemble' ? 'inventory_assemble_target' : 'inventory_split_target';
     const splitRemainingCost = conversionType === 'split' ? money(totalSourceCost - totalTargetCost) : 0;
     const movement = require('./foundationMovement');
+    const conversionTax = require('./conversionTax');
     const conversionFacts = [];
     for (const row of sourceRows) {
       const evidence = row.snRecord
         ? await movement.referenceReceipt(`sn_current:${row.snRecord.sn_id}`, row.product_id, t)
-        : await movement.inventoryReceipt(row.product_id, storeId, row.inventory_type, row.location_id, t);
+        : await movement.inventoryReceipt(row.product_id, storeId, row.inventory_type, row.location_id, t, row.quantity);
       await movement.save(`conversion_source:${conversionId}:${row.product_id}:${row.location_id || ''}`, row.product_id, evidence, t);
-      conversionFacts.push({ invoiceType: evidence.invoiceType, status: evidence.invoiceType ? 'confirmed' : 'pending', basisId: evidence.basisIds[0] });
+      conversionFacts.push(...(evidence.costLayers || [{ quantity: row.quantity, unitCost: evidence.unitCost,
+        invoiceType: evidence.invoiceType, deductibleUnitCost: evidence.deductibleUnitCost, estimated: evidence.costEstimated }])
+        .map(layer => ({ ...layer, basisIds: evidence.basisIds })));
     }
 
     for (const row of sourceRows) {
@@ -6339,10 +6344,10 @@ async function createConversion(ctx) {
 
     for (const row of targetRows) {
       let snId = null;
-      const foundationReceipt = movement.consensus(row.product_id, conversionFacts, `conversion:${conversionId}`);
-      foundationReceipt.unitCost = row.unit_cost;
-      foundationReceipt.zeroCostConfirmed = Number(row.unit_cost) === 0;
-      if (serviceCost > 0) { foundationReceipt.invoiceType = null; foundationReceipt.reason = '库存转换含服务成本，需确认服务采购票税'; }
+      const source = `conversion:${conversionId}`;
+      const foundationReceipt = conversionType === 'split'
+        ? conversionTax.splitReceipt(row.product_id, row.unit_cost, source)
+        : conversionTax.assemblyReceipt(row.product_id, row.unit_cost, totalTargetCost, conversionFacts, source);
       if (Number(row.product.need_sn) === 1) {
         const pnMaster = await ensurePn(row.product_id, row.pn_code, t);
         snId = generateUUID();

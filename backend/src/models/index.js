@@ -158,6 +158,7 @@ const Product = sequelize.define('Product', {
   remark: { type: DataTypes.STRING(512), allowNull: true },
   is_used_product: { type: DataTypes.TINYINT(1), defaultValue: 0 },
   gross_profit_cost_mode: { type: DataTypes.STRING(24), allowNull: false, defaultValue: 'PURCHASE_PRICE', comment: '销售毛利商品成本口径：COMPANY_PRICE公司定价，PURCHASE_PRICE采购价' },
+  purchase_allowed: { type: DataTypes.TINYINT(1), allowNull: false, defaultValue: 1 },
   is_focus_product: { type: DataTypes.TINYINT(1), defaultValue: 0, comment: '是否属于经营看板重点产品' },
   create_time: { type: DataTypes.DATE, comment: '创建时间' },
   status: { type: DataTypes.TINYINT, defaultValue: 1, comment: '1启用 0暂停' },

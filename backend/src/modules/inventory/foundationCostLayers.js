@@ -19,7 +19,7 @@ function remainingLayers(basis, quantity) {
     stored.reduce((sum, layer) => sum + layer.quantity, 0) === quantity) return stored;
   return [{ quantity, unitCost: basis?.status === 'conflict' ? null : costAmount(basis?.purchaseCost),
     invoiceType: basis?.status === 'confirmed' && !basis.source?.taxScope ? basis.invoiceType : null,
-    estimated: Boolean(basis?.costEstimated) }];
+    ...(basis?.deductibleUnitCost == null ? {} : { deductibleUnitCost: basis.deductibleUnitCost }), estimated: Boolean(basis?.costEstimated) }];
 }
 
 function changeLayers(basis, previousQuantity, quantity, receipt) {
@@ -34,8 +34,9 @@ function changeLayers(basis, previousQuantity, quantity, receipt) {
     const last = layers[layers.length - 1];
     const invoiceType = receipt?.invoiceType || null;
     const estimated = Boolean(receipt?.costEstimated);
-    if (last && last.unitCost === unitCost && last.invoiceType === invoiceType && last.estimated === estimated) last.quantity += increase;
-    else layers.push({ quantity: increase, unitCost, invoiceType, estimated });
+    const deductibleUnitCost = receipt?.deductibleUnitCost;
+    if (last && last.unitCost === unitCost && last.invoiceType === invoiceType && last.estimated === estimated && last.deductibleUnitCost === deductibleUnitCost) last.quantity += increase;
+    else layers.push({ quantity: increase, unitCost, invoiceType, ...(deductibleUnitCost == null ? {} : { deductibleUnitCost }), estimated });
   } else {
     let outgoing = -increase;
     while (outgoing > 0 && layers.length) {

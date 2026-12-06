@@ -1,5 +1,9 @@
 // Source writes feed the canonical foundation. Readers never perform migration
 // or mutate it. Quantity changes do not replace confirmed tax attributes.
+function movementInvoiceType(receipt, normalize) {
+  return receipt?.invoiceType === '混合票税' && receipt.deductibleUnitCost != null
+    ? receipt.invoiceType : normalize(receipt?.invoiceType);
+}
 let ready=false;
 const enable=()=>{ready=true;};
 async function captureSn(value,options={}){
@@ -15,9 +19,10 @@ async function captureSn(value,options={}){
     (await require('../../utils/costKnowledge').confirmedZeroSnIds([sn],transaction)).has(String(sn.sn_id)));
   if(!basis){const product=await M.Product.findByPk(sn.product_id,{raw:true,transaction});
     const line={productId:sn.product_id,snCode:sn.sn_code,productName:product?.name||'',quantity:1,purchasePrice:F.money(sn.inbound_price)};
-    const receipt=options.foundationReceipt;
+    const receipt=options.foundationReceipt || (String(sn.source_type).toUpperCase() === 'SALES_COMPONENT_RECOVERY'
+      ? require('./conversionTax').splitReceipt(sn.product_id, F.money(sn.inbound_price), 'sales_component_recovery') : null);
     const docs=receipt?.productId===sn.product_id
-      ? [{purchaseTaxBasis:{status:V.normalizeInvoiceType(receipt.invoiceType)?'confirmed':'pending',invoiceType:V.normalizeInvoiceType(receipt.invoiceType),source:receipt.source||'purchase_receipt',reason:receipt.reason,receipt}}]
+      ? [{purchaseTaxBasis:{status:movementInvoiceType(receipt, V.normalizeInvoiceType)?'confirmed':'pending',invoiceType:movementInvoiceType(receipt, V.normalizeInvoiceType),source:receipt.source||'purchase_receipt',reason:receipt.reason,receipt}}]
       : await V.resolveDocumentTaxBasis({store_id:sn.store_id},[line],transaction),tax=docs[0].purchaseTaxBasis;
     basis=await M.InventoryFoundation.create({basis_id:basisId,identity_key:key,product_id:sn.product_id,product_name:product?.name||'',entity_type:'sn_cycle',sn_code:sn.sn_code,batch_no:sn.batch_no,
       purchase_cost:Number(sn.inbound_price)>0||zeroConfirmed?F.money(sn.inbound_price):null,
@@ -30,7 +35,7 @@ async function captureSn(value,options={}){
           ? 'PURCHASE_PRICE'
           : product?.gross_profit_cost_mode||null,
       invoice_type:tax.status==='confirmed'?tax.invoiceType:null,status:tax.status==='confirmed'?'confirmed':'pending',
-      source_data:{source:'sn_intake',purchaseBasis:tax},revision:1,updated_by:'system'}, {transaction});
+      source_data:{source:'sn_intake',purchaseBasis:tax},reason:tax.reason||'',revision:1,updated_by:'system'}, {transaction});
   }
   if(!newlyCreated&&previous&&previous.status!=='out_stock'&&basis.product_id===sn.product_id){
     const patch={};
@@ -45,7 +50,7 @@ async function captureSn(value,options={}){
       await require('../../utils/businessActionLog').recordBusinessAction({businessType:'inventory_foundation',businessId:basisId,action:'sync_inventory_fact',user:{name:'system'},comment:'原库存业务确认的同周期基础信息变更',detail:{before,after:basis.toJSON(),snId:sn.sn_id},transaction});}
   }
   const receipt=options.foundationReceipt;
-  const receiptTax=receipt?.productId===sn.product_id ? V.normalizeInvoiceType(receipt.invoiceType) : null;
+  const receiptTax=receipt?.productId===sn.product_id ? movementInvoiceType(receipt, V.normalizeInvoiceType) : null;
   if (!newlyCreated && basis.status==='pending' && !basis.invoice_type && receiptTax) {
     await F.confirmTaxEvidence(basis,{version:V.VERSION,status:'confirmed',invoiceType:receiptTax,source:'explicit_stock_movement',receipt},
       {name:'system'},'原业务流转补齐明确票税依据',transaction);
@@ -81,11 +86,11 @@ async function captureInventory(value,options={}){
     const basisId = event ? F.id(key) : ref?.basis_id || F.id(key);
     const existing = await M.InventoryFoundation.findByPk(basisId, { transaction, lock: transaction.LOCK.UPDATE });
     const receipt = String(options.foundationReceipt?.productId) === String(inv.product_id) ? options.foundationReceipt : null;
-    const receiptTax = require('../sales/purchaseVat').normalizeInvoiceType(receipt?.invoiceType);
+    const receiptTax = movementInvoiceType(receipt, require('../sales/purchaseVat').normalizeInvoiceType);
     const { changeLayers, combineUnitCost } = require('./foundationCostLayers');
     const trackCost = increasing || trackedDecrease || !!receipt;
     const layers = trackCost ? changeLayers(oldView, priorQuantity, quantity, receipt && { ...receipt, invoiceType: receiptTax }) : null;
-    const invoiceType = layers?.[0]?.invoiceType && layers.every(layer => layer.invoiceType === layers[0].invoiceType)
+    const invoiceType = layers?.[0]?.invoiceType && layers.every(layer => layer.invoiceType === layers[0].invoiceType && layer.deductibleUnitCost === layers[0].deductibleUnitCost)
       ? layers[0].invoiceType : null;
     const importedCost = Number(price?.cost_price) > 0 || Number(price?.cost_price_locked) === 1 ? F.money(price?.cost_price) : null;
     const purchaseCost = layers ? combineUnitCost(layers) : importedCost;
@@ -97,7 +102,7 @@ async function captureInventory(value,options={}){
       invoice_type: invoiceType, status: invoiceType ? 'confirmed' : 'pending',
       reason: invoiceType ? '入库来源票税已传递，存量票种一致' : receipt?.reason || '库存来源的采购票种待确认',
       source_data: { source: 'inventory_intake', inventoryId: inv.inventory_id, previousBasisId: ref?.basis_id || null,
-        purchaseReceipt: receipt, costEstimated, ...(layers ? { costLayers: layers, priorQuantity, quantity } : {}) },
+        purchaseReceipt: receipt, costEstimated, deductibleUnitCost: invoiceType ? layers[0].deductibleUnitCost : undefined, ...(layers ? { costLayers: layers, priorQuantity, quantity } : {}) },
       revision: 1, updated_by: 'system'
     }, { transaction });
     if(ref&&ref.basis_id!==basisId)await ref.update({basis_id:basisId,store_id:inv.store_id},{transaction});
