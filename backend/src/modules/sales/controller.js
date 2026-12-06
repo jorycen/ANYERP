@@ -2914,17 +2914,24 @@ async function orderStoreChangeContext(ctx, transaction, orderId = ctx.params.or
   if (order.order_status !== '未归档' || order.archive_time) ctx.throw(409, '只有未归档订单可以切换门店');
   const source = await Store.findOne({ where: { store_id: order.store_id, status: 1, is_deleted: 0 }, transaction });
   if (!source?.distributor_id || !canAccessDistributor(user, source.distributor_id)) ctx.throw(403, '无权操作该订单归属门店');
-  const storeIds = await resolveSalesOrderStoreIds(user);
-  const where = { distributor_id: source.distributor_id, status: 1, is_deleted: 0,
+  const storeIds = await resolveOrderStoreIds(user);
+  const where = { distributor_id: { [Op.ne]: null }, status: 1, is_deleted: 0,
     store_id: { [Op.ne]: source.store_id, ...(storeIds.includes('*') ? {} : { [Op.in]: storeIds }) } };
   return { order, source, where };
 }
 
 async function listOrderStoreChanges(ctx, orderId = ctx.params.orderId) {
   const { source, where } = await orderStoreChangeContext(ctx, null, orderId);
-  const rows = await Store.findAll({ where, attributes: ['store_id', 'name'], order: [['name', 'ASC']], raw: true });
-  ctx.body = { code: 0, data: { current: { storeId: source.store_id, name: source.name },
-    stores: rows.map(row => ({ storeId: row.store_id, name: row.name })) } };
+  const rows = await Store.findAll({ where, attributes: ['store_id', 'name', 'distributor_id'], order: [['name', 'ASC']], raw: true });
+  const stores = rows.filter(row => row.distributor_id && canAccessDistributor(ctx.state.user, row.distributor_id));
+  const { Distributor } = require('../../models');
+  const ids = [...new Set([source.distributor_id, ...stores.map(row => row.distributor_id)])];
+  const distributors = await Distributor.findAll({ where: { distributor_id: ids }, attributes: ['distributor_id', 'name'], raw: true });
+  const names = new Map(distributors.map(row => [row.distributor_id, row.name]));
+  const option = row => ({ storeId: row.store_id, name: row.name, distributorId: row.distributor_id,
+    distributorName: names.get(row.distributor_id) || row.distributor_id,
+    label: `${names.get(row.distributor_id) || row.distributor_id} / ${row.name}` });
+  ctx.body = { code: 0, data: { current: option(source), stores: stores.map(option).sort((a, b) => a.label.localeCompare(b.label, 'zh-CN')) } };
 }
 
 async function checkOrderStorePayment(ctx, payment, from, to, transaction) {
@@ -2953,7 +2960,7 @@ async function changeOrderStore(ctx) {
     const { order, source, where } = await orderStoreChangeContext(ctx, transaction);
     if (order.store_id !== expectedStoreId) ctx.throw(409, '订单门店已变化，请刷新后重试');
     const target = await Store.findOne({ where: { ...where, [Op.and]: [{ store_id: targetId }] }, transaction });
-    if (!target) ctx.throw(403, '目标门店不在本订单的可切换范围');
+    if (!target?.distributor_id || !canAccessDistributor(ctx.state.user, target.distributor_id)) ctx.throw(403, '目标门店不在账号的授权经销商范围');
     if (order.mall_report_status === 'reported') ctx.throw(409, '订单已上报商场，请先处理上报记录');
     if (Number(order.inventory_reserved)) ctx.throw(409, '订单已占用库存，请先解除库存占用');
     if (Number(order.deposit_deduction_total) > 0 || selectedResourcesFromJson(order.deposit_items).length) {
@@ -2989,7 +2996,8 @@ async function changeOrderStore(ctx) {
     if (snapshot) await calculateAndSaveOrderGrossProfit(order.order_id, { transaction, force: true, final: false, calculatedBy: ctx.state.user.name || 'system' });
     await recordBusinessAction({ businessType: 'sales_order', businessId: order.order_id, businessNo: order.order_no,
       action: 'change_store', user: ctx.state.user, fromStatus: order.order_status, toStatus: order.order_status,
-      detail: { fromStoreId: source.store_id, toStoreId: target.store_id, fromStoreName: source.name, toStoreName: target.name }, transaction });
+      detail: { fromStoreId: source.store_id, toStoreId: target.store_id, fromStoreName: source.name, toStoreName: target.name,
+        fromDistributorId: source.distributor_id, toDistributorId: target.distributor_id }, transaction });
     return { storeId: target.store_id, name: target.name };
   });
   ctx.body = { code: 0, data: result, message: '订单门店已切换' };
