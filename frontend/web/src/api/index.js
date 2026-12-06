@@ -253,6 +253,9 @@ function exportExcel(url, params, fallbackFileName) {
 export default {
   getProductCategoryProfit: params => api.get('/report/product-category-operations/profit', { params }),
   getServiceProviderPickup: params => api.get('/report/product-category-operations/pickup', { params }),
+  getSecondaryQuoteVendors: () => api.get('/inventory/secondary-quotes/vendors'),
+  createSecondaryQuoteVendor: data => api.post('/inventory/secondary-quotes/vendors', data),
+  saveSecondaryQuotes: data => api.post('/inventory/secondary-quotes', data),
   getSecondaryQuoteComparison: params => api.get('/inventory/secondary-quotes/comparison', { params }),
   getSecondaryQuoteHistory: params => api.get('/inventory/secondary-quotes/history', { params }),
   getExpenseDeductionOptions: storeId => api.get('/finance/expense/profit-deduction-options',{params:{storeId}}),

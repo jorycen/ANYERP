@@ -1,7 +1,7 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { Op, QueryTypes } = require('sequelize');
 const { sequelize, Product, ProductPn } = require('../../models');
-const { canAccessDistributor, normalizeRoles } = require('../../utils/distributorScope');
+const { normalizeRoles } = require('../../utils/distributorScope');
 const { parseQuoteText, PLAIN_UNTAXED } = require('./secondaryQuoteParser');
 const supplierInventory = require('./supplierInventory');
 
@@ -12,9 +12,8 @@ let ready;
 
 async function scope(ctx) {
   const user = ctx.state.user || {};
-  const distributor = String(user.distributorId || user.distributor_id || '');
-  if (!distributor || !normalizeRoles(user).includes('admin') || !canAccessDistributor(user, distributor)) {
-    ctx.throw(403, '仅经销商账号可以使用商品比价');
+  if (!normalizeRoles(user).some(role => role === 'admin' || role === 'boss')) {
+    ctx.throw(403, '仅管理员和老板账号可以使用商品比价');
   }
   ready ||= sequelize.query(`CREATE TABLE IF NOT EXISTS T_SECONDARY_QUOTE_VENDOR (
     id CHAR(32) PRIMARY KEY, distributor_id VARCHAR(32) NOT NULL, name VARCHAR(80) NOT NULL,
@@ -28,7 +27,6 @@ async function scope(ctx) {
     KEY (distributor_id, vendor_id, match_key), KEY (distributor_id, pn_id, uploaded_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)).catch(error => { ready = null; throw error; });
   await ready;
-  return distributor;
 }
 
 const select = (sql, replacements, transaction) => sequelize.query(sql, { replacements, transaction, type: QueryTypes.SELECT });
@@ -36,28 +34,32 @@ const write = (sql, replacements, transaction) => sequelize.query(sql, { replace
 const success = (ctx, data) => { ctx.body = { code: 0, data }; };
 
 async function vendors(ctx) {
-  const distributor = await scope(ctx);
-  success(ctx, await select('SELECT id, name, convention FROM T_SECONDARY_QUOTE_VENDOR WHERE distributor_id = ? ORDER BY name', [distributor]));
+  await scope(ctx);
+  success(ctx, await select('SELECT id, name, convention FROM T_SECONDARY_QUOTE_VENDOR ORDER BY name, id', []));
 }
 
 async function createVendor(ctx) {
-  const distributor = await scope(ctx);
+  await scope(ctx);
   const { name, plainUntaxed } = ctx.request.body || {};
   const label = String(name || '').trim();
   if (!label || label.length > 80) ctx.throw(400, '请输入 1 到 80 字的二批商名称');
-  await write('INSERT INTO T_SECONDARY_QUOTE_VENDOR VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE name = name',
-    [id(), distributor, label, plainUntaxed === true ? PLAIN_UNTAXED : 'explicit']);
+  const [existing] = await select('SELECT id FROM T_SECONDARY_QUOTE_VENDOR WHERE name = ? LIMIT 1', [label]);
+  if (!existing) {
+    await write('INSERT INTO T_SECONDARY_QUOTE_VENDOR VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE name = name',
+      [id(), '', label, plainUntaxed === true ? PLAIN_UNTAXED : 'explicit']);
+  }
   await vendors(ctx);
 }
 
 async function save(ctx) {
-  const distributor = await scope(ctx);
+  await scope(ctx);
   const { vendorId, text, requestId } = ctx.request.body || {};
   if (typeof text !== 'string' || !text.trim() || text.length > 20000 || !/^[\w-]{10,80}$/.test(requestId || '')) {
     ctx.throw(400, '请输入不超过 20000 字的报价');
   }
-  const [vendor] = await select('SELECT id, convention FROM T_SECONDARY_QUOTE_VENDOR WHERE distributor_id = ? AND id = ?', [distributor, String(vendorId || '')]);
+  const [vendor] = await select('SELECT id, convention, distributor_id FROM T_SECONDARY_QUOTE_VENDOR WHERE id = ?', [String(vendorId || '')]);
   if (!vendor) ctx.throw(404, '二批商不存在');
+  const distributor = vendor.distributor_id;
   const batch = key(requestId);
   const lines = parseQuoteText(text, vendor.convention);
   if (!lines.length || lines.length > 500) ctx.throw(400, '每批请输入 1 到 500 行报价');
@@ -89,10 +91,10 @@ async function save(ctx) {
 }
 
 async function pending(ctx) {
-  const distributor = await scope(ctx);
+  await scope(ctx);
   success(ctx, await select(`SELECT q.id, q.raw, q.configuration, q.issue, q.taxed, q.untaxed, v.name AS vendor
     FROM T_SECONDARY_QUOTE_LINE q JOIN T_SECONDARY_QUOTE_VENDOR v ON v.id = q.vendor_id
-    WHERE q.distributor_id = ? AND q.pn_id IS NULL ORDER BY q.uploaded_at DESC, q.line_no LIMIT 100`, [distributor]));
+    WHERE q.pn_id IS NULL ORDER BY q.uploaded_at DESC, q.line_no LIMIT 100`, []));
 }
 
 async function candidates(ctx) {
@@ -115,7 +117,7 @@ async function candidates(ctx) {
 }
 
 async function confirm(ctx) {
-  const distributor = await scope(ctx);
+  await scope(ctx);
   const { pnId, taxed, untaxed } = ctx.request.body || {};
   const pn = await ProductPn.findOne({ where: { pn_id: String(pnId || ''), is_deleted: 0, status: 1 }, raw: true });
   if (!pn || !await Product.findOne({ where: { product_id: pn.product_id, is_deleted: 0, status: 1 }, raw: true })) ctx.throw(400, '请选择有效商品 PN');
@@ -124,8 +126,9 @@ async function confirm(ctx) {
     if (!/^\d{1,10}(\.\d{1,2})?$/.test(String(value)) || Number(value) <= 0) ctx.throw(400, '请输入有效报价金额');
     return String(value);
   };
-  const [line] = await select('SELECT vendor_id FROM T_SECONDARY_QUOTE_LINE WHERE id = ? AND distributor_id = ?', [ctx.params.id, distributor]);
+  const [line] = await select('SELECT vendor_id, distributor_id FROM T_SECONDARY_QUOTE_LINE WHERE id = ?', [ctx.params.id]);
   if (!line) ctx.throw(404, '报价不存在');
+  const distributor = line.distributor_id;
   await sequelize.transaction(async transaction => {
     await select('SELECT id FROM T_SECONDARY_QUOTE_VENDOR WHERE id = ? AND distributor_id = ? FOR UPDATE', [line.vendor_id, distributor], transaction);
     const [row] = await select('SELECT * FROM T_SECONDARY_QUOTE_LINE WHERE id = ? AND distributor_id = ? FOR UPDATE', [ctx.params.id, distributor], transaction);

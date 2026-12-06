@@ -1,3 +1,4 @@
+const { accessibleDistributorIds, isBoss } = require('../../utils/distributorScope');
 const { scope, select, success, supplierInventory } = require('./secondaryQuotes');
 const foundation = require('./foundation');
 const { remainingLayers, combineUnitCost } = require('./foundationCostLayers');
@@ -7,13 +8,13 @@ function effectiveSupplierQuote(quote, today) {
   return { ...quote, price: quote.agent, price_type: quote.agent == null ? '促销已到期' : '代理价' };
 }
 
-async function salesCosts(distributor, stores, products) {
+async function salesCosts(stores, products) {
   if (!stores.length || !products.length) return new Map();
   const location = `JOIN T_LOCATION l ON l.location_id = stock.location_id AND l.store_id = stock.store_id
     AND l.type = 'normal_qty' AND l.status = 1 JOIN T_STORE st ON st.store_id = stock.store_id
     JOIN T_PRODUCT p ON p.product_id = stock.product_id`;
-  const where = 'st.distributor_id = ? AND st.status = 1 AND st.is_deleted = 0 AND stock.store_id IN (?) AND stock.product_id IN (?)';
-  const args = [distributor, stores, products];
+  const where = 'st.status = 1 AND st.is_deleted = 0 AND stock.store_id IN (?) AND stock.product_id IN (?)';
+  const args = [stores, products];
   const [sn, inventory] = await Promise.all([
     select(`SELECT stock.sn_id, stock.product_id, stock.pn_id, stock.pn_code, stock.store_id, stock.batch_no
       FROM T_PRODUCT_SN stock ${location} WHERE ${where} AND p.need_sn = 1
@@ -42,37 +43,44 @@ function lowest(rows, field) {
 }
 
 async function compare(ctx) {
-  const distributor = await scope(ctx);
+  await scope(ctx);
   await supplierInventory.ensureQuoteTable();
   const keyword = `%${String(ctx.query.keyword || '').trim().slice(0, 80).replace(/[\\%_]/g, '\\$&')}%`;
   const page = Math.min(100000, Math.max(1, Math.floor(Number(ctx.query.page) || 1)));
   const size = 25;
+  const user = ctx.state.user;
+  const allStores = isBoss(user);
+  const stores = (user.accessibleStoreIds || []).map(String);
+  const storeId = String(ctx.query.storeId || '');
+  const storeAccess = allStores || stores.includes('*');
+  if (storeId && !storeAccess && !stores.includes(storeId)) ctx.throw(403, '无权查看该门店');
+  const permittedStores = storeId ? [storeId] : storeAccess
+    ? (await select('SELECT store_id FROM T_STORE WHERE status = 1 AND is_deleted = 0', [])).map(row => row.store_id)
+    : stores;
+  const distributors = accessibleDistributorIds(user);
+  const supplierScope = distributors.includes('*') ? '' : 'distributor_id IN (?) AND ';
+  const supplierArgs = supplierScope ? [distributors.length ? distributors : ['__NO_DISTRIBUTOR__']] : [];
   const where = `FROM T_PRODUCT_PN pn JOIN T_PRODUCT p ON p.product_id = pn.product_id
     WHERE pn.status = 1 AND pn.is_deleted = 0 AND p.status = 1 AND p.is_deleted = 0
     AND (p.name LIKE ? OR pn.pn_code LIKE ?)
-    AND (EXISTS (SELECT 1 FROM T_SECONDARY_QUOTE_LINE q WHERE q.distributor_id = ? AND q.pn_id = pn.pn_id)
-      OR EXISTS (SELECT 1 FROM T_SUPPLIER_QUOTE_CURRENT s WHERE s.distributor_id = ? AND s.normalized_pn = REPLACE(UPPER(pn.pn_code), ' ', ''))) `;
-  const args = [keyword, keyword, distributor, distributor];
+    AND (EXISTS (SELECT 1 FROM T_SECONDARY_QUOTE_LINE q WHERE q.pn_id = pn.pn_id)
+      OR EXISTS (SELECT 1 FROM T_SUPPLIER_QUOTE_CURRENT s WHERE ${supplierScope}s.normalized_pn = REPLACE(UPPER(pn.pn_code), ' ', ''))) `;
+  const args = [keyword, keyword, ...supplierArgs];
   const [[{ total }], products] = await Promise.all([
     select(`SELECT COUNT(*) AS total ${where}`, args),
     select(`SELECT pn.pn_id, pn.pn_code, p.product_id, p.name ${where} ORDER BY p.name, pn.pn_id LIMIT ? OFFSET ?`, [...args, size, (page - 1) * size])
   ]);
   if (!products.length) return success(ctx, { rows: [], total, page, size });
-  const stores = (ctx.state.user.accessibleStoreIds || []).map(String);
-  const storeId = String(ctx.query.storeId || '');
-  if (storeId && !stores.includes('*') && !stores.includes(storeId)) ctx.throw(403, '无权查看该门店');
-  const permittedStores = storeId ? [storeId] : stores.includes('*')
-    ? (await select('SELECT store_id FROM T_STORE WHERE distributor_id = ? AND status = 1 AND is_deleted = 0', [distributor])).map(row => row.store_id) : stores;
   const [suppliers, quotes, costs] = await Promise.all([
-    select('SELECT * FROM T_SUPPLIER_QUOTE_CURRENT WHERE distributor_id = ? AND normalized_pn IN (?)',
-      [distributor, products.map(row => supplierInventory.normalizePn(row.pn_code, 'changhong'))]),
+    select(`SELECT * FROM T_SUPPLIER_QUOTE_CURRENT WHERE ${supplierScope}normalized_pn IN (?) ORDER BY uploaded_at DESC, distributor_id`,
+      [...supplierArgs, products.map(row => supplierInventory.normalizePn(row.pn_code, 'changhong'))]),
     select(`SELECT q.id, q.pn_id, q.taxed, q.untaxed, q.raw, q.remarks, q.uploaded_at, q.vendor_id, q.match_key, v.name AS vendor
       FROM T_SECONDARY_QUOTE_LINE q JOIN T_SECONDARY_QUOTE_VENDOR v ON v.id = q.vendor_id
-      WHERE q.distributor_id = ? AND q.pn_id IN (?) AND NOT EXISTS (
+      WHERE q.pn_id IN (?) AND NOT EXISTS (
         SELECT 1 FROM T_SECONDARY_QUOTE_LINE n WHERE n.distributor_id = q.distributor_id AND n.vendor_id = q.vendor_id
           AND n.pn_id = q.pn_id AND n.match_key = q.match_key AND n.uploaded_at > q.uploaded_at)
-      ORDER BY q.uploaded_at DESC, q.id`, [distributor, products.map(row => row.pn_id)]),
-    salesCosts(distributor, permittedStores, products.map(row => row.product_id))
+      ORDER BY q.uploaded_at DESC, q.id`, [products.map(row => row.pn_id)]),
+    salesCosts(permittedStores, products.map(row => row.product_id))
   ]);
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format();
   const rows = products.map(product => {
@@ -90,19 +98,20 @@ async function compare(ctx) {
       ? (Number(quote[field]) - average).toFixed(2) : null;
     return { ...product, average, averageStatus: !layers.length ? '无在库成本' : average === null ? '成本待核实' : invoice,
       layers, jiahua, huiyi, taxed, untaxed, details,
-      differences: { jiahua: difference(jiahua, 'price', '专票13%'), huiyi: difference(huiyi, 'price', '专票13%') } };
+      differences: { jiahua: difference(jiahua, 'price', '专票13%'), huiyi: difference(huiyi, 'price', '专票13%'),
+        taxed: difference(taxed, 'taxed', '专票13%'), untaxed: difference(untaxed, 'untaxed', '收据') } };
   });
   success(ctx, { rows, total, size, page });
 }
 
 async function history(ctx) {
-  const distributor = await scope(ctx);
+  await scope(ctx);
   const pnId = String(ctx.query.pnId || '').slice(0, 32);
   const page = Math.min(100000, Math.max(1, Math.floor(Number(ctx.query.page) || 1)));
   const rows = await select(`SELECT q.id, q.taxed, q.untaxed, q.raw, q.uploaded_at, v.name AS vendor
     FROM T_SECONDARY_QUOTE_LINE q JOIN T_SECONDARY_QUOTE_VENDOR v ON v.id = q.vendor_id
-    WHERE q.distributor_id = ? AND q.pn_id = ? ORDER BY q.uploaded_at DESC, q.line_no, q.id LIMIT 26 OFFSET ?`,
-  [distributor, pnId, (page - 1) * 25]);
+    WHERE q.pn_id = ? ORDER BY q.uploaded_at DESC, q.line_no, q.id LIMIT 26 OFFSET ?`,
+  [pnId, (page - 1) * 25]);
   success(ctx, { rows: rows.slice(0, 25), hasMore: rows.length > 25, page });
 }
 

@@ -1,4 +1,23 @@
 <template>
+  <el-collapse v-model="importPanels" class="quote-import">
+    <el-collapse-item name="import" title="导入二批报价">
+      <div class="quote-toolbar">
+        <el-select v-model="vendorId" placeholder="选择二批商" :disabled="saving" @change="resetImport">
+          <el-option v-for="vendor in vendors" :key="vendor.id" :label="vendor.name" :value="vendor.id" />
+        </el-select>
+        <el-button :disabled="saving" @click="addingVendor = !addingVendor">新增二批商</el-button>
+      </div>
+      <div v-if="addingVendor" class="quote-toolbar">
+        <el-input v-model="vendorName" maxlength="80" placeholder="二批商名称" :disabled="saving" />
+        <el-checkbox v-model="plainUntaxed" :disabled="saving">裸价未税，H 为含税</el-checkbox>
+        <el-button :loading="saving" :disabled="!vendorName.trim()" @click="addVendor">保存二批商</el-button>
+      </div>
+      <el-input v-model="quoteText" type="textarea" :rows="4" maxlength="20000" placeholder="输入或粘贴二批报价" :disabled="saving" @input="resetImport" />
+      <el-button type="primary" :loading="saving" :disabled="!vendorId || !quoteText.trim()" @click="importQuotes">保存并分析</el-button>
+      <el-alert v-if="importError" type="error" :title="importError" :closable="false" />
+      <el-alert v-if="importResult" type="success" :title="`已保存，已匹配 ${importResult.matched} 条，待确认 ${importResult.pending} 条`" :closable="false" />
+    </el-collapse-item>
+  </el-collapse>
   <div class="quote-toolbar">
     <el-input v-model="keyword" placeholder="搜索商品名称或 PN" clearable @keyup.enter="load(1)" />
     <el-button type="primary" :loading="loading" @click="load(1)">查询</el-button>
@@ -35,10 +54,10 @@
       <template #default="{ row }">{{ money(row.huiyi?.price) }}<div>{{ row.huiyi?.price_type }}</div><div v-if="row.differences.huiyi !== null">较成本 {{ money(row.differences.huiyi) }}</div></template>
     </el-table-column>
     <el-table-column label="二批最低未税" min-width="125">
-      <template #default="{ row }">{{ money(row.untaxed?.untaxed) }}<div>{{ row.untaxed?.vendor }}</div></template>
+      <template #default="{ row }">{{ money(row.untaxed?.untaxed) }}<div>{{ row.untaxed?.vendor }}</div><div v-if="row.differences.untaxed != null">较成本 {{ money(row.differences.untaxed) }}</div></template>
     </el-table-column>
     <el-table-column label="二批最低含税" min-width="125">
-      <template #default="{ row }">{{ money(row.taxed?.taxed) }}<div>{{ row.taxed?.vendor }}</div></template>
+      <template #default="{ row }">{{ money(row.taxed?.taxed) }}<div>{{ row.taxed?.vendor }}</div><div v-if="row.differences.taxed != null">较成本 {{ money(row.differences.taxed) }}</div></template>
     </el-table-column>
   </el-table>
   <el-pagination v-if="total > size" :total="total" :page-size="size" :current-page="page" layout="prev, pager, next, total" @current-change="load" />
@@ -75,22 +94,26 @@ const historyError = ref('')
 const money = value => value == null ? '—' : `¥${Number(value).toFixed(2)}`
 const date = value => value ? new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) : '—'
 
-async function load(next) {
-  if (loading.value) return
+let comparisonRequest = 0
+async function load(next, force = false) {
+  if (loading.value && !force) return
+  const request = ++comparisonRequest
   loading.value = true
   error.value = ''
   try {
     const result = await api.getSecondaryQuoteComparison({ keyword: keyword.value, page: next })
     if (result.code !== 0) throw new Error(result.message || '比价查询失败')
+    if (request !== comparisonRequest) return
     rows.value = result.data.rows
     page.value = result.data.page
     total.value = Number(result.data.total)
     size.value = result.data.size
   } catch (failure) {
+    if (request !== comparisonRequest) return
     error.value = failure.response?.data?.message || failure.message
     rows.value = []
     total.value = 0
-  } finally { loading.value = false }
+  } finally { if (request === comparisonRequest) loading.value = false }
 }
 
 function openHistory(product) {
@@ -117,10 +140,74 @@ async function loadHistory(next) {
   } finally { historyLoading.value = false }
 }
 
-onMounted(() => load(1))
+const importPanels = ref([])
+const vendors = ref([])
+const vendorId = ref('')
+const addingVendor = ref(false)
+const vendorName = ref('')
+const plainUntaxed = ref(false)
+const quoteText = ref('')
+const saving = ref(false)
+const importError = ref('')
+const importResult = ref(null)
+let requestId
+
+function resetImport() {
+  requestId = undefined
+  importResult.value = null
+}
+
+async function withImportStatus(action) {
+  if (saving.value) return
+  saving.value = true
+  importError.value = ''
+  try {
+    await action()
+  } catch (failure) {
+    importError.value = failure.response?.data?.message || failure.message
+  } finally {
+    saving.value = false
+  }
+}
+
+function readResult(result) {
+  if (result.code !== 0) throw new Error(result.message || '二批报价操作失败')
+  return result.data
+}
+
+function addVendor() {
+  return withImportStatus(async () => {
+    const name = vendorName.value.trim()
+    vendors.value = readResult(await api.createSecondaryQuoteVendor({ name, plainUntaxed: plainUntaxed.value }))
+    vendorId.value = vendors.value.find(vendor => vendor.name === name)?.id || ''
+    addingVendor.value = false
+    vendorName.value = ''
+    plainUntaxed.value = false
+    resetImport()
+  })
+}
+
+function importQuotes() {
+  return withImportStatus(async () => {
+    requestId ||= `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    importResult.value = readResult(await api.saveSecondaryQuotes({ vendorId: vendorId.value, text: quoteText.value, requestId }))
+    requestId = undefined
+    quoteText.value = ''
+    await load(1, true)
+  })
+}
+
+onMounted(() => {
+  load(1)
+  withImportStatus(async () => {
+    vendors.value = readResult(await api.getSecondaryQuoteVendors())
+  })
+})
 </script>
 
 <style scoped>
+.quote-import { margin-bottom: 12px; }
+.quote-import .el-textarea { margin-bottom: 8px; }
 .quote-toolbar { display: flex; gap: 12px; margin-bottom: 12px; max-width: 420px; }
 .quote-details { padding: 8px 24px; overflow-wrap: anywhere; }
 </style>

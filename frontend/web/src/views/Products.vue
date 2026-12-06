@@ -303,7 +303,7 @@
 
         <!-- ========== Tab 3: 价格管理 ========== -->
         <el-tab-pane v-if="!productApprovalOnly" label="价格管理" name="price">
-          <el-button v-if="currentRoleCodes.includes('admin') && (currentUserInfo.distributorId || currentUserInfo.distributor_id)" @click="showQuoteComparison = true">商品比价</el-button>
+          <el-button v-if="currentRoleCodes.some(role => role === 'admin' || role === 'boss')" @click="showQuoteComparison = true">商品比价</el-button>
           <el-dialog v-model="showQuoteComparison" title="商品比价" width="min(1260px, 96vw)" destroy-on-close>
             <QuoteComparison v-if="showQuoteComparison" />
           </el-dialog>
