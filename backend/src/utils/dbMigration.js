@@ -286,7 +286,14 @@ async function ensureApprovalSchemaCompatibility() {
   `);
 }
 
+async function ensureProductPurchaseAllowedSchema() {
+  await checkAndAddColumn('T_PRODUCT', 'PURCHASE_ALLOWED', 'TINYINT(1) NOT NULL DEFAULT 1');
+  // Product model reads include this field, so failed DDL must block readiness.
+  await sequelize.query('SELECT PURCHASE_ALLOWED FROM T_PRODUCT LIMIT 0');
+}
+
 async function runSchemaMigrations() {
+  await ensureProductPurchaseAllowedSchema();
   await checkAndCreateTable('T_INVENTORY_THRESHOLD_CONFIG', `
     CREATE TABLE T_INVENTORY_THRESHOLD_CONFIG (
       CONFIG_ID VARCHAR(64) NOT NULL,
@@ -1692,7 +1699,7 @@ async function runMigrations() {
     await checkAndAddColumn('T_PRODUCT', 'T_MIN_SALE_PRICE', 'DECIMAL(12,2) COMMENT "老最低售价备份"', 'T_STANDARD_PRICE');
     await checkAndAddColumn('T_PRODUCT', 'CATEGORY_ID', 'VARCHAR(32) COMMENT "分类ID"', 'NAME');
     await checkAndAddColumn('T_PRODUCT', 'CONFIG', 'VARCHAR(512) COMMENT "产品配置"', 'CATEGORY');
-    await checkAndAddColumn('T_PRODUCT', 'PURCHASE_ALLOWED', 'TINYINT(1) NOT NULL DEFAULT 1');
+    await ensureProductPurchaseAllowedSchema();
     await checkAndAddColumn('T_PRODUCT', 'IS_FOCUS_PRODUCT', 'TINYINT(1) NOT NULL DEFAULT 0 COMMENT "是否属于经营看板重点产品"', 'REMARK');
     await checkAndAddColumn('T_PRODUCT', 'CREATE_TIME', 'DATETIME COMMENT "创建时间"', 'CONFIG');
     await checkAndAddIndex('T_PRODUCT', 'idx_product_focus', 'ALTER TABLE T_PRODUCT ADD INDEX idx_product_focus (IS_FOCUS_PRODUCT, IS_DELETED, STATUS)');
@@ -5128,6 +5135,7 @@ async function seedPermissionData() {
 }
 
 module.exports = {
+  ensureProductPurchaseAllowedSchema,
   ensureExpenseItemsSchema,
   ensureInventoryFoundationSchema,
   ensureProfitAdjustmentCorrectionSchema,
