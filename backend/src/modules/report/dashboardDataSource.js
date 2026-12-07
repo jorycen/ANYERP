@@ -693,6 +693,8 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
 
   async getEmployeeOrderRows(filters, range) {
     const where = buildSalesWhere(filters, range, { performance: true });
+    const category = filters.allocateCustomerSourceCategory === true;
+    const salesAmount = category ? `SUM(${orderItemSalesAmountSql()})` : 'MAX(COALESCE(o.TOTAL_AMOUNT, 0))';
     const sales = await this.query(
       `SELECT o.ORDER_ID AS order_id,
               o.ORDER_NO AS order_no,
@@ -704,7 +706,7 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
               o.CREATE_USER AS create_user,
               o.AUXILIARY_SALES_LIST AS auxiliary_sales_list,
               o.CUSTOMER_SOURCE AS customer_source,
-              ROUND(MAX(COALESCE(o.TOTAL_AMOUNT, 0)), 2) AS sales_amount,
+              ROUND(${salesAmount}, 2) AS sales_amount,
               ROUND(SUM(CASE WHEN gp.ORDER_ID IS NOT NULL THEN gp.GROSS_PROFIT_AMOUNT
                 * CASE WHEN COALESCE(oit.ITEM_SUBTOTAL, 0) <> 0 THEN COALESCE(oi.SUBTOTAL, 0) / oit.ITEM_SUBTOTAL ELSE 1 / GREATEST(oit.ITEM_COUNT, 1) END
                 ELSE COALESCE(oi.SALES_GROSS_PROFIT, 0) END), 2) AS base_gross_profit
@@ -722,6 +724,25 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
     );
     const returnWhere = buildSalesWhere(filters,range,{performance:true,dateSql:'rgp.CREATE_TIME'}).sql
       .replace('o.ORDER_STATUS IN (:archivedStatuses)', '1 = 1');
+    const returnShare = category
+      ? ' * (CASE WHEN returned.totalAmount > 0 THEN matched.amount / returned.totalAmount ELSE matched.lineCount / NULLIF(returned.lineCount, 0) END)'
+      : '';
+    const returnJoin = category ? `INNER JOIN LATERAL (
+           SELECT SUM(ABS(COALESCE(x.SUBTOTAL, 0))) totalAmount, COUNT(*) lineCount
+             FROM T_SALES_RETURN_REQUEST_ITEM x WHERE x.RETURN_ID = rgp.RETURN_ID
+         ) returned ON TRUE
+         INNER JOIN LATERAL (
+           SELECT SUM(ABS(COALESCE(ri.SUBTOTAL, 0))) amount, COUNT(*) lineCount
+             FROM T_SALES_RETURN_REQUEST_ITEM ri
+             LEFT JOIN T_ORDER_ITEM ro ON ro.ITEM_ID=ri.ORDER_ITEM_ID AND ro.ORDER_ID=o.ORDER_ID
+             JOIN T_PRODUCT rp ON rp.PRODUCT_ID=COALESCE(ro.PRODUCT_ID,ri.PRODUCT_ID)
+            WHERE ri.RETURN_ID=rgp.RETURN_ID
+              AND (rp.CATEGORY=:productLine OR rp.CATEGORY LIKE :productLinePrefix)
+         ) matched ON matched.lineCount > 0` : `INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
+         LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = oi.PRODUCT_ID`;
+    const returnFilters = category ? buildSalesWhere(filters, range, {
+      performance: true, dateSql: 'rgp.CREATE_TIME', includeProduct: false
+    }).sql.replace('o.ORDER_STATUS IN (:archivedStatuses)', '1 = 1') : returnWhere;
     const returns = await this.query(
       `SELECT DISTINCT CONCAT('return:', rgp.LEDGER_ID) AS order_id,
               rgp.RETURN_NO AS order_no, rgp.ORDER_NO AS source_order_no,
@@ -731,14 +752,13 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
               s.NAME AS store_name, rgp.STAFF_ID AS create_staff_id,
               rgp.EMPLOYEE_NAME AS create_user, '[]' AS auxiliary_sales_list,
               rgp.PARTICIPANT_ROLE AS participant_role,
-              rgp.RETURNED_SALES_AMOUNT AS sales_amount,
-              rgp.GROSS_PROFIT_AMOUNT AS base_gross_profit
+              ROUND(rgp.RETURNED_SALES_AMOUNT${returnShare}, 2) AS sales_amount,
+              ROUND(rgp.GROSS_PROFIT_AMOUNT${returnShare}, 2) AS base_gross_profit
          FROM T_SALES_RETURN_GROSS_PROFIT rgp
          INNER JOIN T_ORDER o ON o.ORDER_ID = rgp.ORDER_ID
-         INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID
-         LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = oi.PRODUCT_ID
+         ${returnJoin}
          LEFT JOIN T_STORE s ON s.STORE_ID = rgp.STORE_ID
-        WHERE ${returnWhere}`, where.replacements);
+        WHERE ${returnFilters}`, where.replacements);
     const adjustmentWhere = buildSalesWhere(filters,range,{performance:true,dateSql:commissionDates.adjustmentSql()}).sql.replace('o.ORDER_STATUS IN (:archivedStatuses)', '1 = 1');
     const returnAdjustments = await this.query(
       `SELECT DISTINCT CONCAT('return-adjustment:', pa.ADJUSTMENT_ID) AS order_id,
@@ -754,12 +774,28 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
         LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = oi.PRODUCT_ID
         LEFT JOIN T_STORE s ON s.STORE_ID = o.STORE_ID
         WHERE pa.STATUS = 'approved'
-          AND ${adjustmentWhere}`, where.replacements);
+          AND ${adjustmentWhere}
+          ${category ? 'AND (pa.PRODUCT_ID IS NULL OR pa.PRODUCT_ID = oi.PRODUCT_ID)' : ''}`, where.replacements);
     const rewards = await require('../customerOps/profitEvents').events(filters, range, this.query.bind(this));
     return [...sales, ...returns, ...returnAdjustments, ...rewards].sort((a, b) => new Date(b.create_time) - new Date(a.create_time));
   }
 
   async getApprovedAdjustments(filters, range) {
+    if (filters.allocateCustomerSourceCategory) {
+      const { sql, replacements } = buildSalesWhere(filters, range, { performance: true, dateSql: commissionDates.adjustmentSql() });
+      return this.query(
+        `SELECT CONCAT('return-adjustment:', pa.ADJUSTMENT_ID) AS orderId, NULL AS participantKey,
+                ROUND(MAX(pa.SIGNED_AMOUNT) * CASE WHEN MAX(pa.PRODUCT_ID) IS NOT NULL THEN 1
+                  WHEN MAX(oit.ITEM_SUBTOTAL) <> 0 THEN SUM(COALESCE(oi.SUBTOTAL, 0)) / MAX(oit.ITEM_SUBTOTAL)
+                  ELSE COUNT(*) / GREATEST(MAX(oit.ITEM_COUNT), 1) END, 2) AS signedAmount,
+                MAX(pa.REASON) AS reason, MAX(pa.ADJUSTMENT_TYPE) AS adjustmentType, MAX(pa.ADJUSTMENT_NO) AS adjustmentNo
+           FROM T_PERFORMANCE_PROFIT_ADJUSTMENT pa JOIN T_ORDER o ON o.ORDER_ID = pa.ORDER_ID
+           ${orderItemTotalsJoin()}
+           JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID AND (pa.PRODUCT_ID IS NULL OR pa.PRODUCT_ID = oi.PRODUCT_ID)
+           LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = oi.PRODUCT_ID
+          WHERE pa.STATUS = 'approved' AND ${sql.replace('o.ORDER_STATUS IN (:archivedStatuses)', '1 = 1')}
+          GROUP BY pa.ADJUSTMENT_ID`, replacements);
+    }
     const where = buildSalesWhere(filters, range, { includeProduct: false, performance: true, dateSql:commissionDates.adjustmentSql() });
     return this.query(
       `SELECT CONCAT('return-adjustment:',pa.ADJUSTMENT_ID) AS orderId,

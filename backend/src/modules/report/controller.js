@@ -473,7 +473,11 @@ function buildInventoryReportMetrics(categoryStats = []) {
 async function loadCustomerSourceEvents(ctx) {
   const { buildRanges } = require('./dashboardService');
   const { loadOperatingEvents } = require('./operatingProfit');
-  const filters = await dashboardService.resolveOperatingFilters(ctx.state.user, ctx.query);
+  const rootCategory = String(ctx.query.rootCategory || '').trim();
+  if (rootCategory.length > 128 || rootCategory.includes('/')) ctx.throw(400, '请选择产品一级类别');
+  const filters = await dashboardService.resolveOperatingFilters(ctx.state.user,
+    rootCategory ? { ...ctx.query, productLine: rootCategory } : ctx.query);
+  if (rootCategory) filters.allocateCustomerSourceCategory = true;
   const range = buildRanges(ctx.query).current;
   const { orders, adjustments } = await loadOperatingEvents(filters, range, dashboardService.dataSource);
   return { filters, orders, adjustments, profitVisible: canViewProfit(ctx.state.user) };
@@ -492,10 +496,19 @@ async function customerSourceReport(ctx, detail = false) {
       include: detail ? [] : [{ model: OrderItem, include: [{ model: Product, as: 'Product', attributes: ['category_id', 'category'], required: false }] }]
     }) : [],
     detail ? [] : ProductCategory.findAll({ attributes: ['category_id', 'parent_id', 'name'], raw: true }),
-    !detail && orderIds.length ? SalesReturnRequest.findAll({
+    !detail && orderIds.length ? (filters.allocateCustomerSourceCategory ? sequelize.query(
+      `SELECT DISTINCT r.ORDER_ID AS order_id
+         FROM T_SALES_RETURN_REQUEST r JOIN T_SALES_RETURN_REQUEST_ITEM ri ON ri.RETURN_ID = r.RETURN_ID
+         LEFT JOIN T_ORDER_ITEM oi ON oi.ITEM_ID = ri.ORDER_ITEM_ID AND oi.ORDER_ID = r.ORDER_ID
+         JOIN T_PRODUCT p ON p.PRODUCT_ID = COALESCE(oi.PRODUCT_ID, ri.PRODUCT_ID)
+        WHERE r.ORDER_ID IN (:orderIds) AND r.STATUS NOT IN ('cancelled', 'canceled', 'voided', 'rejected')
+          AND (p.CATEGORY = :productLine OR p.CATEGORY LIKE :productLinePrefix)`,
+      { replacements: { orderIds, productLine: filters.productLine, productLinePrefix: `${filters.productLine}/%` },
+        type: QueryTypes.SELECT }
+    ) : SalesReturnRequest.findAll({
       where: { order_id: { [Op.in]: orderIds }, status: { [Op.notIn]: ['cancelled', 'canceled', 'voided', 'rejected'] } },
       attributes: ['order_id'], raw: true
-    }) : [],
+    })) : [],
     orders.length && dimension === 'company' ? Store.findAll({
       where: { store_id: { [Op.in]: [...new Set(orders.map(row => row.store_id))] } },
       attributes: ['store_id', 'distributor_id'],
@@ -527,7 +540,7 @@ async function customerSourceReport(ctx, detail = false) {
       root = parent;
       current = parent;
     }
-    return String(root?.name || product?.category || '其他').trim() || '其他';
+    return String(root?.name || String(product?.category || '').split('/')[0] || '其他').trim() || '其他';
   };
   const categoryLabel = name => {
     const normalized = String(name || '').replace(/\s+/g, '').toLowerCase();

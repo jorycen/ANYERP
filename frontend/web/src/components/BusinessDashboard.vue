@@ -163,15 +163,24 @@
           </div>
         </DashboardPanel>
       </div>
-      <DashboardPanel :title="customerSourceDimension === 'employee' ? '个人客户来源分析' : '门店渠道销售对比（全部门店）'">
+      <DashboardPanel :title="`${customerSourceDimensionLabel}渠道销售对比`">
         <template #actions>
-          <el-select v-model="customerSourceDimension" style="width: 150px" @change="loadCustomerSourceAnalysis">
-            <el-option label="按公司" value="company" />
-            <el-option label="按门店" value="store" />
-            <el-option label="按员工" value="employee" />
-          </el-select>
+          <div class="customer-source-comparison-controls">
+            <el-radio-group v-model="customerSourceDimension" aria-label="渠道对比分组" size="small" @change="loadCustomerSourceAnalysis">
+              <el-radio-button label="store">按门店</el-radio-button>
+              <el-radio-button label="employee">按员工</el-radio-button>
+              <el-radio-button label="company">按公司</el-radio-button>
+            </el-radio-group>
+            <el-select v-model="customerSourceComparisonCategory" aria-label="产品类别（一级）" size="small" style="width: 165px" @change="loadCustomerSourceAnalysis">
+              <el-option label="全部一级类别" value="" />
+              <el-option v-for="name in customerSourceComparisonOptions" :key="name" :label="name" :value="name" />
+            </el-select>
+          </div>
         </template>
-        <p class="customer-source-note">按销售订单客户来源统计；混合商品订单会分别计入涉及类别，售后单数按关联的有效退单统计。</p>
+        <p class="customer-source-note">
+          {{ customerSourceDimension === 'employee' ? '按订单经办员工查看各渠道。' : '按销售订单的客户来源统计。' }}
+          选择一级类别后，销售额只计该类别商品，销售单数按包含该类别的订单去重。
+        </p>
         <div class="source-chart-toolbar">
           <strong>{{ customerSourceDimensionLabel }}客户来源分布</strong>
           <el-radio-group v-model="customerSourceMetric" size="small" @change="renderCustomerSourceChart">
@@ -762,6 +771,13 @@ function openSalesCategories(row, dimension) {
 }
 
 const customerSourceDimension = ref('store')
+const customerSourceComparisonCategory = ref('')
+const customerSourceComparisonOptions = computed(() =>
+  [...new Set([
+    ...(filterOptions.focusCategoryOptions || []).filter(item => Number(item.level) === 1).map(item => item.name),
+    ...customerSourceCategoryOptions.value
+  ])].filter(Boolean).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+)
 const customerSourceDimensionLabel = computed(() => ({ company: '公司', store: '门店', employee: '员工' }[customerSourceDimension.value] || '公司'))
 const customerSourceMetric = ref('salesAmount')
 const customerSourceChartRef = ref(null)
@@ -787,9 +803,10 @@ const customerSourceKpiCards = computed(() => [
   { key: 'stores', label: '涉及门店数', value: customerSourceSummary.value.storeCount == null ? '不可用' : formatNumber(customerSourceSummary.value.storeCount), icon: Shop, color: 'orange' }
 ])
 const customerSourceChartRows = ref([])
+const customerSourceComparisonSources = ref([])
 const customerSourceChartData = computed(() => ({
   rows: [...customerSourceChartRows.value].sort((a, b) => b[customerSourceMetric.value] - a[customerSourceMetric.value]),
-  sources: sourceDistribution.value.map(row => row.customerSource)
+  sources: customerSourceComparisonSources.value
 }))
 
 function emptyDashboard() {
@@ -938,11 +955,20 @@ async function loadCustomerSourceAnalysis() {
   const sequence = ++customerSourceSequence
   customerSourceLoading.value = true
   try {
-    const res = await api.getCustomerSourceAnalysis({ startDate: dateRange.value[0], endDate: dateRange.value[1], dimension: customerSourceDimension.value, regionId: filters.regionId || undefined, storeId: filters.storeId || undefined, employeeId: filters.employeeId || undefined, productLine: filters.productLine || undefined })
+    const params = { startDate: dateRange.value[0], endDate: dateRange.value[1], dimension: customerSourceDimension.value,
+      regionId: filters.regionId || undefined, storeId: filters.storeId || undefined, employeeId: filters.employeeId || undefined,
+      productLine: filters.productLine || undefined }
+    const category = customerSourceComparisonCategory.value
+    const [res, selected] = await Promise.all([
+      api.getCustomerSourceAnalysis(params),
+      category ? api.getCustomerSourceAnalysis({ ...params, rootCategory: category }) : null
+    ])
+    const comparison = selected || res
     if (sequence !== customerSourceSequence || activeDimension.value !== 'customerSource') return
-    if (res.code === 0 && res.data?.formulaVersion === 'OPERATING_FROZEN_EVENTS_V1') {
-      customerSourceChartRows.value = res.data.chartRows
-      customerSourceRows.value = res.data?.rows || []
+    if (res.code === 0 && comparison.code === 0 && res.data?.formulaVersion === 'OPERATING_FROZEN_EVENTS_V1') {
+      customerSourceChartRows.value = comparison.data?.chartRows || []
+      customerSourceComparisonSources.value = (comparison.data?.sourceDistribution || []).map(row => row.customerSource)
+      customerSourceRows.value = comparison.data?.rows || []
       customerSourceSummary.value = res.data?.summary || {}
       sourceDistribution.value = res.data?.sourceDistribution || []
       if (!sourceDistribution.value.some(row => row.customerSource === selectedSourceCategoryName.value)) selectedSourceCategoryName.value = ''
@@ -960,6 +986,7 @@ async function loadCustomerSourceAnalysis() {
     if (sequence !== customerSourceSequence || activeDimension.value !== 'customerSource') return
     customerSourceRows.value = []
     customerSourceChartRows.value = []
+    customerSourceComparisonSources.value = []
     customerSourceSummary.value = {}
     sourceDistribution.value = []
     categorySourceDistribution.value = []
@@ -1835,6 +1862,7 @@ onBeforeUnmount(() => {
   min-height: 170px;
 }
 
+.customer-source-comparison-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .customer-source-note { margin: 0 0 14px; color: #718096; font-size: 12px; }
 .customer-source-kpi-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .source-chart-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0 4px; color: #303c50; font-size: 13px; }
