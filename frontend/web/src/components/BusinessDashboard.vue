@@ -221,14 +221,63 @@
             <ComparisonValue :value="card.periodCompare" />
           </div>
           <div v-if="card.reason" class="unavailable-reason">{{ card.reason }}</div>
-          <ul v-if="card.categories.length" class="kpi-category-list">
-            <li v-for="category in card.categories" :key="category.categoryId">
-              <span>{{ category.name }}</span><span>{{ formatMetric({ type: card.type, value: category[card.key] }) }}</span>
-            </li>
-          </ul>
         </div>
       </article>
     </section>
+
+    <details v-if="!['customerSource', 'productLine'].includes(activeDimension)" class="category-detail" open>
+      <summary class="category-detail-heading">
+        <span class="category-detail-title"><el-icon><DataAnalysis /></el-icon>产品分类经营明细</span>
+        <span class="category-detail-toggle">
+          <span class="category-detail-expand">展开明细</span><span class="category-detail-collapse">收起明细</span>
+          <el-icon><ArrowDown /></el-icon>
+        </span>
+      </summary>
+      <div class="category-detail-table">
+        <el-table :data="dashboard.categoryKpis || []" row-key="categoryId" stripe size="small"
+          :default-sort="{ prop: 'salesAmount', order: 'descending' }" empty-text="当前筛选范围暂无分类数据">
+          <el-table-column prop="name" label="产品类别" min-width="126">
+            <template #default="{ row }"><strong>{{ row.name }}</strong></template>
+          </el-table-column>
+          <el-table-column prop="salesAmount" label="销售额" min-width="122" align="right" sortable>
+            <template #default="{ row }">{{ formatCurrency(row.salesAmount) }}</template>
+          </el-table-column>
+          <el-table-column prop="salesShare" label="销售占比" min-width="95" align="right">
+            <template #default="{ row }">{{ formatMetric({ type: 'percent', value: row.salesShare ?? null }) }}</template>
+          </el-table-column>
+          <el-table-column v-if="dashboard.meta?.canViewProfit" prop="grossProfit" :label="dashboard.meta?.grossProfitLabel || '经营毛利'" min-width="125" align="right">
+            <template #default="{ row }">
+              <span :class="{ 'category-loss': row.grossProfit < 0 }">{{ storeMoney(row.grossProfit) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="dashboard.meta?.canViewProfit" prop="grossMargin" label="毛利率" min-width="90" align="right">
+            <template #default="{ row }">
+              <span :class="{ 'category-loss': row.grossMargin < 0, 'category-profit': row.grossMargin > 0 }">{{ formatMetric({ type: 'percent', value: row.grossMargin }) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="orderCount" label="成交单量" min-width="94" align="right">
+            <template #default="{ row }">{{ formatNumber(row.orderCount) }}</template>
+          </el-table-column>
+          <el-table-column prop="averageOrderValue" label="客单价" min-width="108" align="right">
+            <template #default="{ row }">{{ storeMoney(row.averageOrderValue) }}</template>
+          </el-table-column>
+          <el-table-column v-if="dashboard.meta?.canViewProfit" prop="inventoryAmount" label="库存金额" min-width="132" align="right">
+            <template #default="{ row }">{{ storeMoney(row.inventoryAmount) }}</template>
+          </el-table-column>
+          <el-table-column prop="salesShare" label="销售贡献" min-width="160">
+            <template #default="{ row }">
+              <div v-if="row.salesShare != null" class="category-contribution">
+                <span class="category-contribution-track" aria-hidden="true">
+                  <span :style="{ width: `${Math.max(0, Math.min(100, row.salesShare))}%` }"></span>
+                </span>
+                <span>{{ formatMetric({ type: 'percent', value: row.salesShare ?? null }) }}</span>
+              </div>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </details>
 
     <section v-show="activeDimension === 'store'" class="store-analysis">
       <DashboardPanel title="门店销售额与经营毛利对比" class="store-comparison">
@@ -589,6 +638,7 @@ import {
 } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
+  ArrowDown,
   Box,
   Coin,
   DataAnalysis,
@@ -875,8 +925,7 @@ function card(key, label, icon, color, type, data = {}) {
     value: data?.value ?? null,
     yoy: data?.yoy ?? null,
     periodCompare: data?.periodCompare ?? null,
-    reason: data?.unavailableReason || '',
-    categories: (dashboard.categoryKpis || []).filter(category => category[key] != null)
+    reason: data?.unavailableReason || ''
   }
 }
 
@@ -1546,6 +1595,26 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
 }
 
+/* Keep the report table readable at narrow widths using Element Plus table scrolling. */
+.category-detail { margin-bottom: 16px; border: 1px solid #cbdcf7; border-radius: 12px; background: #f2f7ff; }
+.category-detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; cursor: pointer; list-style: none; border-radius: 12px; color: #14345f; }
+.category-detail-heading::-webkit-details-marker { display: none; }
+.category-detail-heading:focus-visible { outline: 2px solid #2465ce; outline-offset: -3px; }
+.category-detail-title, .category-detail-toggle { display: inline-flex; align-items: center; gap: 8px; }
+.category-detail-title { font-size: 17px; font-weight: 700; }
+.category-detail-title .el-icon { color: #2465ce; }
+.category-detail-toggle { font-size: 13px; font-weight: 600; color: #234e92; }
+.category-detail-collapse, .category-detail[open] .category-detail-expand { display: none; }
+.category-detail[open] .category-detail-collapse { display: inline; }
+.category-detail[open] .category-detail-toggle .el-icon { transform: rotate(180deg); }
+.category-detail-table { margin: 0 12px 12px; overflow: hidden; border-radius: 8px; font-variant-numeric: tabular-nums; }
+.category-detail-table :deep(.el-table) { --el-table-header-bg-color: #dce9fb; --el-table-header-text-color: #203c64; --el-fill-color-lighter: #edf4ff; }
+.category-loss { color: #b42318; }
+.category-profit { color: #13734a; }
+.category-contribution { display: grid; grid-template-columns: minmax(24px, 1fr) auto; gap: 8px; align-items: center; }
+.category-contribution-track { display: block; height: 7px; overflow: hidden; border-radius: 999px; background: #dae5f5; }
+.category-contribution-track > span { display: block; height: 100%; border-radius: inherit; background: #2566d6; }
+
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -1553,9 +1622,6 @@ onBeforeUnmount(() => {
   margin-bottom: 10px;
 }
 
-.kpi-category-list { list-style: none; margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid var(--el-border-color-lighter); font-size: 11px; }
-.kpi-category-list li { display: flex; justify-content: space-between; gap: 6px; padding: 2px 0; }
-.kpi-category-list li span:last-child { white-space: nowrap; }
 .kpi-card {
   display: flex;
   gap: 12px;

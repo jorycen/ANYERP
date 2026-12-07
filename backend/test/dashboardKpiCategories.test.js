@@ -21,6 +21,7 @@ test('一级分类成交订单去重，拆分销售及毛利与看板合计核�
   };
   const rows = summarize(input);
   assert.equal(rows.find(row => row.categoryId === 'PC').orderCount, 1);
+  assert.equal(rows.find(row => row.categoryId === 'PC').salesShare, 60);
   assert.equal(rows.find(row => row.categoryId === 'PHONE').orderCount, 1);
   assert.equal(rows.find(row => row.categoryId === '__UNALLOCATED__').grossProfit, -3);
   for (const [metric, expected] of [['salesAmount', 10001], ['grossProfit', 1701], ['inventoryAmount', 12000]]) {

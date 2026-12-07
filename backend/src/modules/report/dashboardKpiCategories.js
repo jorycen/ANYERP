@@ -73,6 +73,7 @@ function summarize({ events, adjustments, linesById, index, totals, inventory, f
     .map(row => ({
       categoryId: row.categoryId, name: row.name,
       salesAmount: row.sales / 100,
+      salesShare: cents(totals.salesAmount) ? Number((row.sales * 100 / cents(totals.salesAmount)).toFixed(2)) : null,
       grossProfit: profitVisible ? row.profit / 100 : null,
       grossMargin: profitVisible && row.sales ? Number((row.profit * 100 / row.sales).toFixed(2)) : null,
       orderCount: row.orderCount,
