@@ -90,6 +90,7 @@ function scheduleFields(input = {}, expense = {}) {
 }
 
 async function validateSavedSchedule(expense, transaction) {
+  await require('./expenseItems').validateLineSchedules(expense, transaction);
   const schedule = scheduleFields({}, expense);
   if (schedule.amortization_start_month) {
     await assertScheduleOpen(expense, monthsBetween(schedule.amortization_start_month, schedule.amortization_end_month), transaction);

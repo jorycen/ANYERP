@@ -73,7 +73,11 @@ test('a refund cannot be posted as an ordinary outgoing payment', async t => {
 test('candidate query includes outstanding refunds and preserves distributor filter', async t => {
   let captured;
   t.mock.method(M.Settlement, 'findAndCountAll', async options => { captured = options; return { count: 0, rows: [] }; });
-  await C.getPaymentCandidates({ query: {}, state: { user: { roles: ['finance'], accessibleDistributorIds: ['D'] } } });
+  t.mock.method(M.Settlement, 'findOne', async () => ({ payableAmount: '120.34', refundAmount: '12.00' }));
+  const ctx = { query: {}, state: { user: { roles: ['finance'], accessibleDistributorIds: ['D'] } } };
+  await C.getPaymentCandidates(ctx);
+  assert.deepEqual(ctx.body.summary, { payableAmount: 120.34, refundAmount: 12 });
+  assert.equal(captured.where.status, 'confirmed');
   const clauses = captured.where[Op.or];
   assert.equal(clauses[1].payment_status, 'pending_refund');
   assert.equal(clauses[1].total_amount[Op.lt], 0);

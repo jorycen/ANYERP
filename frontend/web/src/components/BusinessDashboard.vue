@@ -212,7 +212,7 @@
         <div class="kpi-content">
           <div class="kpi-label">{{ card.label }}</div>
           <div class="kpi-value" :class="{ unavailable: card.value === null }">
-            {{ card.value === null ? '无权限' : formatMetric(card) }}
+            {{ card.value === null ? '—' : formatMetric(card) }}
           </div>
           <div class="comparison-row">
             <span>同比</span>
@@ -221,6 +221,11 @@
             <ComparisonValue :value="card.periodCompare" />
           </div>
           <div v-if="card.reason" class="unavailable-reason">{{ card.reason }}</div>
+          <ul v-if="card.categories.length" class="kpi-category-list">
+            <li v-for="category in card.categories" :key="category.categoryId">
+              <span>{{ category.name }}</span><span>{{ formatMetric({ type: card.type, value: category[card.key] }) }}</span>
+            </li>
+          </ul>
         </div>
       </article>
     </section>
@@ -245,8 +250,10 @@
       </DashboardPanel>
       <DashboardPanel title="关键经营效率">
         <dl class="store-efficiency">
-          <div v-for="label in ['员工人效', '库存周转天数', '库存周转率（周）']" :key="label">
-            <dt>{{ label }}</dt><dd>暂不可用</dd>
+          <div v-for="metric in efficiencyMetrics" :key="metric.label">
+            <dt>{{ metric.label }}</dt>
+            <dd v-if="metric.value != null">{{ formatCurrency(metric.value) }}<small> · {{ metric.employeeCount }} 名成交员工</small></dd>
+            <dd v-else>{{ metric.reason }}</dd>
           </div>
         </dl>
       </DashboardPanel>
@@ -419,7 +426,7 @@
           <el-table-column prop="salesAmount" sortable="custom" label="销售额" min-width="135" align="right"><template #default="{row}">{{ formatCurrency(row.salesAmount) }}</template></el-table-column>
           <el-table-column label="销售额同比" width="105" align="right"><template #default="{row}"><ComparisonValue :value="row.yoy" /></template></el-table-column>
           <el-table-column label="销售额环比" width="105" align="right"><template #default="{row}"><ComparisonValue :value="row.periodCompare" /></template></el-table-column>
-          <el-table-column v-if="dashboard.meta.canViewProfit" prop="grossProfit" sortable="custom" label="毛利额" min-width="130" align="right"><template #default="{row}">{{ formatCurrency(row.grossProfit) }}</template></el-table-column>
+          <el-table-column v-if="dashboard.meta.canViewProfit" prop="grossProfit" sortable="custom" :label="dashboard.meta.grossProfitLabel || '毛利额'" min-width="130" align="right"><template #default="{row}">{{ formatCurrency(row.grossProfit) }}</template></el-table-column>
           <el-table-column v-if="dashboard.meta.canViewProfit" label="毛利同比" width="105" align="right"><template #default="{row}"><ComparisonValue :value="row.grossProfitYoy" /></template></el-table-column>
           <el-table-column v-if="dashboard.meta.canViewProfit" label="毛利环比" width="105" align="right"><template #default="{row}"><ComparisonValue :value="row.grossProfitPeriodCompare" /></template></el-table-column>
           <el-table-column v-if="dashboard.meta.canViewProfit" prop="grossMargin" sortable="custom" label="毛利率" width="105" align="right"><template #default="{row}">{{ row.grossMargin == null ? '—' : `${row.grossMargin}%` }}</template></el-table-column>
@@ -841,15 +848,24 @@ function insightLevelText(level) {
   return level === 'critical' ? '高风险' : level === 'warning' ? '需关注' : '正常'
 }
 
+const efficiencyMetrics = computed(() => {
+  const data = dashboard.operatingEfficiency || {}
+  return [
+    { label: '人均销售额（成交员工）', ...data.salesPerEmployee },
+    { label: '库存周转天数', ...data.inventoryTurnoverDays },
+    { label: '库存周转率（周）', ...data.weeklyInventoryTurnover }
+  ]
+})
+
 const kpiCards = computed(() => {
   const kpis = dashboard.kpis || {}
   return [
     card('salesAmount', '销售额', Money, 'blue', 'currency', kpis.salesAmount),
-    card('grossProfit', '经营毛利', DataAnalysis, 'green', 'currency', kpis.grossProfit),
+    card('grossProfit', dashboard.meta?.grossProfitLabel || '经营毛利', DataAnalysis, 'green', 'currency', kpis.grossProfit),
     card('grossMargin', '毛利率', Coin, 'orange', 'percent', kpis.grossMargin),
     card('orderCount', '成交单量', Document, 'purple', 'number', kpis.orderCount),
     card('averageOrderValue', '客单价', UserFilled, 'cyan', 'currency', kpis.averageOrderValue),
-    card('inventoryAmount', '库存金额', Box, 'red', 'currency', kpis.inventoryAmount)
+    card('inventoryAmount', '库存金额（当前）', Box, 'red', 'currency', kpis.inventoryAmount)
   ]
 })
 
@@ -859,7 +875,8 @@ function card(key, label, icon, color, type, data = {}) {
     value: data?.value ?? null,
     yoy: data?.yoy ?? null,
     periodCompare: data?.periodCompare ?? null,
-    reason: data?.unavailableReason || ''
+    reason: data?.unavailableReason || '',
+    categories: (dashboard.categoryKpis || []).filter(category => category[key] != null)
   }
 }
 
@@ -1536,6 +1553,9 @@ onBeforeUnmount(() => {
   margin-bottom: 10px;
 }
 
+.kpi-category-list { list-style: none; margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid var(--el-border-color-lighter); font-size: 11px; }
+.kpi-category-list li { display: flex; justify-content: space-between; gap: 6px; padding: 2px 0; }
+.kpi-category-list li span:last-child { white-space: nowrap; }
 .kpi-card {
   display: flex;
   gap: 12px;

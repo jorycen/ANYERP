@@ -67,3 +67,21 @@ test('员工筛选只统计其分配毛利，辅助销售份额总和等于门�
   assert.equal(a.summary.grossProfit + b.summary.grossProfit, store.summary.grossProfit);
   assert.equal(store.summary.grossProfit, 110);
 });
+
+test('store assessment deducts signed operations shares and reconciles the trend with store totals', () => {
+  const { applyStoreAssessment } = require('../src/modules/report/operatingProfit');
+  const stores = [
+    { storeId: 'A', grossProfit: 54599.19, retailOperationsGrossProfit: 22 },
+    { storeId: 'B', grossProfit: 13936.32, retailOperationsGrossProfit: -9 }
+  ];
+  const result = applyStoreAssessment({
+    rows: stores, summary: { grossProfit: 68535.51, retailOperationsGrossProfit: 13 },
+    daily: [{ bucket: '2026-11-14', grossProfit: 68535.51, retailOperationsGrossProfit: 13 }]
+  }, [
+    { storeId: 'A', amount: -272.74, businessDate: '2026-11-01' },
+    { storeId: 'B', amount: -11.94, businessDate: '2026-11-01' }
+  ], { startDate: '2026-11-01' });
+  assert.deepEqual(result.rows.map(row => row.grossProfit), [54304.45, 13933.38]);
+  assert.equal(result.summary.grossProfit, 68237.83);
+  assert.equal(result.daily.reduce((cents, row) => cents + Math.round(row.grossProfit * 100), 0), 6823783);
+});

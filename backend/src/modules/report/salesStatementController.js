@@ -68,7 +68,7 @@ function finalizeRow(row, canSeeProfit) {
   const categoryGrossProfitTotal = money(SALES_CATEGORIES.reduce((sum, key) => sum + row.grossProfit[key], 0));
   const grossProfit = row.canonicalGross === undefined ? money(categoryGrossProfitTotal + row.rebate) : money(row.canonicalGross);
   const expenseTotal = money(Object.values(row.expenses).reduce((sum, value) => sum + value, 0));
-  const netProfit = money(grossProfit - expenseTotal);
+  const netProfit = money(grossProfit - expenseTotal + Number(row.expenseDeductionOverlap || 0));
   const pct = (value, denominator) => denominator ? Number((value / denominator * 100).toFixed(2)) : 0;
   const result = {
     storeId: row.storeId,
@@ -82,6 +82,9 @@ function finalizeRow(row, canSeeProfit) {
   };
   if (canSeeProfit) {
     result.grossProfit = grossProfit;
+    result.salesGrossProfit = money(row.salesGrossProfit ?? grossProfit);
+    result.retailOperationsGrossProfit = money(row.retailOperationsGrossProfit);
+    result.expensePerformanceDeduction = money(row.expensePerformanceDeduction);
     result.netProfit = netProfit;
     result.grossProfitRate = pct(grossProfit, salesTotal);
     result.expenseRate = pct(expenseTotal, salesTotal);
@@ -191,6 +194,7 @@ async function getSalesStatement(ctx) {
   });
 
   const canProfit = canViewProfit(user);
+  const bookedEmployeeExpenses = new Map();
   if (canProfit) {
     const grossProfitRows = await sequelize.query(
       `SELECT o.STORE_ID AS storeId, COALESCE(p.CATEGORY, '') AS categoryPath,
@@ -287,6 +291,10 @@ async function getSalesStatement(ctx) {
       current = month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
     }
     const expenseSummary = await summarizeAllocatedExpenses({ storeIds, dateMode: 'accounting_month', monthKeys });
+    for (const entry of expenseSummary.entries || []) {
+      const key = JSON.stringify([entry.expenseId, String(entry.storeId), entry.accountingMonth]);
+      bookedEmployeeExpenses.set(key, money((bookedEmployeeExpenses.get(key) || 0) + entry.amount));
+    }
     (expenseSummary.byStoreType || []).forEach(expense => {
       const store = rowMap.get(String(expense.storeId));
       if (store) store.expenses[expenseBucket(expense.expenseType)] += Number(expense.amount || 0);
@@ -296,9 +304,18 @@ async function getSalesStatement(ctx) {
   let profitSource = '';
   if (canProfit) {
     const range = require('./dashboardService').buildRanges({ startDate: period.startAt.slice(0, 10), endDate: period.endAt.slice(0, 10) }).current;
-    const canonical = await require('./operatingProfit').queryOperatingProfit({ storeIds, employeeId: selfOnly ? staffId : '', archiveScope: 'archived' }, range);
+    const canonical = await require('./operatingProfit').queryOperatingProfit({ storeIds, employeeId: selfOnly ? staffId : '', archiveScope: 'archived', storeAssessment: !selfOnly }, range);
     const byStore = new Map(canonical.rows.map(row => [String(row.storeId), row]));
-    rowMap.forEach(row => { row.canonicalGross = byStore.get(String(row.storeId))?.grossProfit || 0; });
+    rowMap.forEach(row => {
+      const assessment = byStore.get(String(row.storeId));
+      row.canonicalGross = assessment?.grossProfit || 0;
+      row.salesGrossProfit = assessment?.salesGrossProfit;
+      row.retailOperationsGrossProfit = assessment?.retailOperationsGrossProfit;
+      row.expensePerformanceDeduction = assessment?.expensePerformanceDeduction;
+      // Operating expenses already include store-attributed employee expenses in the same period.
+      row.expenseDeductionOverlap = (canonical.assessmentDeductions || []).filter(event => String(event.storeId) === String(row.storeId))
+        .reduce((sum, event) => sum + Math.min(-event.amount, bookedEmployeeExpenses.get(JSON.stringify([event.expenseId, String(event.storeId), event.businessDate.slice(0, 7)])) || 0), 0);
+    });
     profitSource = canonical.source;
   }
   let rows = [...rowMap.values()].map(row => finalizeRow(row, canProfit));
@@ -312,12 +329,16 @@ async function getSalesStatement(ctx) {
     });
     if (canProfit) {
       summaryRow.rebate += Number(row.rebate || 0);
+      const original = rowMap.get(String(row.storeId));
+      for (const field of ['expenseDeductionOverlap', 'salesGrossProfit', 'retailOperationsGrossProfit', 'expensePerformanceDeduction']) {
+        summaryRow[field] = Number(summaryRow[field] || 0) + Number(original?.[field] ?? (field === 'salesGrossProfit' ? row.grossProfit : 0));
+      }
       Object.keys(summaryRow.expenses).forEach(key => { summaryRow.expenses[key] += Number(row.expenses[key] || 0); });
     }
   });
   const summary = finalizeRow(summaryRow, canProfit);
   ctx.body = { code: 0, data: { period, canViewProfit: canProfit, rows, summary, grossProfitSource: profitSource,
-    grossProfitNote: '总毛利统一采用归档冻结毛利、审批调整及退货冲回；已确认厂家返利单列，不重复加进销售考核毛利。' } };
+    grossProfitNote: '门店考核毛利按归档销售毛利扣除运营端份额与已生效员工承担费用。同月同店费用已包含的扣减在净利中只计一次。' } };
 }
 
 module.exports = { getSalesStatement, categoryKey, expenseBucket, monthRange };

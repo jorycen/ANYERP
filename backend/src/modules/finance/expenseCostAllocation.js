@@ -46,9 +46,10 @@ async function summarizeAllocatedExpenses({ storeIds = [], dateMode = 'date', st
     : `AND ((${businessDateSql}) BETWEEN :startDate AND :endDate ${dateMode === 'financial_period' ? `OR (${businessDateSql}) IS NULL` : ''})`;
   const replacements = { storeIds: selectedStoreIds, distributorIds, startDate, endDate, monthKeys,
     startMonth: String(startDate || monthKeys[0] || '').slice(0, 7), endMonth: String(endDate || monthKeys[monthKeys.length - 1] || '').slice(0, 7) };
+  const lineItems = "CASE WHEN JSON_VALID(e.EXPENSE_ITEMS_JSON) THEN e.EXPENSE_ITEMS_JSON ELSE '[]' END";
   const rows = await sequelize.query(
     `SELECT e.EXPENSE_ID AS expenseId, e.EXPENSE_NO AS expenseNo, e.SOURCE_TYPE AS expenseSourceType, e.SOURCE_NO AS expenseSourceNo, e.INVOICE_NO AS invoiceNo, e.HAS_INVOICE AS hasInvoice, e.EXPENSE_TYPE AS expenseType, e.EXPENSE_ITEMS_JSON AS expenseItemsJson, e.AMOUNT AS amount,
-            e.STORE_ID AS sourceStoreId, e.DISTRIBUTOR_ID AS distributorId,
+            e.STORE_ID AS sourceStoreId, e.DISTRIBUTOR_ID AS distributorId, e.ACCOUNTING_MONTH AS accountingMonth,
             e.AMORTIZATION_START_MONTH AS amortizationStartMonth, e.AMORTIZATION_END_MONTH AS amortizationEndMonth,
             ${businessDateSql} AS businessDate, e.ATTRIBUTION_TYPE AS attributionType, e.ATTRIBUTION_DETAILS_JSON AS attributionDetails
        FROM T_EXPENSE e
@@ -58,9 +59,14 @@ async function summarizeAllocatedExpenses({ storeIds = [], dateMode = 'date', st
         AND (e.STORE_ID IN (:storeIds) OR e.DISTRIBUTOR_ID IN (:distributorIds)
           OR (e.ATTRIBUTION_TYPE = 'STORE' AND JSON_VALID(e.ATTRIBUTION_DETAILS_JSON)
             AND EXISTS (SELECT 1 FROM JSON_TABLE(CASE WHEN JSON_VALID(e.ATTRIBUTION_DETAILS_JSON) THEN e.ATTRIBUTION_DETAILS_JSON ELSE '[]' END, '$[*]' COLUMNS (target_id VARCHAR(64) PATH '$.target_id')) allocation_target
-              WHERE allocation_target.target_id IN (:storeIds))))
+              WHERE allocation_target.target_id IN (:storeIds)))
+          OR EXISTS (SELECT 1 FROM JSON_TABLE(${lineItems}, '$[*].attribution.stores[*]' COLUMNS (
+            store_id VARCHAR(64) PATH '$.target_id')) line_store WHERE line_store.store_id IN (:storeIds)))
         AND (${dateClause.replace(/^AND\s+/, '')}
-          OR (e.AMORTIZATION_START_MONTH <= :endMonth AND e.AMORTIZATION_END_MONTH >= :startMonth))`,
+          OR (e.AMORTIZATION_START_MONTH <= :endMonth AND e.AMORTIZATION_END_MONTH >= :startMonth)
+          OR EXISTS (SELECT 1 FROM JSON_TABLE(${lineItems}, '$[*].attribution' COLUMNS (
+            start_month VARCHAR(7) PATH '$.startMonth', end_month VARCHAR(7) PATH '$.endMonth')) line_period
+            WHERE line_period.start_month <= :endMonth AND line_period.end_month >= :startMonth))`,
     { replacements, type: QueryTypes.SELECT, transaction }
   );
 
@@ -112,7 +118,7 @@ async function summarizeAllocatedExpenses({ storeIds = [], dateMode = 'date', st
     if (!selectedAllocations.length) return;
     const allocatedTotal = amount(selectedAllocations.reduce((sum, item) => sum + item.amount, 0));
     if (allocatedTotal <= 0) return;
-    for (const item of selectedAllocations) entries.push({ expenseId: row.expenseId, expenseNo: row.expenseNo, expenseSourceType: row.expenseSourceType, expenseSourceNo: row.expenseSourceNo, expenseTypeKey: row.expenseTypeKey, amortizationMonth: row.amortizationMonth, amortizationStartMonth: row.amortizationStartMonth, amortizationEndMonth: row.amortizationEndMonth, storeName: item.storeName || storeNameMap.get(item.storeId), invoiceEvidence: { invoiceNo: row.invoiceNo || '', hasInvoice: Number(row.hasInvoice || 0) }, storeId: item.storeId || null, scopeStoreIds: item.storeId ? null : [...(storesByDistributor.get(String(row.distributorId || '')) || [])].sort(), businessDate: row.businessDate, category: type === 'COMPANY' && !item.storeId ? 'company' : 'store', expenseType: row.expenseType, amount: item.amount });
+    for (const item of selectedAllocations) entries.push({ expenseId: row.expenseId, expenseNo: row.expenseNo, expenseSourceType: row.expenseSourceType, expenseSourceNo: row.expenseSourceNo, accountingMonth: row.amortizationMonth || row.accountingMonth, expenseTypeKey: row.expenseTypeKey, amortizationMonth: row.amortizationMonth, amortizationStartMonth: row.amortizationStartMonth, amortizationEndMonth: row.amortizationEndMonth, storeName: item.storeName || storeNameMap.get(item.storeId), invoiceEvidence: { invoiceNo: row.invoiceNo || '', hasInvoice: Number(row.hasInvoice || 0) }, storeId: item.storeId || null, scopeStoreIds: item.storeId ? null : [...(storesByDistributor.get(String(row.distributorId || '')) || [])].sort(), businessDate: row.businessDate, category: type === 'COMPANY' && !item.storeId ? 'company' : 'store', expenseType: row.expenseType, amount: item.amount });
     total += allocatedTotal;
     countedExpenses.add(String(row.expenseId));
 

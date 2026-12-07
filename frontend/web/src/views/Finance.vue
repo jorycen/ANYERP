@@ -39,7 +39,7 @@
           </div>
 
           <el-table :data="dailyDetails" stripe border @selection-change="onDetailSelectionChange" ref="detailTableRef">
-            <el-table-column type="selection" width="40" :selectable="(r) => parseFloat(r.settled || 0) === 0" />
+            <el-table-column type="selection" width="40" :selectable="(r) => !r.is_settled" />
             <el-table-column prop="statement_date" label="日期" width="110" sortable />
             <el-table-column prop="order_no" label="业务单号" width="170" />
             <el-table-column label="业务类型" width="100">
@@ -60,8 +60,8 @@
             </el-table-column>
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
-                <el-tag :type="parseFloat(row.settled || 0) !== 0 ? 'success' : 'warning'" size="small">
-                  {{ parseFloat(row.settled || 0) !== 0 ? '已下账' : '未下账' }}
+                <el-tag :type="row.is_settled ? 'success' : 'warning'" size="small">
+                  {{ row.is_settled ? '已下账' : '未下账' }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -71,7 +71,7 @@
             <el-table-column label="操作" width="90" fixed="right">
               <template #default="{ row }">
                 <el-button
-                  v-if="parseFloat(row.settled || 0) === 0"
+                  v-if="!row.is_settled"
                   size="small"
                   type="warning"
                   @click="handleSettleDetail(row)"
@@ -493,7 +493,7 @@
           </div>
 
           <el-alert
-            title="采购应付款和审批通过的个人垫付报销均在此确认结算金额并生成结算单；结算单审批通过后进入付款管理，由财务/出纳登记实际付款。"
+            title="采购应付款在此确认结算，结算审批通过后进入付款管理。审批通过的报销及费用直接进入付款管理。"
             type="info"
             :closable="false"
             show-icon
@@ -520,8 +520,7 @@
               <el-option label="采购" value="purchase" />
               <el-option label="采购调整" value="purchase_adjustment" />
               <el-option label="采购退库" value="purchase_return" />
-              <el-option label="费用" value="expense" />
-              <el-option label="报销" value="reimbursement" />
+
             </el-select>
             <el-select v-model="payableStatusFilter" placeholder="状态筛选" clearable style="width: 170px" @change="onPayableFilterChange">
               <el-option label="待结算" value="unpaid" />
@@ -1140,9 +1139,18 @@
               <el-select v-model="item.expenseTypeId" placeholder="选择报销类型" aria-label="报销类型" style="flex:1"><el-option v-for="type in expenseTypeOptions" :key="type.type_id" :label="type.name" :value="type.type_id" /></el-select>
               <el-input-number v-model="item.amount" :min="0" :precision="2" controls-position="right" style="width:150px" aria-label="费用金额（元）" />
               <el-button v-if="expenseForm.expenseItems.length > 1" link type="danger" @click="expenseForm.expenseItems.splice(index, 1)">删除</el-button>
+              <ExpenseLineAttribution v-if="expenseForm.attributionType === 'STORE'" v-model="item.attribution"
+                class="expense-line-remark" :stores="expenseLineStores" :month="expenseForm.accountingMonth" :store-id="expenseForm.storeId" />
               <el-input v-model="item.remark" placeholder="明细说明" maxlength="1000" class="expense-line-remark" />
             </div>
             <el-button link type="primary" @click="expenseForm.expenseItems.push({ expenseTypeId: '', amount: 0, remark: '' })">增加报销类型</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item v-else-if="expenseForm.expenseItems.length && expenseForm.attributionType === 'STORE'" label="明细归属">
+          <div v-for="(item, index) in expenseForm.expenseItems" :key="index" style="width: 100%">
+            <strong>{{ item.expenseType }} · ¥{{ formatMoney(item.amount) }}</strong>
+            <ExpenseLineAttribution v-model="item.attribution" :stores="expenseLineStores"
+              :month="expenseForm.accountingMonth" :store-id="expenseForm.storeId" />
           </div>
         </el-form-item>
         <div class="expense-form-pair expense-total-row">
@@ -1199,11 +1207,11 @@
           </el-select>
           <div class="form-help">审批通过后同时进入付款管理和待下账返利池；供应商返利到账后，在已上账返利中登记并关联。</div>
         </el-form-item>
-        <el-form-item label="经营归属月" required>
+        <el-form-item label="默认计入月份" required>
           <el-date-picker v-model="expenseForm.accountingMonth" type="month" value-format="YYYY-MM" style="width: 100%" />
           <div class="form-help">新申请的经营归属月不得早于提交月份。</div>
         </el-form-item>
-        <el-form-item label="费用计入期间">
+        <el-form-item label="默认计入区间">
           <el-date-picker v-model="expenseForm.amortizationRange" type="monthrange" value-format="YYYY-MM"
             start-placeholder="起始月份" end-placeholder="结束月份" range-separator="至" style="width: 100%" />
           <div class="form-help">留空时按归属月一次计入。选择起止月份后按月摊销，审批人可以调整。</div>
@@ -1486,7 +1494,7 @@
             </template>
           </el-table-column>
         </el-table>
-        <el-table :data="payableExpenseDetail.expense_items || []" stripe border size="small" style="margin-top:16px"><el-table-column prop="expenseType" label="报销类型" /><el-table-column prop="amount" label="金额" /><el-table-column prop="remark" label="明细说明" /></el-table>
+        <el-table :data="payableExpenseDetail.expense_items || []" stripe border size="small" style="margin-top:16px"><el-table-column prop="expenseType" label="报销类型" /><el-table-column prop="amount" label="金额" /><el-table-column prop="remark" label="明细说明" /><el-table-column prop="attributionSummary" label="明细归属" /></el-table>
         <template v-if="expenseAttributionDetails(payableExpenseDetail).length">
           <h4 style="margin: 18px 0 8px">归属与分摊明细</h4>
           <el-table :data="expenseAttributionDetails(payableExpenseDetail)" stripe border size="small">
@@ -1761,6 +1769,7 @@
 
 <script setup>
 import ExpenseProfitDeductionFields from '../components/ExpenseProfitDeductionFields.vue'
+import ExpenseLineAttribution from '../components/ExpenseLineAttribution.vue'
 import ExpensePaymentFields from '../components/ExpensePaymentFields.vue'
 import { ref, reactive, computed, onMounted, nextTick, watch } from 'vue'
 import InventoryResourceRights from '../components/InventoryResourceRights.vue'
@@ -1791,6 +1800,7 @@ const FINANCE_SETTLEMENT_DRAFT_KEY = 'finance-settlement-create'
 const FINANCE_ACCOUNT_TXN_DRAFT_KEY = 'finance-account-transaction-create'
 const stores = ref([])
 const expenseAllocationStores = ref([])
+const expenseLineStores = ref([])
 const dailyDetails = ref([])
 const dailyTotal = ref(0)
 const dailyTotalAmount = ref(0)
@@ -2404,7 +2414,7 @@ const resetPaymentAccountFields = () => {
 }
 
 onMounted(() => {
-  api.getExpenseFormOptions().then(response => { expenseAllocationStores.value = response.data?.allocationStores || [] }).catch(() => {})
+  api.getExpenseFormOptions().then(response => { expenseAllocationStores.value = response.data?.allocationStores || []; expenseLineStores.value = response.data?.lineAllocationStores || [] }).catch(() => {})
   syncTabFromRoute()
   loadStores()
   loadPaymentMethods()
@@ -4106,6 +4116,10 @@ const handleEditExpenseAttribution = (row) => {
     ? row.attribution_details
     : (() => { try { return JSON.parse(row.attribution_details_json || '[]') } catch (_) { return [] } })()
   expenseAttributionOnly.value = true
+  expenseForm.expenseItems = typeof row.expense_items_json === 'string' ? JSON.parse(row.expense_items_json || '[]') : (row.expense_items_json || [])
+  expenseForm.accountingMonth = row.accounting_month || row.expense_date?.slice(0, 7) || ''
+  expenseForm.amortizationRange = row.amortization_start_month && row.amortization_end_month
+    ? [row.amortization_start_month, row.amortization_end_month] : null
   expenseForm.expenseId = row.expense_id
   expenseForm.storeId = row.store_id || ''
   expenseForm.amount = Number(row.amount || 0)
@@ -4123,9 +4137,11 @@ const handleEditExpenseAttribution = (row) => {
 
 const buildExpensePayload = () => ({
   expenseTypeId: expenseForm.expenseItems[0]?.expenseTypeId || expenseForm.expenseTypeId,
-  expenseItems: expenseForm.expenseItems.map(item => ({ expenseTypeId: item.expenseTypeId, amount: Number(item.amount || 0), remark: item.remark || '' })),
+  expenseItems: expenseForm.expenseItems.map(item => ({ expenseTypeId: item.expenseTypeId, amount: Number(item.amount || 0), remark: item.remark || '', attribution: item.attribution || undefined })),
   storeId: expenseForm.storeId,
-  ...(expenseAttributionOnly.value ? {amount:expenseForm.amount} : {}),
+  ...(expenseAttributionOnly.value ? { amount: expenseForm.amount,
+    ...(expenseForm.expenseItems.length ? { lineAttributions: expenseForm.expenseItems.map(item => item.attribution || null) } : {})
+  } : {}),
   expenseParty: expenseForm.expenseParty,
   expenseDate: expenseForm.expenseDate,
   accountingMonth: expenseForm.accountingMonth,

@@ -14,6 +14,7 @@ const { sendExcel } = require('../../utils/excelExport');
 const { getUserRoles } = require('../../middleware/permission');
 const {
   ensureExpensePayable,
+  createDirectExpensePayment,
   cancelExpenseRecord, closeExpenseApproval,
   normalizeAttribution,
   startExpenseApproval
@@ -60,7 +61,13 @@ async function getAccountBalance(accountId, transaction = null) {
  * 日结清单（逐条显示 - 按收款方式）
  * 直接查询 DailyStatementDetail 平铺展示
  */
-async function getStatementDetails(ctx, businessWhere) {
+const pendingDailySettlement = { settled: 0, settled_at: { [Op.is]: null } };
+
+function isDailyDetailSettled(detail) {
+  return Boolean(detail.settled_at) || Number(detail.settled || 0) !== 0;
+}
+
+async function getStatementDetails(ctx, businessWhere, daily = false) {
   const { storeId, startDate, endDate, settled, paymentMethod, settlementAccountId, customerName, businessType, unionpayOrderNo, page = 1, pageSize = 20 } = ctx.query;
   const user = ctx.state.user;
   const exportMode = Boolean(ctx.state.exportMode);
@@ -69,7 +76,16 @@ async function getStatementDetails(ctx, businessWhere) {
   if (businessWhere) where[Op.or] = businessWhere;
   if (settled !== undefined && settled !== '') {
     // 已下账的负向退款会把 settled 保存为负数；不能以“> 0”判断下账状态。
-    where.settled = parseFloat(settled) > 0 ? { [Op.ne]: 0 } : 0;
+    if (!daily) {
+      where.settled = parseFloat(settled) > 0 ? { [Op.ne]: 0 } : 0;
+    } else if (parseFloat(settled) > 0) {
+      where[Op.and] = [{ [Op.or]: [
+        { settled: { [Op.ne]: 0 } },
+        { settled_at: { [Op.ne]: null } }
+      ] }];
+    } else {
+      Object.assign(where, pendingDailySettlement);
+    }
   }
   if (paymentMethod) {
     where.payment_method = buildDailyPaymentMethodWhere(paymentMethod);
@@ -85,7 +101,7 @@ async function getStatementDetails(ctx, businessWhere) {
       where: { invoice_info: { [Op.like]: `%${keyword}%` } },
       attributes: ['order_id']
     });
-    where[Op.and] = [{
+    where[Op.and] = [...(where[Op.and] || []), {
       [Op.or]: [
         { unionpay_order_no: { [Op.like]: `%${keyword}%` } },
         { order_id: { [Op.in]: matchingOrders.map(order => order.order_id) } }
@@ -128,7 +144,7 @@ async function getStatementDetails(ctx, businessWhere) {
   const detailQuery = {
     where,
     order: [
-      [Sequelize.literal('CASE WHEN `DailyStatementDetail`.`settled` = 0 THEN 0 ELSE 1 END'), 'ASC'],
+      [Sequelize.literal('CASE WHEN `DailyStatementDetail`.`settled` = 0' + (daily ? ' AND `DailyStatementDetail`.`settled_at` IS NULL' : '') + ' THEN 0 ELSE 1 END'), 'ASC'],
       [Sequelize.literal(`
         COALESCE(
           (SELECT o.create_time FROM T_ORDER o
@@ -212,6 +228,7 @@ async function getStatementDetails(ctx, businessWhere) {
     const adjustmentAmount = adjustmentMap.get(d.detail_id) || 0;
     return {
       ...d.toJSON(),
+      ...(daily ? { is_settled: isDailyDetailSettled(d) } : {}),
       statement_date: stmt ? stmt.statement_date : null,
       store_name: store ? store.name : null,
       store_id: stmt ? stmt.store_id : null,
@@ -241,7 +258,7 @@ async function getDailyDetails(ctx) {
       business_type: { [Op.is]: null },
       payment_method: { [Op.notLike]: '国补%-政策补贴应收' }
     }
-  ]);
+  ], true);
 }
 
 async function getNationalSubsidyReceivables(ctx) {
@@ -270,7 +287,7 @@ async function exportDailyDetails(ctx) {
     已下账金额: Number(row.settled || 0),
     结算账号: row.settlementAccount?.account_name || '',
     门店: row.store_name || '',
-    状态: Number(row.settled || 0) !== 0 ? '已下账' : '未下账',
+    状态: row.is_settled ? '已下账' : '未下账',
     下账时间: row.settled_at || ''
   }));
   sendExcel(ctx, data, [
@@ -473,7 +490,9 @@ async function getDailyStatement(ctx) {
 function assertExpenseSubmissionMonths(ctx, expense, deductionMonth) {
   const currentMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7);
   const months = [expense.accounting_month || resolveExpenseAccountingMonth(null, expense.expense_date),
-    expense.amortization_start_month, deductionMonth].filter(Boolean);
+    expense.amortization_start_month, deductionMonth,
+    ...require('./expenseItems').read(expense.expense_items_json || '[]').map(item => item.attribution?.startMonth)
+  ].filter(Boolean);
   if (months.some(month => month < currentMonth)) ctx.throw(400, '费用归属、摊销及绩效抵扣月份不得早于提交月份');
 }
 
@@ -588,7 +607,7 @@ async function getDailyStatementDetail(ctx) {
 
   const detailsWithAccount = [];
   for (const d of statement.Details || []) {
-    const detail = d.toJSON();
+    const detail = { ...d.toJSON(), is_settled: isDailyDetailSettled(d) };
     if (d.settlement_account_id) {
       const acc = await SettlementAccount.findByPk(d.settlement_account_id);
       if (acc) detail.settlementAccount = acc.toJSON();
@@ -643,7 +662,7 @@ async function settleStatementDetails(ctx, businessType) {
     let details = await DailyStatementDetail.findAll({
       where: {
         detail_id: detailIds,
-        ...(businessType === 'national_subsidy_receivable' ? {} : { settled: 0 }),
+        ...(businessType === 'national_subsidy_receivable' ? {} : pendingDailySettlement),
         [Op.or]: businessWhere
       },
       transaction,
@@ -816,7 +835,7 @@ async function getSettlementSummary(ctx) {
   if (!statementId) ctx.throw(400, '日结单ID不能为空');
 
   const details = await DailyStatementDetail.findAll({
-    where: { statement_id: statementId, settled: 0 }
+    where: { statement_id: statementId, ...pendingDailySettlement }
   });
 
   const summaryMap = {};
@@ -980,6 +999,8 @@ async function createExpense(ctx) {
       create_time: existingRecord?.create_time || new Date(),
       update_time: new Date()
     };
+    await require('./expenseItems').prepareLineAttributions(ctx, normalizedItems, expensePayload, transaction);
+    expensePayload.expense_items_json = JSON.stringify(normalizedItems);
     if (existingRecord) await validateSavedSchedule(existingRecord, transaction);
     if (!isDraft) assertExpenseSubmissionMonths(ctx, expensePayload, paymentMethod === 'PROFIT_DEDUCTION' ? recipient.performanceMonth : undefined);
     await validateSavedSchedule(expensePayload, transaction);
@@ -1238,7 +1259,7 @@ async function exportExpenseList(ctx) {
   sendExcel(ctx, data, [
     '费用单号', '经销商', '时间', '费用日期', '经营归属月份', '抵扣月份', '抵扣人员及分摊', '费用类型', '费用发生方', '金额', '已结算金额',
     '门店', '制单人', '发起人', '状态', '付款方式', '备注'
-  ], `费用报销管理_${new Date().toISOString().slice(0, 10)}.xlsx`, '费用报销管理', {sheets:[{name:'报销类型明细',rows:rows.flatMap(row=>{const item=row.toJSON?row.toJSON():row;return require('./expenseItems').display(item).map(line=>({费用单号:item.expense_no,报销类型:line.expenseType,金额:Number(line.amount),明细说明:line.remark||'',状态:item.status}));})}]});
+  ], `费用报销管理_${new Date().toISOString().slice(0, 10)}.xlsx`, '费用报销管理', {sheets:[{name:'报销类型明细',rows:rows.flatMap(row=>{const item=row.toJSON?row.toJSON():row;return require('./expenseItems').display(item).map(line=>({费用单号:item.expense_no,报销类型:line.expenseType,金额:Number(line.amount),明细说明:line.remark||'',归属起月:line.attribution?.startMonth||'',归属止月:line.attribution?.endMonth||'',承担门店:line.attribution?.stores.map(store => `${store.target_name} ${store.amount.toFixed(2)}`).join('；')||'',状态:item.status}));})}]});
 }
 
 async function previewExpenseSelection(ctx) {
@@ -1391,6 +1412,18 @@ async function updateExpenseAttribution(ctx) {
     const originalSchedule = { startMonth: locked.amortization_start_month, endMonth: locked.amortization_end_month };
     const nextExpense = { ...locked.toJSON(), accounting_month: month, attribution_type: attribution.type,
       attribution_details_json: JSON.stringify(attribution.details) };
+    const lineService = require('./expenseItems');
+    const previousItems = lineService.read(locked.expense_items_json || '[]');
+    const lineAttributions = body.lineAttributions;
+    let nextItems = previousItems;
+    if (lineAttributions !== undefined) {
+      if (!Array.isArray(lineAttributions) || lineAttributions.length !== previousItems.length) ctx.throw(400, '费用明细已变化，请刷新后重试');
+      nextItems = previousItems.map((item, index) => ({
+        ...item, attribution: lineAttributions[index] ? lineService.normalizeLineAttribution(ctx, lineAttributions[index]) : undefined
+      }));
+      nextExpense.expense_items_json = JSON.stringify(nextItems);
+    }
+    if (nextItems.some(item => item.attribution) && attribution.type !== 'STORE') ctx.throw(400, '明细门店均摊仅适用于门店归属费用');
     const schedule = scheduleFields(body, nextExpense);
     const newSchedule = { startMonth: schedule.amortization_start_month, endMonth: schedule.amortization_end_month };
     const deduction = require('./expenseProfitDeduction');
@@ -1410,6 +1443,16 @@ async function updateExpenseAttribution(ctx) {
       ...(newSchedule.startMonth !== originalSchedule.startMonth || newSchedule.endMonth !== originalSchedule.endMonth ? [newSchedule.startMonth || month] : []),
       ...(body.profitDeduction !== undefined ? [nextDeduction.performanceMonth] : [])
     ];
+    nextItems.forEach((item, index) => {
+      const before = previousItems[index].attribution;
+      const after = item.attribution;
+      if (after && (before?.startMonth !== after.startMonth || before?.endMonth !== after.endMonth ||
+        JSON.stringify(before?.storeIds) !== JSON.stringify(after.storeIds))) changedMonths.push(after.startMonth);
+    });
+    if (lineAttributions !== undefined) {
+      await lineService.prepareLineAttributions(ctx, nextItems, nextExpense, transaction);
+      nextExpense.expense_items_json = JSON.stringify(nextItems);
+    }
     if (changedMonths.some(value => value && value < submittedMonth)) ctx.throw(400, '分摊月份不得早于原提交月份');
     await validateSavedSchedule(locked, transaction);
     await validateSavedSchedule({ ...nextExpense, ...schedule }, transaction);
@@ -1421,6 +1464,7 @@ async function updateExpenseAttribution(ctx) {
       attribution_details_json: JSON.stringify(attribution.details),
       accounting_month: month,
       ...schedule,
+      ...(lineAttributions !== undefined ? { expense_items_json: nextExpense.expense_items_json } : {}),
       ...(body.profitDeduction !== undefined ? { recipient_snapshot_json: JSON.stringify(nextDeduction) } : {}),
       update_time: new Date()
     }, { transaction });
@@ -1433,6 +1477,7 @@ async function updateExpenseAttribution(ctx) {
       amount: Number(locked.amount || 0),
       accountingMonth: locked.accounting_month,
       ...(body.profitDeduction !== undefined ? { requestedProfitDeduction: payload.requestedProfitDeduction || oldDeduction, profitDeduction: nextDeduction } : {}),
+      ...(lineAttributions !== undefined ? { requestedExpenseItems: payload.requestedExpenseItems || previousItems, expenseItems: nextItems } : {}),
       requestedAmortization: payload.requestedAmortization || originalSchedule,
       amortizationStartMonth: newSchedule.startMonth,
       amortizationEndMonth: newSchedule.endMonth,
@@ -1444,7 +1489,7 @@ async function updateExpenseAttribution(ctx) {
     await recordBusinessAction({
       businessType: 'expense', businessId: locked.expense_id, businessNo: locked.expense_no,
       action: 'update_attribution', fromStatus: locked.status, toStatus: locked.status, user,
-      detail: { before: oldDetails, after: attribution.details, beforeType: oldType, afterType: attribution.type, beforeMethod: oldMethod, afterMethod: attribution.method, beforeMonth: oldMonth, afterMonth: month, beforeProfitDeduction: oldDeduction, afterProfitDeduction: nextDeduction, beforeSchedule: originalSchedule, afterSchedule: newSchedule, node: task.node_name }, transaction
+      detail: { before: oldDetails, after: attribution.details, beforeType: oldType, afterType: attribution.type, beforeMethod: oldMethod, afterMethod: attribution.method, beforeMonth: oldMonth, afterMonth: month, beforeProfitDeduction: oldDeduction, afterProfitDeduction: nextDeduction, beforeSchedule: originalSchedule, afterSchedule: newSchedule, ...(lineAttributions !== undefined ? { beforeItems: previousItems, afterItems: nextItems } : {}), node: task.node_name }, transaction
     });
   });
   ctx.body = { code: 0, message: '费用归属已调整', data: { attributionType: attribution.type, attributionMethod: attribution.method, allocationDetails: attribution.details } };
@@ -1490,15 +1535,12 @@ async function reviewExpense(ctx) {
       update_time: new Date()
     }, { transaction });
     if (action === 'approved') {
-      await ensureExpensePayable(record, {
-        sourceType: record.payment_method === 'PERSONAL_ADVANCE' ? 'reimbursement' : 'expense',
-        status: 'unpaid'
-      }, transaction);
+      await createDirectExpensePayment(record, user, transaction);
     }
   });
   ctx.body = {
     code: 0,
-    message: ctx.state.businessApproval?.status === 'pending' ? '本次审批已记录，等待下一审批人' : action === 'approved' ? '审批通过，已进入待结算列表' : '报销申请已拒绝',
+    message: ctx.state.businessApproval?.status === 'pending' ? '本次审批已记录，等待下一审批人' : action === 'approved' ? '审批通过，已进入付款管理' : '报销申请已拒绝',
     data: null
   };
 }

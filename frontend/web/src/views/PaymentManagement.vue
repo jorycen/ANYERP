@@ -10,8 +10,13 @@
         <el-tab-pane label="已付款清单" name="paid" />
       </el-tabs>
       <div v-show="paymentListView === 'payable'">
+      <div v-if="paymentCandidateSummary" class="section-header">
+        <strong>当前待付 ¥{{ paymentCandidateSummary.payableAmount.toFixed(2) }}</strong>
+        <span v-if="paymentCandidateSummary.refundAmount">供应商待退款 ¥{{ paymentCandidateSummary.refundAmount.toFixed(2) }}</span>
+      </div>
       <div class="section-header">
         <el-radio-group v-model="paymentCandidateSourceFilter" @change="changePaymentSource">
+          <el-radio-button value="">全部待付</el-radio-button>
           <el-radio-button value="expense">费用待付</el-radio-button>
           <el-radio-button value="reimbursement">报销待付</el-radio-button>
           <el-radio-button value="supplier">采购待付</el-radio-button>
@@ -529,7 +534,8 @@ const paymentCandidateData = ref([])
 const paymentCandidateTotal = ref(0)
 const paymentCandidatesLoading = ref(false)
 const paymentCandidateStatusFilter = ref('')
-const paymentCandidateSourceFilter = ref(props.initialSource || 'expense')
+const paymentCandidateSourceFilter = ref(props.initialSource || '')
+const paymentCandidateSummary = ref(null)
 const paymentListView = ref('payable')
 const paymentCandidateDistributorFilter = ref('')
 const paymentCandidateTaxFilter = ref('')
@@ -708,6 +714,7 @@ const loadDistributorOptions = async () => {
 
 const loadPaymentCandidates = async () => {
   paymentCandidatesLoading.value = true
+  paymentCandidateSummary.value = null
   try {
     const params = { ...paymentCandidateQuery }
     if (paymentCandidateSourceFilter.value) params.settlementType = paymentCandidateSourceFilter.value
@@ -717,6 +724,7 @@ const loadPaymentCandidates = async () => {
     if (paymentCandidateNoFilter.value.trim()) params.settlementNo = paymentCandidateNoFilter.value.trim()
     const res = await api.getSettlementPaymentCandidates(params)
     if (res.code === 0) {
+      paymentCandidateSummary.value = res.data?.summary || null
       paymentCandidateData.value = res.data?.list || []
       paymentCandidateTotal.value = res.data?.pagination?.total || res.data?.total || 0
     }

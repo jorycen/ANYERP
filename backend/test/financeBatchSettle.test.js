@@ -196,3 +196,37 @@ test('日结单下账会用当前门店收款配置补齐历史缺失的结算�
     models.SettlementAccountTransaction.create = originals.transactionCreate;
   }
 });
+
+test('0 Yuan daily detail is settled when its settlement timestamp is present', async t => {
+  const { Op } = require('sequelize');
+  const detail = {
+    detail_id: 'ZERO', statement_id: 'S1', amount: '0.00', settled: '0.00',
+    settlement_account_id: 'A1', settled_at: null,
+    toJSON() { return { settled: this.settled, settled_at: this.settled_at }; },
+    async update(values) { Object.assign(this, values); }
+  };
+  const statement = {
+    Details: [detail], total_revenue: 0, total_settled: 0,
+    toJSON() { return {}; },
+    async update() {}
+  };
+  t.mock.method(models.sequelize, 'transaction', async handler => handler({ LOCK: { UPDATE: 'UPDATE' } }));
+  t.mock.method(models.DailyStatementDetail, 'findAll', async ({ where }) => {
+    assert.equal(where.settled_at[Op.is], null);
+    return detail.settled_at ? [] : [detail];
+  });
+  t.mock.method(models.DailyStatement, 'findByPk', async () => statement);
+  t.mock.method(models.SettlementAccount, 'findByPk', async () => null);
+  t.mock.method(models.SettlementAccountTransaction, 'sum', async () => 0);
+  t.mock.method(models.SettlementAccountTransaction, 'create', async () => {});
+
+  const ctx = context({ detailIds: ['ZERO'] });
+  ctx.params = { id: 'S1' };
+  await financeController.getDailyStatementDetail(ctx);
+  assert.equal(ctx.body.data.Details[0].is_settled, false);
+  await financeController.batchSettle(ctx);
+  assert.equal(detail.settled, '0.00');
+  await financeController.getDailyStatementDetail(ctx);
+  assert.equal(ctx.body.data.Details[0].is_settled, true);
+  await assert.rejects(financeController.batchSettle(ctx), { status: 400 });
+});

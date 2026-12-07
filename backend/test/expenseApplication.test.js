@@ -206,7 +206,7 @@ test('最终审批付款使用本单冻结账户，不使用当前供应商账�
     recipient_snapshot_json: JSON.stringify({ ...recipient, supplierName: '已选供应商', supplierId: 'SUPPLIER', mode: 'OTHER' }), attachment_urls: JSON.stringify([file]),
     attribution_type: 'PRODUCT_SIDE', attribution_details_json: JSON.stringify([{ target_type: 'product_side', target_id: 'PRODUCT_SIDE', amount: 200 }]) });
   let settlement;
-  const payable = row({ payable_id: 'PAYABLE', total_amount: 200 });
+  const payable = row({ payable_id: 'PAYABLE', total_amount: 200, payee_name: '临时收款人', payee_type: 'counterparty', supplier_id: 'SUPPLIER' });
   t.mock.method(M.Expense, 'findByPk', async () => expense);
   t.mock.method(M.Payable, 'findOne', async () => payable);
   t.mock.method(M.Payable, 'findByPk', async () => payable);

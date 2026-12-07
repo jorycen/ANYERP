@@ -220,9 +220,15 @@
               <el-descriptions-item
                 v-for="field in detailScalarFields(currentInstance.moduleData)"
                 :key="field.key"
-                :label="field.label"
                 :span="field.span"
-              >{{ field.value }}</el-descriptions-item>
+              >
+                <template #label>
+                  <strong v-if="isRebateKeyField(field.key)">{{ field.label }}</strong>
+                  <template v-else>{{ field.label }}</template>
+                </template>
+                <strong v-if="isRebateKeyField(field.key)">{{ field.value }}</strong>
+                <template v-else>{{ field.value }}</template>
+              </el-descriptions-item>
             </el-descriptions>
             <div v-for="section in detailArraySections(currentInstance.moduleData)" :key="section.key" class="detail-section">
               <div class="detail-section-title">{{ section.label }}</div>
@@ -348,6 +354,11 @@
     </el-dialog>
 
     <el-dialog v-model="attributionEditVisible" title="调整费用归属及摊销" width="720px">
+      <div v-for="(item, index) in attributionLineItems" :key="index">
+        <strong>{{ item.expenseType }} · ¥{{ Number(item.amount).toFixed(2) }}</strong>
+        <ExpenseLineAttribution v-if="attributionEditType === 'STORE'" v-model="item.attribution"
+          :stores="attributionLineStores" :month="attributionEditMonth" :store-id="attributionSourceStoreId" />
+      </div>
       <ExpenseProfitDeductionFields v-if="attributionProfitDeduction" v-model="attributionProfitDeduction" :store-id="attributionSourceStoreId" :amount="attributionEditAmount" />
       <el-form-item label="经营归属月份" required><el-date-picker v-model="attributionEditMonth" type="month" value-format="YYYY-MM" :clearable="false" /></el-form-item>
       <el-form-item label="分月摊销">
@@ -410,6 +421,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import ExpenseProfitDeductionFields from '../components/ExpenseProfitDeductionFields.vue'
+import ExpenseLineAttribution from '../components/ExpenseLineAttribution.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
@@ -886,7 +898,7 @@ function taskTaxStatus(row) {
 }
 const detailFieldLabels = { recipient_display: '\u6536\u6b3e\u4fe1\u606f',
   resource_name: '套回资源',
-  sales_order_no: '销售订单号', sale_price: '销售价格', original_pickup_price: '提货价', settlement_price_at_sale: '当前结算价格', po_policy_at_sale: 'PO政策', so_policy_at_sale: 'SO政策', other_policy_at_sale: '其他政策', policy_remark: '备注', policy_name: '当前政策', policy_content: '政策内容', sn: 'SN',
+  sales_order_no: '销售订单号', sale_price: '销售价格', original_pickup_price: '原实际提货价', original_pickup_price_display: '原实际提货价', pickup_price_at_sale_display: '销售时政策提货价', settlement_price_at_sale_display: '销售时结算基准价（快照）', settlement_price_at_sale: '销售时结算基准价（快照）', po_policy_at_sale: 'PO政策', so_policy_at_sale: 'SO政策', other_policy_at_sale: '其他政策', policy_remark: '备注', policy_name: '当前政策', policy_content: '政策内容', sn: 'SN',
   application_no: '申请单号', application_id: '申请ID', request_no: '采购申请单号', request_id: '采购申请ID',
   expense_no: '费用单号', expense_id: '费用ID', return_no: '退库单号', return_id: '退库申请ID',
   change_order_no: '变更单号', change_id: '变更ID', adjustment_no: '调整单号', adjustment_id: '调整ID',
@@ -919,10 +931,10 @@ const detailArrayColumnLabels = {
   store_name: '门店', storeName: '门店', reason: '原因', original_name: '附件名称', mime_type: '文件类型', file_size: '文件大小'
 }
 Object.assign(detailArrayColumnLabels, { target_type: '\u5f52\u5c5e\u7c7b\u578b', target_name: '\u5f52\u5c5e\u5bf9\u8c61', url: '\u9644\u4ef6' })
-Object.assign(detailArrayColumnLabels,{expenseType:'报销类型',remark:'明细说明'})
+Object.assign(detailArrayColumnLabels,{expenseType:'报销类型',remark:'明细说明',attributionSummary:'明细归属'})
 const detailAllowedKeys = new Set([
   'resource_name',
-  'sales_order_no', 'sale_price', 'original_pickup_price', 'settlement_price_at_sale', 'po_policy_at_sale', 'so_policy_at_sale', 'other_policy_at_sale', 'policy_remark', 'policy_name', 'policy_content', 'sn',
+  'sales_order_no', 'sale_price', 'original_pickup_price', 'original_pickup_price_display', 'pickup_price_at_sale_display', 'settlement_price_at_sale_display', 'settlement_price_at_sale', 'po_policy_at_sale', 'so_policy_at_sale', 'other_policy_at_sale', 'policy_remark', 'policy_name', 'policy_content', 'sn',
   'application_no', 'request_no', 'expense_no', 'return_no', 'change_order_no', 'adjustment_no', 'order_no', 'settlement_no',
   'create_time', 'submit_time', 'applicant_name', 'submitter_name', 'submit_user', 'apply_user', 'applicant_store_name', 'store_name',
   'supplier_name', 'employee_name', 'salesperson_name', 'name', 'product_name', 'productName', 'product_code', 'productCode', 'pn_code', 'pnCode', 'sn_code', 'snCode',
@@ -933,6 +945,11 @@ const detailAllowedKeys = new Set([
   'adjustment_type', 'review_comment', 'reviewer_name', 'review_time', 'attachment_url', 'source_no', 'payee_name', 'payment_status'
 ])
 const hiddenDetailKeys = new Set(['recipient_snapshot_json', 'Applicant', 'applicant', 'Store', 'Supplier', 'settlement', 'originalOrder', 'adjustments', 'action_logs', 'payload_json', 'definition_snapshot_json', 'category_id', 'categoryId', 'category_path_legacy', 'brand', 'model', 'series', 'category', 'business_id', 'request_id', 'application_id', 'expense_id', 'return_id', 'change_id', 'adjustment_id', 'order_id', 'settlement_id', 'applicant_staff_id', 'store_id', 'supplier_id', 'distributor_id', 'status', 'approval_status', 'approval_stage'])
+const rebateKeyFields = new Set(['original_pickup_price_display', 'pickup_price_at_sale_display',
+  'settlement_price_at_sale_display', 'supplier_name', 'po_policy_at_sale'])
+function isRebateKeyField(key) {
+  return currentInstance.value?.business_type === 'manufacturer_rebate_confirmation' && rebateKeyFields.has(key)
+}
 function detailLabel(key) {
   if (detailFieldLabels[key]) return detailFieldLabels[key]
   return String(key).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ')
@@ -1002,7 +1019,7 @@ function detailArraySections(data = {}) {
         .filter(columnKey => !hiddenDetailKeys.has(columnKey) && objectRows.some(row => row[columnKey] !== undefined && row[columnKey] !== null && row[columnKey] !== '' && typeof row[columnKey] !== 'object'))
       const preferred = key === 'items' && data.application_id && data.operation_type === 'INBOUND'
         ? ['row_no', 'product_name', 'pn_code', 'sn_code', 'quantity', 'unit_price', 'invoice_type', 'remark']
-        : key === 'expense_items' ? ['expenseType','amount','remark'] : key === 'attribution_details' ? ['target_type', 'target_name', 'amount', 'reason'] : ['product_name', 'gross_profit_cost_mode', 'product_code', 'pn_code', 'sn_code', 'quantity', 'current_quantity', 'unit_price', 'amount', 'amount_delta', 'original_name', 'url', 'mime_type', 'file_size']
+        : key === 'expense_items' ? ['expenseType','amount','remark','attributionSummary'] : key === 'attribution_details' ? ['target_type', 'target_name', 'amount', 'reason'] : ['product_name', 'gross_profit_cost_mode', 'product_code', 'pn_code', 'sn_code', 'quantity', 'current_quantity', 'unit_price', 'amount', 'amount_delta', 'original_name', 'url', 'mime_type', 'file_size']
       const orderedKeys = [...preferred.filter(columnKey => keys.includes(columnKey)), ...keys.filter(columnKey => !preferred.includes(columnKey))].slice(0, 8)
       return {
         key,
@@ -1135,6 +1152,8 @@ async function openInstance(id, row = null) {
     ElMessage.error(error.response?.data?.message || error.message || '审批详情加载失败')
   }
 }
+const attributionLineItems = ref([])
+const attributionLineStores = ref([])
 async function openAttributionEditor(row) {
   const expenseId = row.Instance?.business_id
   if (!expenseId) return
@@ -1143,6 +1162,8 @@ async function openAttributionEditor(row) {
     const data = response?.data?.data || response?.data || response || {}
     const options = await api.getExpenseFormOptions()
     attributionStores.value = options.data?.allocationStores || []
+    attributionLineStores.value = options.data?.lineAllocationStores || []
+    attributionLineItems.value = typeof data.expense_items_json === 'string' ? JSON.parse(data.expense_items_json || '[]') : (data.expense_items_json || [])
     attributionSourceStoreId.value = data.store_id
     attributionProfitDeduction.value = data.profit_deduction || null
     attributionEditMonth.value = data.accounting_month || data.expense_date?.slice(0, 7) || ''
@@ -1176,6 +1197,7 @@ async function saveAttributionEditor() {
   try {
     const response = await api.updateExpenseAttribution(attributionEditExpenseId.value, {
       accountingMonth: attributionEditMonth.value,
+      ...(attributionLineItems.value.length ? { lineAttributions: attributionLineItems.value.map(item => item.attribution || null) } : {}),
       ...(attributionProfitDeduction.value ? { profitDeduction: attributionProfitDeduction.value } : {}),
       amortizationStartMonth: attributionAmortizationRange.value?.[0] || '',
       amortizationEndMonth: attributionAmortizationRange.value?.[1] || '',

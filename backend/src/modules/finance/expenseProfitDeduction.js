@@ -113,15 +113,15 @@ function attachMonthly(ranking,rows,canCalculate=true){
 }
 // Same approved allocation facts used by employee deductions. Grouping by expense
 // and store counts a split expense once, without charging its full amount per staff.
-async function storeCommissionEvents({storeIds,month}){
+async function storeCommissionEvents({storeIds,month,startMonth=month,endMonth=month}){
  if(!storeIds?.length)return [];
  const rows=await M.sequelize.query(`SELECT a.EXPENSE_ID expenseId,a.EXPENSE_NO expenseNo,a.STORE_ID storeId,
- SUM(a.AMOUNT) amount,e.EXPENSE_DATE expenseDate
+ SUM(a.AMOUNT) amount,e.EXPENSE_DATE expenseDate,a.PERFORMANCE_MONTH performanceMonth
  FROM T_EXPENSE_PERFORMANCE_ALLOCATION a JOIN T_EXPENSE e ON e.EXPENSE_ID=a.EXPENSE_ID
  WHERE a.STATUS='approved' AND e.STATUS='approved' AND e.IS_DELETED=0 AND e.AFFECTS_STORE_PROFIT=1
- AND a.PERFORMANCE_MONTH=:month AND a.STORE_ID IN (:storeIds)
- GROUP BY a.EXPENSE_ID,a.EXPENSE_NO,a.STORE_ID,e.EXPENSE_DATE`,{replacements:{storeIds,month},type:M.sequelize.QueryTypes.SELECT});
+ AND ${month ? 'a.PERFORMANCE_MONTH=:month' : 'a.PERFORMANCE_MONTH BETWEEN :startMonth AND :endMonth'} AND a.STORE_ID IN (:storeIds)
+ GROUP BY a.EXPENSE_ID,a.EXPENSE_NO,a.STORE_ID,e.EXPENSE_DATE,a.PERFORMANCE_MONTH`,{replacements:{storeIds,month,startMonth,endMonth},type:M.sequelize.QueryTypes.SELECT});
  return rows.map(r=>({eventKey:`expense-deduction:${r.expenseId}:${r.storeId}`,entryType:'expense_deduction',entryNo:r.expenseNo,storeId:r.storeId,ownershipStoreId:r.storeId,
- ownershipTime:r.expenseDate?`${String(r.expenseDate).slice(0,10)}T00:00:00+08:00`:null,amount:-Number(r.amount),businessDate:month+'-01'}));
+ ownershipTime:r.expenseDate?`${String(r.expenseDate).slice(0,10)}T00:00:00+08:00`:null,amount:-Number(r.amount),businessDate:(r.performanceMonth || month)+'-01',expenseId:r.expenseId}));
 }
 module.exports={METHOD,currentMonth,storeContext,staffWhere,assertOpen,normalize,options,preview,read,display,apply,reverse,loadMonthly,netProfit,attachMonthly,storeCommissionEvents};

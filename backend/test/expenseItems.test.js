@@ -44,3 +44,28 @@ test('门店分类、总体分类和财务明细同源，整单只计一次',asy
  a.equal(result.byStoreType.find(r=>r.storeId==='S1'&&r.expenseType==='交通').amount,5);
  a.equal(result.entries.reduce((s,r)=>s+r.amount,0),30);
 });
+
+test('line overrides conserve cents across months and stores alongside inherited lines', async t => {
+  const { Store } = require('../src/models');
+  const ctx = { state: { user: { accessibleStoreIds: ['A', 'B'] } }, throw(status, message) {
+    throw Object.assign(new Error(message), { status });
+  } };
+  t.mock.method(Store, 'findAll', async () => [{ store_id: 'A', name: 'A' }, { store_id: 'B', name: 'B' }]);
+  const requested = { startMonth: '2027-01', endMonth: '2027-02', storeIds: ['B', 'A', 'B'] };
+  const { normalizedItems } = I.normalizeInput(ctx, { expenseItems: [
+    { expenseTypeId: 'TYPE', amount: 1.03, attribution: requested },
+    { expenseTypeId: 'TYPE', amount: 1 }
+  ] });
+  await I.prepareLineAttributions(ctx, normalizedItems, { attribution_type: 'STORE', accounting_month: '2026-12' });
+  a.deepEqual(normalizedItems[0].attribution.stores.map(store => store.amount), [0.52, 0.51]);
+  const row = { expenseId: 'E', sourceStoreId: 'A', amount: 2.03, accountingMonth: '2026-12',
+    expenseItemsJson: JSON.stringify(normalizedItems), businessDate: '2026-12-01' };
+  for (const [month, expected] of [['2026-12', 1], ['2027-01', 0.52], ['2027-02', 0.51]]) {
+    const rows = I.expand([row], { dateMode: 'accounting_month', monthKeys: [month] });
+    a.equal(rows.length, 1);
+    a.equal(rows[0].amount, expected);
+    a.equal(rows[0].attributionDetails.reduce((sum, item) => sum + Math.round(item.amount * 100), 0), Math.round(expected * 100));
+  }
+  ctx.state.user.accessibleStoreIds = ['A'];
+  await a.rejects(I.prepareLineAttributions(ctx, normalizedItems, { attribution_type: 'STORE' }), { status: 403 });
+});

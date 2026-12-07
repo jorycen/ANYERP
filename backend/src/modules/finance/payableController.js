@@ -416,6 +416,7 @@ function buildPayableListWhere(query, user) {
     if (startDate) where.create_time[Op.gte] = new Date(`${startDate}T00:00:00.000+08:00`);
     if (endDate) where.create_time[Op.lte] = new Date(`${endDate}T23:59:59.999+08:00`);
   }
+  where[Op.and] = [{ source_type: { [Op.notIn]: ['expense', 'reimbursement'] } }];
   applyDistributorFilter(where, user);
   return where;
 }
@@ -2218,7 +2219,16 @@ async function getPaymentCandidates(ctx) {
     import_key: makePaymentImportKey(row)
   }));
 
+  const totals = await Settlement.findOne({
+    where,
+    attributes: [
+      [sequelize.literal('COALESCE(SUM(CASE WHEN total_amount > 0 THEN total_amount - paid_amount ELSE 0 END), 0)'), 'payableAmount'],
+      [sequelize.literal('COALESCE(SUM(CASE WHEN total_amount < 0 THEN paid_amount - total_amount ELSE 0 END), 0)'), 'refundAmount']
+    ],
+    raw: true
+  });
   ctx.body = formatPaginatedResult(list, { page, pageSize, count });
+  ctx.body.summary = { payableAmount: Number(totals?.payableAmount || 0), refundAmount: Number(totals?.refundAmount || 0) };
 }
 
 async function exportPaymentCandidates(ctx) {

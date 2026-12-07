@@ -32,7 +32,7 @@
             <el-table-column prop="storeName" label="门店名称" width="170" fixed="left" />
             <el-table-column label="经营分析" align="center">
           <el-table-column label="销售额" width="125" align="right"><template #default="{ row }">¥{{ formatMoney(row.salesTotal) }}</template></el-table-column>
-          <el-table-column label="毛利" width="125" align="right"><template #default="{ row }">{{ formatStatementProfit(row.grossProfit) }}</template></el-table-column>
+          <el-table-column label="门店考核毛利" width="125" align="right"><template #default="{ row }">{{ formatStatementProfit(row.grossProfit) }}</template></el-table-column>
           <el-table-column label="费用" width="125" align="right"><template #default="{ row }">{{ formatStatementProfit(row.expenseTotal) }}</template></el-table-column>
           <el-table-column label="净利润" width="125" align="right"><template #default="{ row }">{{ formatStatementProfit(row.netProfit) }}</template></el-table-column>
           <el-table-column label="毛利率" width="100" align="right"><template #default="{ row }">{{ formatStatementPercent(row.grossProfitRate) }}</template></el-table-column>
@@ -52,6 +52,8 @@
             <el-table-column label="毛利" width="125" align="right"><template #default="{ row }">{{ formatStatementProfit(row.categoryGrossProfit?.[item.key]) }}</template></el-table-column>
             <el-table-column label="占比" width="85" align="right"><template #default="{ row }">{{ formatStatementPercent(row.categoryGrossProfitShare?.[item.key]) }}</template></el-table-column>
           </el-table-column>
+          <el-table-column label="运营端份额" width="120" align="right"><template #default="{ row }">{{ formatStatementProfit(row.retailOperationsGrossProfit) }}</template></el-table-column>
+          <el-table-column label="员工承担费用" width="120" align="right"><template #default="{ row }">{{ formatStatementProfit(row.expensePerformanceDeduction) }}</template></el-table-column>
           <el-table-column label="审批调整及口径差额" width="165" align="right"><template #default="{ row }">{{ formatStatementProfit(row.grossProfitAdjustment) }}</template></el-table-column>
           <el-table-column label="已确认返利（单列）" width="165" align="right"><template #default="{ row }">{{ formatStatementProfit(row.rebate) }}</template></el-table-column>
         </el-table-column>
@@ -1103,7 +1105,7 @@ const exportSalesStatement = async () => {
     const moneyOrDash = value => salesCanViewProfit.value && value !== null && value !== undefined ? Number(value || 0) : '-'
 
     addColumn('经营分析', '销售额', row => Number(row.salesTotal || 0), { vertical: true, money: true })
-    addColumn('经营分析', '毛利', row => moneyOrDash(row.grossProfit), { vertical: true, money: true })
+    addColumn('经营分析', '门店考核毛利', row => moneyOrDash(row.grossProfit), { vertical: true, money: true })
     addColumn('经营分析', '费用', row => Number(row.expenseTotal || 0), { vertical: true, money: true })
     addColumn('经营分析', '净利润', row => moneyOrDash(row.netProfit), { vertical: true, money: true })
     addColumn('经营分析', '毛利率', row => salesCanViewProfit.value ? percent(row.grossProfitRate) : '-', { vertical: true, percentage: true })
@@ -1121,6 +1123,8 @@ const exportSalesStatement = async () => {
       { label: '毛利', getValue: row => moneyOrDash(row.categoryGrossProfit?.[category.key]), money: true },
       { label: '占比', getValue: row => salesCanViewProfit.value ? percent(row.categoryGrossProfitShare?.[category.key]) : '-', percentage: true }
     ]))
+    addColumn('毛利构成', '运营端份额', row => moneyOrDash(row.retailOperationsGrossProfit), { vertical: true, money: true })
+    addColumn('毛利构成', '员工承担费用', row => moneyOrDash(row.expensePerformanceDeduction), { vertical: true, money: true })
     addColumn('毛利构成', '审批调整及口径差额', row => moneyOrDash(row.grossProfitAdjustment), { vertical: true, money: true })
     addColumn('毛利构成', '已确认返利（单列）', row => moneyOrDash(row.rebate), { vertical: true, money: true })
 

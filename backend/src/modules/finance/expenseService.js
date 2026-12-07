@@ -53,29 +53,31 @@ function expenseTaxStatus(invoiceType) {
   return 'UNKNOWN';
 }
 
+function directExpensePaymentBalance(payable, allocation) {
+  return roundAmount(Number(payable.total_amount) - Math.max(Number(allocation?.amount || 0), Number(payable.paid_amount || 0))
+    - Number(payable.offset_amount || 0));
+}
+
 async function createDirectExpensePayment(expense, operator, transaction) {
   const recipient = parseJson(expense.recipient_snapshot_json, {});
-  const payable = await ensureExpensePayable(expense, { sourceType: 'expense', status: 'unpaid' }, transaction);
-  const existing = await Settlement.findOne({
-    where: { source_type: 'expense', source_id: expense.expense_id, is_deleted: 0, status: { [Op.ne]: 'voided' } },
-    transaction,
-    lock: transaction.LOCK.UPDATE
-  });
-  if (existing) {
-    await expense.update({ payable_id: payable.payable_id, settlement_id: existing.settlement_id, update_time: new Date() }, { transaction });
-    await refreshExpenseState(expense.expense_id, transaction);
-    return existing;
-  }
+  const sourceType = expense.payment_method === 'PERSONAL_ADVANCE' ? 'reimbursement' : 'expense';
+  const payable = await Payable.findOne({
+    where: { source_type: sourceType, source_id: expense.expense_id },
+    transaction, lock: transaction.LOCK.UPDATE
+  }) || await ensureExpensePayable(expense, { sourceType }, transaction);
+  const allocation = (await getAllocationSummary([payable.payable_id], transaction)).get(String(payable.payable_id));
+  const amount = directExpensePaymentBalance(payable, allocation);
+  if (amount <= 0) return null;
 
   const settlement = await Settlement.create({
     settlement_id: generateUUID(),
     settlement_no: `EX${moment().format('YYYYMMDDHHmmss')}${String(Math.floor(Math.random() * 1000)).padStart(3, '0')}`,
-    supplier_id: recipient.supplierId || null,
-    supplier_name: recipient.supplierName || expense.expense_party || '费用收款方',
-    settlement_type: 'expense',
-    payee_type: 'counterparty',
-    payee_id: '',
-    payee_name: recipient.payeeName || expense.expense_party || '费用收款方',
+    supplier_id: payable.supplier_id || null,
+    supplier_name: payable.supplier_name || expense.expense_party || '费用收款方',
+    settlement_type: sourceType,
+    payee_type: payable.payee_type,
+    payee_id: payable.payee_id,
+    payee_name: recipient.payeeName || (sourceType === 'reimbursement' ? payable.payee_name : expense.expense_party) || '费用收款方',
     supplier_account_snapshot: expense.recipient_snapshot_json ? JSON.stringify({ companyName: recipient.payeeName || '', bankName: recipient.bankName || '', accountNumber: recipient.accountNumber || '', remark: recipient.remark || '' }) : null,
     source_type: 'expense',
     source_id: expense.expense_id,
@@ -83,8 +85,8 @@ async function createDirectExpensePayment(expense, operator, transaction) {
     region_id: expense.region_id || null,
     distributor_id: expense.distributor_id || null,
     tax_status: expenseTaxStatus(expense.invoice_type),
-    other_payment_remark: '审批通过的手工费用',
-    total_amount: money(expense.amount),
+    other_payment_remark: '审批通过的报销及费用',
+    total_amount: amount,
     paid_amount: 0,
     status: 'confirmed',
     payment_status: 'unpaid',
@@ -100,7 +102,7 @@ async function createDirectExpensePayment(expense, operator, transaction) {
     settlement_id: settlement.settlement_id,
     payable_id: payable.payable_id,
     request_no: expense.expense_no,
-    amount: money(expense.amount)
+    amount
   }, { transaction });
   await expense.update({ payable_id: payable.payable_id, settlement_id: settlement.settlement_id, update_time: new Date() }, { transaction });
   await refreshExpenseState(expense.expense_id, transaction);
@@ -306,10 +308,8 @@ async function applyExpenseApproval(instance, transaction, actor, action, commen
     update_time: new Date()
   }, { transaction });
 
-  if (expense.payment_method === 'CORPORATE') {
+  if (['CORPORATE', 'PERSONAL_ADVANCE'].includes(expense.payment_method)) {
     await createDirectExpensePayment(expense, actor, transaction);
-  } else if (expense.payment_method === 'PERSONAL_ADVANCE') {
-    await ensureExpensePayable(expense, { sourceType: 'reimbursement', status: 'unpaid' }, transaction);
   }
 
   if (attributionType === 'PERSONAL') {
@@ -632,10 +632,9 @@ async function cancelExpenseRecord(expense, operator, transaction = null, reason
     await expense.update({status:'cancelled',review_comment:reason,update_time:new Date()},{transaction});
     return expense;
   }
-  if (expense.amortization_start_month) {
+  if (expense.amortization_start_month || require('./expenseItems').read(expense.expense_items_json || '[]').some(item => item.attribution)) {
     if (!transaction) return sequelize.transaction(tx => cancelExpenseRecord(expense, operator, tx, reason));
-    const { assertScheduleOpen, monthsBetween } = require('./expenseAmortization');
-    await assertScheduleOpen(expense, monthsBetween(expense.amortization_start_month, expense.amortization_end_month), transaction);
+    await require('./expenseAmortization').validateSavedSchedule(expense, transaction);
   }
 
   const settlements = [];
@@ -693,6 +692,7 @@ module.exports = {
   applyExpenseApproval,
   ensureExpensePayable,
   createDirectExpensePayment,
+  directExpensePaymentBalance,
   createReimbursementSettlement,
   createPurchaseReimbursement,
   arePurchaseInboundsCompleted,

@@ -473,6 +473,24 @@ async function getInstance(ctx) {
     const applicant = data.applicant_staff_id && await Staff.findByPk(data.applicant_staff_id, { attributes: ['name'] });
     data.applicant_name = applicant?.name || '';
   }
+  if (data.business_type === 'manufacturer_rebate_confirmation') {
+    const { RebateEstimate } = require('../../models');
+    const rebate = await RebateEstimate.findOne({
+      where: { estimate_id: data.business_id, source_type: 'manufacturer_rebate_confirmation' },
+      attributes: ['sales_order_no', 'product_name', 'pn', 'sn', 'sale_price', 'supplier_name',
+        'original_pickup_price', 'pickup_price_at_sale', 'settlement_price_at_sale',
+        'po_policy_at_sale', 'so_policy_at_sale', 'other_policy_at_sale', 'policy_remark', 'policy_content']
+    });
+    if (rebate) {
+      data.moduleData = rebate.toJSON();
+      // Historical price snapshots use zero as an unavailable-price sentinel.
+      for (const field of ['original_pickup_price', 'pickup_price_at_sale', 'settlement_price_at_sale']) {
+        const value = Number(data.moduleData[field]);
+        data.moduleData[field + '_display'] = Number.isFinite(value) && value > 0 ? `¥${value.toFixed(2)}` : '待核实';
+        delete data.moduleData[field];
+      }
+    }
+  }
   if (data.business_type === 'resource_claim') {
     data.moduleData = await require('./resourceClaimDetail').resourceClaimDetail(data.business_id);
   }

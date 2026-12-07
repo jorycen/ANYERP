@@ -464,6 +464,12 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
 
   async getStoreRanking(filters, range) {
     const result = await require('./operatingProfit').queryOperatingProfit(filters, range, this);
+    const missingNames = result.rows.filter(row => !row.storeName).map(row => row.storeId);
+    if (missingNames.length) {
+      const stores = await this.query('SELECT STORE_ID AS storeId, NAME AS storeName FROM T_STORE WHERE STORE_ID IN (:storeIds)', { storeIds: missingNames });
+      const names = new Map(stores.map(row => [String(row.storeId), row.storeName]));
+      for (const row of result.rows) if (!row.storeName) row.storeName = names.get(String(row.storeId)) || row.storeId;
+    }
     return result.rows.sort((a, b) => b.salesAmount - a.salesAmount);
   }
 
@@ -1040,6 +1046,7 @@ class DailyKpiDashboardDataSource extends DashboardDataSource {
 
 module.exports = {
   buildFinanceCategoryIndex,
+  findInventoryRootCategory,
   ARCHIVED_STATUSES,
   VOIDED_STATUSES,
   GROSS_PROFIT_FORMULA_VERSION,

@@ -591,6 +591,7 @@ class DashboardService {
     const filters = await this.resolveOperatingFilters(user, query);
     const { storeIds } = filters;
     const profitVisible = canViewProfit(user);
+    filters.storeAssessment = profitVisible && !selfOnly && !filters.employeeId && !filters.productLine;
     if (leaderboardOnly && (!profitVisible || !user.staffId)) {
       const error = new Error('当前账号无权查看毛利榜单');
       error.status = 403;
@@ -647,7 +648,7 @@ class DashboardService {
         ? this.salesQuantityDetails(user, query, filters, ranges.current)
         : null,
       this.dataSource.getApprovedAdjustments(filters, ranges.current),
-      recordDatabaseStage('inventory', () => this.dataSource.getInventory({ ...filters, includeStoreAmounts: query.overallMetrics === '1' }))
+      recordDatabaseStage('inventory', () => this.dataSource.getInventory({ ...filters, includeStoreAmounts: query.overallMetrics === '1', allRootCategories: true }))
     ]);
 
     const current = summarizeTrend(currentTrend);
@@ -673,6 +674,18 @@ class DashboardService {
       PARENT_ID AS parentId, NAME AS name, LEVEL AS level, SORT_ORDER AS sortOrder,
       IS_FOCUS_CATEGORY AS isFocusCategory FROM T_PRODUCT_CATEGORY WHERE STATUS=1`);
     const categoryIndex = require('./dashboardDataSource').buildFinanceCategoryIndex(focusCategoryRows);
+    const categoryKpis = await require('./dashboardKpiCategories').load(this.dataSource, {
+      events: employeeOrderRows, adjustments: approvedAdjustments, categoryRows: focusCategoryRows,
+      totals: current, inventory, filters, profitVisible
+    });
+    const activeEmployees = employeePerformance.ranking.filter(row => row.staffId && row.participatedOrderCount > 0).length;
+    const operatingEfficiency = {
+      salesPerEmployee: { value: activeEmployees ? roundMoney(current.salesAmount / activeEmployees) : null,
+        employeeCount: activeEmployees, reason: activeEmployees ? '' : '所选期间没有成交员工' },
+      inventoryTurnoverDays: { value: null, reason: '缺少所选期间的历史库存估值，无法计算平均库存' },
+      weeklyInventoryTurnover: { value: null, reason: '缺少所选期间的历史库存估值，无法计算平均库存' }
+    };
+
     const focusPaths = require('./focusCategorySales').configuredFocusCategories(focusCategoryRows).map(node => node.path);
     const focusSourceRows = productRows.map(row => ({ ...row,
       categoryPath: categoryIndex.byId.get(String(row.categoryId || ''))?.path || row.categoryPath
@@ -698,7 +711,7 @@ class DashboardService {
       overallRows = roster.map(store => {
         const row = storeRanking.find(r => String(r.storeId) === String(store.storeId)) || { ...store, salesAmount:0, grossProfit:0, orderCount:0 };
         const target = !filters.employeeId && !filters.productLine ? targets.get(String(store.storeId)) ?? null : null;
-        return { storeId:row.storeId,storeName:row.storeName,salesAmount:roundMoney(row.salesAmount),orderCount:Number(row.orderCount||0), grossProfit:profitVisible ? roundMoney(row.grossProfit) : null,
+        return { storeId:row.storeId,storeName:row.storeName || store.storeName,salesGrossProfit:row.salesGrossProfit,retailOperationsGrossProfit:row.retailOperationsGrossProfit,expensePerformanceDeduction:row.expensePerformanceDeduction,salesAmount:roundMoney(row.salesAmount),orderCount:Number(row.orderCount||0), grossProfit:profitVisible ? roundMoney(row.grossProfit) : null,
           grossMargin:profitVisible && Number(row.salesAmount) !== 0 ? roundMoney(Number(row.grossProfit)/Number(row.salesAmount)*100) : null,
           yoy:comparisonRate(row.salesAmount, yoyMap.get(String(store.storeId))?.salesAmount),
           periodCompare:comparisonRate(row.salesAmount,previousStoreMap.get(String(store.storeId))?.salesAmount),
@@ -758,6 +771,7 @@ class DashboardService {
         granularity,
         timezone: 'Asia/Shanghai',
         canViewProfit: profitVisible,
+        grossProfitLabel: filters.storeAssessment ? '门店考核毛利' : '总毛利',
         selfOnly,
         archiveScope: filters.archiveScope,
         companyWideGrossProfitRank,
@@ -767,6 +781,8 @@ class DashboardService {
         generatedAt: new Date().toISOString()
       },
       kpis: buildKpis(current, yoy, previous, inventory, profitVisible),
+      categoryKpis,
+      operatingEfficiency,
       trend: alignTrend(currentTrend, yoyTrend, previousTrend, profitVisible),
       taskProgress,
       storeRanking: (overallRows || storeRanking).map(row => ({

@@ -37,7 +37,9 @@ async function options(ctx) {
     M.Distributor.findAll({ attributes: ['distributor_id', 'name'], raw: true })
   ]);
   const names = new Map(distributors.map(row => [row.distributor_id, row.name]));
-  ctx.body = { allocationStores: stores.map(row => ({ ...row, distributor_name: names.get(row.distributor_id) || row.distributor_id })), suppliers: suppliers.map(row => ({ ...row, accounts: accounts.filter(account => account.supplier_id === row.supplier_id) })) };
+  const allocationStores = stores.map(row => ({ ...row, distributor_name: names.get(row.distributor_id) || row.distributor_id }));
+  const accessible = (ctx.state.user.accessibleStoreIds || []).map(String);
+  ctx.body = { allocationStores, lineAllocationStores: allocationStores.filter(row => accessible.includes('*') || accessible.includes(String(row.store_id))), suppliers: suppliers.map(row => ({ ...row, accounts: accounts.filter(account => account.supplier_id === row.supplier_id) })) };
 }
 async function validateTargets(attribution, month, transaction) {
   if (attribution.type !== 'STORE') return;

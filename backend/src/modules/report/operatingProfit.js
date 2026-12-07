@@ -70,6 +70,38 @@ async function loadOperatingEvents(filters, range, source) {
   return { orders, adjustments };
 }
 
+function applyStoreAssessment(result, deductions, range) {
+  const byStore = new Map();
+  const byDay = new Map();
+  for (const event of deductions) {
+    const storeId = String(event.storeId);
+    const bucket = event.businessDate < range.startDate ? range.startDate : event.businessDate;
+    byStore.set(storeId, money((byStore.get(storeId) || 0) - event.amount));
+    byDay.set(bucket, money((byDay.get(bucket) || 0) - event.amount));
+  }
+  const adjust = (row, expenseDeduction) => ({
+    ...row,
+    salesGrossProfit: row.grossProfit,
+    retailOperationsGrossProfit: money(row.retailOperationsGrossProfit),
+    expensePerformanceDeduction: expenseDeduction,
+    grossProfit: money(row.grossProfit - Number(row.retailOperationsGrossProfit || 0) - expenseDeduction)
+  });
+  const existingStores = new Set(result.rows.map(row => String(row.storeId)));
+  const existingDays = new Set(result.daily.map(row => row.bucket));
+  const empty = { salesAmount: 0, grossProfit: 0, orderCount: 0 };
+  const rows = result.rows.map(row => adjust(row, byStore.get(String(row.storeId)) || 0));
+  for (const [storeId, deduction] of byStore) {
+    if (!existingStores.has(storeId)) rows.push(adjust({ ...empty, storeId }, deduction));
+  }
+  const daily = result.daily.map(row => adjust(row, byDay.get(row.bucket) || 0));
+  for (const [bucket, deduction] of byDay) {
+    if (!existingDays.has(bucket)) daily.push(adjust({ ...empty, bucket }, deduction));
+  }
+  return { ...result, rows, daily: daily.sort((a, b) => a.bucket.localeCompare(b.bucket)),
+    summary: adjust(result.summary, money([...byStore.values()].reduce((sum, amount) => sum + amount, 0))),
+    assessmentDeductions: deductions };
+}
+
 async function queryOperatingProfit(filters, range, source) {
   const { orders, adjustments } = await loadOperatingEvents(filters, range, source);
   const result = aggregateOperatingProfit(orders, adjustments, filters);
@@ -85,7 +117,11 @@ async function queryOperatingProfit(filters, range, source) {
     const keys = new Set(rows.map(row => String(row.order_id)));
     return { bucket, ...aggregateOperatingProfit(rows, adjustments.filter(row => keys.has(String(row.orderId))), filters).summary };
   }).sort((a, b) => a.bucket.localeCompare(b.bucket));
-  return result;
+  if (!filters.storeAssessment || filters.employeeId || filters.productLine || !filters.storeIds?.length) return result;
+  const deductions = await require('../finance/expenseProfitDeduction').storeCommissionEvents({
+    storeIds: filters.storeIds, startMonth: range.startDate.slice(0, 7), endMonth: range.endDate.slice(0, 7)
+  });
+  return applyStoreAssessment(result, deductions, range);
 }
 
 async function getOperatingProfit(ctx) {
@@ -102,4 +138,4 @@ async function getOperatingProfit(ctx) {
     summary: visible ? result.summary : { ...result.summary, grossProfit: null, baseGrossProfit: null, approvedAdjustment: null, retailOperationsGrossProfit: null } } };
 }
 
-module.exports = { getOperatingProfit, aggregateOperatingProfit, queryOperatingProfit, loadOperatingEvents };
+module.exports = { getOperatingProfit, aggregateOperatingProfit, queryOperatingProfit, loadOperatingEvents, applyStoreAssessment };
