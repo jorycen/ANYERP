@@ -8,6 +8,7 @@
       <el-tabs v-model="paymentListView" @tab-change="onPaymentListChange">
         <el-tab-pane label="待付款清单" name="payable" />
         <el-tab-pane label="已付款清单" name="paid" />
+        <el-tab-pane label="已付款明细" name="paidDetails" />
       </el-tabs>
       <div v-show="paymentListView === 'payable'">
       <div v-if="paymentCandidateSummary" class="section-header">
@@ -200,6 +201,61 @@
         @size-change="loadPaymentBatches"
         @current-change="loadPaymentBatches"
       />
+      </div>
+      <div v-if="paymentListView === 'paidDetails'">
+        <el-form inline @submit.prevent="searchPaidDetails">
+          <el-form-item label="关键词">
+            <el-input v-model="paidDetailFilters.keyword" clearable maxlength="100" placeholder="付款批次、结算单、来源单或收款方" style="width:260px" />
+          </el-form-item>
+          <el-form-item label="付款来源">
+            <el-select v-model="paidDetailFilters.settlementType" clearable placeholder="全部来源" style="width:125px">
+              <el-option label="采购" value="supplier" />
+              <el-option label="费用" value="expense" />
+              <el-option label="报销" value="reimbursement" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="经销商">
+            <el-select v-model="paidDetailFilters.distributorId" clearable placeholder="全部经销商" style="width:150px">
+              <el-option v-for="item in distributorOptions" :key="item.distributor_id" :label="item.name" :value="item.distributor_id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="付款日期">
+            <el-date-picker v-model="paidDetailDates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" native-type="submit">查询</el-button>
+            <el-button @click="resetPaidDetails">重置</el-button>
+          </el-form-item>
+        </el-form>
+        <el-table v-loading="paidDetailLoading" :data="paidDetailRows" row-key="payment_id" stripe border>
+          <el-table-column prop="payment_time" label="付款时间" width="175">
+            <template #default="{ row }">{{ formatDateTime(row.payment_time) }}</template>
+          </el-table-column>
+          <el-table-column prop="settlement_no" label="结算单号" width="190">
+            <template #default="{ row }"><el-button link type="primary" @click="openSettlementDetail(row)">{{ row.settlement_no }}</el-button></template>
+          </el-table-column>
+          <el-table-column prop="source_no" label="来源单号" min-width="165" show-overflow-tooltip />
+          <el-table-column label="付款来源" width="105">
+            <template #default="{ row }">{{ paidDetailSourceLabels[row.settlement_type] || '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="payee_name" label="收款方" min-width="160" show-overflow-tooltip />
+          <el-table-column label="本次实付" width="120" align="right">
+            <template #default="{ row }">¥{{ formatAmount(row.amount) }}</template>
+          </el-table-column>
+          <el-table-column prop="account_name" label="付款账户" min-width="150" show-overflow-tooltip />
+          <el-table-column label="经销商" width="130">
+            <template #default="{ row }">{{ distributorText(row) }}</template>
+          </el-table-column>
+          <el-table-column prop="batch_no" label="付款批次" width="185">
+            <template #default="{ row }"><el-button link type="primary" @click="openPaymentBatchDetail(row)">{{ row.batch_no }}</el-button></template>
+          </el-table-column>
+          <el-table-column prop="create_user" label="操作人" width="105" />
+          <el-table-column prop="remark" label="付款备注" min-width="150" show-overflow-tooltip />
+        </el-table>
+        <el-pagination
+          v-model:current-page="paidDetailPage" v-model:page-size="paidDetailPageSize"
+          :total="paidDetailTotal" layout="total, sizes, prev, pager, next" @change="loadPaidDetails"
+        />
       </div>
     </component>
 
@@ -560,7 +616,50 @@ const changePaymentSource = () => {
   paymentCandidateStatusFilter.value = ''
   searchPaymentCandidates()
 }
-const onPaymentListChange = view => { if (view === 'paid') searchPaymentBatches() }
+const paidDetailSourceLabels = { supplier: '采购', expense: '费用', reimbursement: '报销' }
+const paidDetailFilters = reactive({ keyword: '', settlementType: '', distributorId: '' })
+const paidDetailDates = ref([])
+const paidDetailPage = ref(1)
+const paidDetailPageSize = ref(20)
+const paidDetailTotal = ref(0)
+const paidDetailRows = ref([])
+const paidDetailLoading = ref(false)
+let paidDetailRequest = 0
+let appliedPaidDetailFilters = {}
+async function loadPaidDetails() {
+  const request = ++paidDetailRequest
+  paidDetailLoading.value = true
+  try {
+    const res = await api.getPaidSettlementPaymentDetails({
+      ...appliedPaidDetailFilters, page: paidDetailPage.value, pageSize: paidDetailPageSize.value
+    })
+    if (request !== paidDetailRequest) return
+    if (res.code !== 0) throw new Error(res.message)
+    paidDetailRows.value = res.data.list
+    paidDetailTotal.value = res.data.pagination.total
+  } catch (error) {
+    if (request !== paidDetailRequest) return
+    paidDetailRows.value = []
+    paidDetailTotal.value = 0
+    ElMessage.error(error.response?.data?.message || error.message || '加载已付款明细失败')
+  } finally {
+    if (request === paidDetailRequest) paidDetailLoading.value = false
+  }
+}
+function searchPaidDetails() {
+  appliedPaidDetailFilters = { ...paidDetailFilters, startDate: paidDetailDates.value?.[0], endDate: paidDetailDates.value?.[1] }
+  paidDetailPage.value = 1
+  loadPaidDetails()
+}
+function resetPaidDetails() {
+  Object.assign(paidDetailFilters, { keyword: '', settlementType: '', distributorId: '' })
+  paidDetailDates.value = []
+  searchPaidDetails()
+}
+const onPaymentListChange = view => {
+  if (view === 'paid') searchPaymentBatches()
+  if (view === 'paidDetails') searchPaidDetails()
+}
 const searchPaymentBatches = () => { paymentBatchQuery.page = 1; loadPaymentBatches() }
 const resetPaymentBatchFilters = () => {
   Object.assign(paymentBatchFilters, { batchNo: '', supplierName: '', distributorId: '', settlementType: '' })

@@ -3,12 +3,17 @@ function money(value) {
   return Number((Number.isFinite(number) ? number : 0).toFixed(2));
 }
 
+function hasFixedProfit(participant) {
+  const fixed = Number(participant.profitAmount);
+  return Number.isFinite(fixed) && fixed > 0;
+}
+
 function allocateProfit(participants, grossProfit) {
   const total = money(grossProfit);
   if (!participants.length) return [];
   const auxiliaries = participants.slice(1);
   const hasCustom = auxiliaries.some(item =>
-    Number(item.profitAmount) > 0 || (item.ratio !== '' && item.ratio !== null && Number.isFinite(Number(item.ratio)))
+    hasFixedProfit(item) || (item.ratio !== '' && item.ratio !== null && Number.isFinite(Number(item.ratio)))
   );
   if (!hasCustom) {
     let allocated = 0;
@@ -24,10 +29,9 @@ function allocateProfit(participants, grossProfit) {
   const shares = [0];
   let allocated = 0;
   for (const item of auxiliaries) {
-    const fixed = Number(item.profitAmount);
     const ratio = Number(item.ratio);
-    const amount = Number.isFinite(fixed) && fixed > 0
-      ? money(fixed)
+    const amount = hasFixedProfit(item)
+      ? money(item.profitAmount)
       : item.ratio !== '' && item.ratio !== null && Number.isFinite(ratio)
         ? money(total * Math.max(0, Math.min(100, ratio)) / 100)
         : 0;
@@ -38,7 +42,12 @@ function allocateProfit(participants, grossProfit) {
   return shares;
 }
 
-function allocateAdjustment(participants,baseProfit,delta){
+function allocateAdjustment(participants, baseProfit, delta, adjustmentNo = '') {
+  if (!String(adjustmentNo).startsWith('AUTO-CARE-') && participants.slice(1).some(hasFixedProfit)) {
+    return allocateProfit(participants.map((participant, index) =>
+      index > 0 && hasFixedProfit(participant) ? { ...participant, profitAmount: '', ratio: 0 } : participant
+    ), delta);
+  }
   const total=money(delta),base=Number(baseProfit||0),shares=allocateProfit(participants,base);
   if(!base)return allocateProfit(participants.map(p=>({...p,profitAmount:'',ratio:''})),total);
   let assigned=0;

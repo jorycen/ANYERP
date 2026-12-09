@@ -56,3 +56,12 @@ test('汇一优先读取促销价并保留代理价', () => {
   assert.equal(records[0].agent, 3999);
   assert.equal(records[0].priceType, '促销价');
 });
+
+test('佳华库存只匹配仓库列，价格和提货说明的 SEC 字样不计数量', () => {
+  const { records } = parseSupplierWorkbook(workbookBuffer({ NB报价单: [
+    ['MTM', '产品明细', '含税单价\n标黄部分仅限SEC提货', 'SEC提货政策', 'SEC', '自有1库', '成都K\n非原封'],
+    ['PN000001', '产品A', 4999, 300, 2, 3, 4]
+  ] }), 'changhong');
+  assert.equal(records[0].quantity, 9);
+  assert.equal(records[0].price, 4999);
+});

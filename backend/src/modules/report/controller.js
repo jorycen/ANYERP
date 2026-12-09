@@ -846,13 +846,11 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
     where: { status: 'approved',...(dateRange ? { [Op.and]:[sequelize.where(sequelize.literal(commissionDates.adjustmentSql('PerformanceProfitAdjustment')),dateRange)] } : {}) },
     include: [{ model: Order, where: returnOrderWhere, required: true, include: [{ model: Store },{model:OrderGrossProfit,as:'grossProfitSnapshot'}] }]
   });
-  for (const model of reversalAdjustments) {
+  const adjustmentEvent = model => {
     const row = model.toJSON();
-    if (orderNo && !String(row.reason || '').includes(String(orderNo).trim()) &&
-        !String(row.order_no || '').includes(String(orderNo).trim())) continue;
     const order = row.Order || {};
     const participants = normalizeParticipants(order);
-    const shares = allocateAdjustment(participants,order.grossProfitSnapshot?.gross_profit_amount,row.signed_amount);
+    const shares = allocateAdjustment(participants, order.grossProfitSnapshot?.gross_profit_amount, row.signed_amount, row.adjustment_no);
     const correction = displayCorrection(row, user);
     const approvalDetail = {
       adjustmentNo: row.adjustment_no, type: row.adjustment_type,
@@ -866,7 +864,7 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
       productBefore: correction.correction_product_before, productAfter: correction.correction_product_after,
       productDelta: correction.correction_product_delta
     };
-    reversals.push({ approvalDetail, orderId: 'return-adjustment:' + row.adjustment_id, entryType: 'performance_adjustment',
+    return { approvalDetail, orderId: 'return-adjustment:' + row.adjustment_id, entryType: 'performance_adjustment',
       isReturnAdjustment: true, orderNo: row.adjustment_no, sourceOrderNo: row.order_no,
       sourceOrderId: row.order_id, orderTime: commissionDates.adjustmentTime(row), storeName: order.Store?.name || '',
       employeeName: row.employee_name, totalAmount: 0, actualPayment: 0, totalCost: 0,
@@ -877,13 +875,30 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
       participantAllocations: participants.map((p, index) => ({ staffId: p.staffId, employeeName: p.name,
         role: p.role, baseGrossProfit: 0, approvedAdjustment: shares[index], grossProfit: shares[index] })),
       grossProfitSource: 'return_adjustment',
-      calculation: { orderFormula: row.reason, revenueNote: row.reason, items: [] } });
+      calculation: { orderFormula: row.reason, revenueNote: row.reason, items: [] } };
+  };
+
+  for (const model of reversalAdjustments) {
+    if (orderNo && !String(model.reason || '').includes(String(orderNo).trim()) &&
+        !String(model.order_no || '').includes(String(orderNo).trim())) continue;
+    reversals.push(adjustmentEvent(model));
   }
 
   const positiveKeys = await Order.findAll({ where, attributes: ['order_id', 'create_time','archive_time'], raw: true });
   const orderGroups = new Map(positiveKeys.map(row => [String(row.order_id), {
     id: String(row.order_id), time: commissionDates.saleTime(row), sale: true, adjustments: []
   }]));
+  const cumulativeModels = positiveKeys.length && canViewProfit(user)
+    ? await PerformanceProfitAdjustment.findAll({
+      where: { status: 'approved' },
+      include: [{ model: Order, where, required: true, include: [{ model: Store }, { model: OrderGrossProfit, as: 'grossProfitSnapshot' }] }]
+    }) : [];
+  const cumulativeByOrder = new Map();
+  for (const model of cumulativeModels) {
+    const id = String(model.order_id);
+    if (!cumulativeByOrder.has(id)) cumulativeByOrder.set(id, []);
+    cumulativeByOrder.get(id).push(adjustmentEvent(model));
+  }
   const returnKeys = [];
   for (const row of reversals) {
     if (row.entryType !== 'performance_adjustment') {
@@ -1017,12 +1032,7 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
     const sharedAdjustment = roundMoney(approvedPageAdjustments
       .filter(item => item.order_id === orderJson.order_id)
       .reduce((sum, item) => sum + toNumber(item.signed_amount), 0));
-    const allocatedAdjustment = toNumber(baseGrossProfit)
-      ? originalShares.map((share, index) => index === participants.length - 1
-        ? roundMoney(sharedAdjustment - originalShares.slice(0, -1).reduce((sum, value) =>
-          sum + roundMoney(sharedAdjustment * value / baseGrossProfit), 0))
-        : roundMoney(sharedAdjustment * share / baseGrossProfit))
-      : allocateProfit(participants.map(item => ({ ...item, profitAmount: '', ratio: '' })), sharedAdjustment);
+    const allocatedAdjustment = allocateAdjustment(participants, baseGrossProfit, sharedAdjustment);
     const participantAllocations = participants.map((participant, index) => ({
       staffId: participant.staffId,
       employeeName: participant.name,
@@ -1080,7 +1090,7 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
   const list = selectedKeys.flatMap(group => {
     if (group.returnRow) return [group.returnRow];
     const sale = salesById.get(group.id);
-    const adjustments = [...group.adjustments].sort((a, b) =>
+    const adjustments = [...(sale && canViewProfit(user) ? (cumulativeByOrder.get(group.id) || []) : group.adjustments)].sort((a, b) =>
       new Date(a.orderTime) - new Date(b.orderTime) || a.orderNo.localeCompare(b.orderNo));
     if (!adjustments.length) return sale ? [sale] : [];
     const first = adjustments[0];
@@ -1190,6 +1200,7 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
     careCreditAdjustment: totalCareCreditAdjustment,
     otherApprovedAdjustment: roundMoney(totalApprovedAdjustment - totalCareCreditAdjustment),
     approvedAdjustment: totalApprovedAdjustment,
+    cumulativeOrderAdjustment: profitVisible ? roundMoney(cumulativeModels.reduce((sum, row) => sum + toNumber(row.signed_amount), 0)) : null,
     grossProfit: roundMoney(totalBaseGrossProfit + totalApprovedAdjustment),
     expensePerformanceDeduction: profitVisible ? totalExpensePerformanceDeduction : null,
     netGrossProfit: profitVisible ? deductionService.netProfit(totalBaseGrossProfit + totalApprovedAdjustment, totalExpensePerformanceDeduction) : null,

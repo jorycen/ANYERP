@@ -1109,6 +1109,27 @@ async function getExpenseList(ctx) {
   Object.assign(where, distributorWhere(user));
   if(ctx.query.distributorId)where[Op.and]=[{distributor_id:String(ctx.query.distributorId)}];
   if(ctx.query.creator)where.create_user={[Op.like]:`%${String(ctx.query.creator).trim()}%`};
+  const keyword = String(ctx.query.keyword || '').trim();
+  if (keyword) {
+    if (keyword.length > 100) ctx.throw(400, '搜索关键词最多100字符');
+    const pattern = `%${keyword.replace(/[\\%_]/g, char => '\\' + char)}%`;
+    const like = { [Op.like]: pattern };
+    const matches = [
+      { expense_no: like }, { create_user: like }, { remark: like },
+      Sequelize.where(Sequelize.cast(Sequelize.col('Expense.amount'), 'CHAR'), like)
+    ];
+    const searchableAccount = {
+      [Op.or]: [
+        Sequelize.where(Sequelize.literal("JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(Expense.recipient_snapshot_json) THEN Expense.recipient_snapshot_json ELSE NULL END, '$.accountNumber'))"), like),
+        { '$SettlementAccount.account_number$': like }
+      ]
+    };
+    const canViewAccounts = getUserRoles(user).some(role => ['finance', 'admin', 'boss'].includes(role));
+    matches.push(canViewAccounts ? searchableAccount : {
+      [Op.and]: [{ applicant_staff_id: user.staffId || user.id || -1 }, searchableAccount]
+    });
+    where[Op.and] = [...(where[Op.and] || []), { [Op.or]: matches }];
+  }
   if(ctx.query.ids)where.expense_id={[Op.in]:require('./batchSubmission').ids(ctx.query.ids)};
   const whereStore = {};
 
@@ -1227,9 +1248,34 @@ async function getExpenseList(ctx) {
 async function exportExpenseList(ctx) {
   ctx.state.exportMode = true;
   await getExpenseList(ctx);
-  const rows = ctx.body?.list || [];
-  const data = rows.map(row => {
-    const item = row.toJSON ? row.toJSON() : row;
+  const items = (ctx.body?.list || []).map(row => row.toJSON ? row.toJSON() : row);
+  const reimbursement = ctx.query.reimbursementOnly === '1';
+  const typeHeader = reimbursement ? '报销类型' : '费用类型';
+  const statusLabels = {
+    draft: '草稿', pending: '待提交', pending_approval: '待审批', approved: '已审批',
+    pending_payment: '待付款', processing: '待付款', partial_reimbursement: '部分报销',
+    paid: '已付款', rejected: '已拒绝', withdrawn: '已撤回', cancelled: '已撤销'
+  };
+  const paymentLabels = {
+    CORPORATE: '公司付款—单位账户', CORPORATE_OTHER: '公司付款—其他账户',
+    PERSONAL_ADVANCE: '员工垫付报销', PROFIT_DEDUCTION: '抵扣毛利'
+  };
+  const invoiceLabels = {
+    SPECIAL: '增值税专用发票', NORMAL: '普通发票', ORDINARY: '普通发票', RECEIPT: '收据',
+    TAX_INCLUDED: '含税', UNTAXED: '未税', MIXED: '混合税务', UNKNOWN: '待补充', NONE: '无发票'
+  };
+  const label = (value, labels, fallback) => {
+    const text = String(value ?? '').trim();
+    return text ? (Object.hasOwn(labels, text) ? labels[text] : /[\u3400-\u9fff]/u.test(text) ? text : fallback) : '';
+  };
+  const exportItems = items.map(item => ({ item, lines: require('./expenseItems').display(item) }));
+  const taxFields = item => ({
+    是否有发票: item.has_invoice == null ? '' : Number(item.has_invoice) === 1 ? '是' : '否',
+    发票类型: /[\u3400-\u9fff]/u.test(item.invoice_type || '')
+      ? item.invoice_type : label(String(item.invoice_type || '').toUpperCase(), invoiceLabels, '待核实')
+  });
+  const statusText = item => label(item.status, statusLabels, '未知状态');
+  const data = exportItems.map(({ item, lines }) => {
     return {
       费用单号: item.expense_no || '',
       经销商: item.distributor_name || '',
@@ -1238,11 +1284,12 @@ async function exportExpenseList(ctx) {
       经营归属月份: item.accounting_month || '',
       抵扣月份: item.profit_deduction?.performanceMonth || '',
       抵扣人员及分摊: item.profit_deduction?.allocationText || '',
-      费用类型: require('./expenseItems').display(item).map(line=>`${line.expenseType}：${Number(line.amount).toFixed(2)}`).join('；'),
+      [typeHeader]: lines.map(line => `${line.expenseType}：${Number(line.amount).toFixed(2)}`).join('；'),
+      ...(reimbursement ? { 报销事由: item.remark || lines.map(line => line.remark).filter(Boolean).join('；') } : {}),
       费用发生方: item.expense_party || '',
       金额: Number(item.amount || 0),
       已结算金额: Number(item.settled_amount || 0),
-      ...(ctx.query.reimbursementOnly === '1' ? {
+      ...(reimbursement ? {
         待结算金额: item.reimbursement_progress?.remainingAmount ?? '',
         已结算待付金额: item.reimbursement_progress?.unpaidSettledAmount ?? '',
         已付款金额: item.reimbursement_progress?.paidAmount ?? ''
@@ -1250,16 +1297,32 @@ async function exportExpenseList(ctx) {
       门店: item.Store?.name || item.store_name || '',
       制单人: item.create_user || item.applicant_name || '',
       发起人: item.submit_user || '',
-      状态: item.status || '',
-      付款方式: item.payment_method === 'PROFIT_DEDUCTION' ? '抵扣毛利' : (item.payment_method || ''),
+      状态: statusText(item),
+      付款方式: label(item.payment_method, paymentLabels, '待核实'),
+      ...taxFields(item),
       备注: item.remark || ''
     };
   });
-  data.push({费用单号:`合计（${data.length}单）`,金额:require('./batchSubmission').totals(rows.map(row=>row.toJSON?row.toJSON():row),'amount').totalAmount});
+  data.push({ 费用单号: `合计（${data.length}单）`, 金额: require('./batchSubmission').totals(items, 'amount').totalAmount });
+  const detailRows = exportItems.flatMap(({ item, lines }) => lines.map(line => ({
+    费用单号: item.expense_no,
+    报销类型: line.expenseType,
+    报销事由: line.remark || item.remark || '',
+    金额: Number(line.amount),
+    明细说明: line.remark || '',
+    归属起月: line.attribution?.startMonth || '',
+    归属止月: line.attribution?.endMonth || '',
+    承担门店: line.attribution?.stores?.map(store => `${store.target_name} ${Number(store.amount).toFixed(2)}`).join('；') || '',
+    状态: statusText(item),
+    付款方式: label(item.payment_method, paymentLabels, '待核实'),
+    ...taxFields(item)
+  })));
   sendExcel(ctx, data, [
-    '费用单号', '经销商', '时间', '费用日期', '经营归属月份', '抵扣月份', '抵扣人员及分摊', '费用类型', '费用发生方', '金额', '已结算金额',
-    '门店', '制单人', '发起人', '状态', '付款方式', '备注'
-  ], `费用报销管理_${new Date().toISOString().slice(0, 10)}.xlsx`, '费用报销管理', {sheets:[{name:'报销类型明细',rows:rows.flatMap(row=>{const item=row.toJSON?row.toJSON():row;return require('./expenseItems').display(item).map(line=>({费用单号:item.expense_no,报销类型:line.expenseType,金额:Number(line.amount),明细说明:line.remark||'',归属起月:line.attribution?.startMonth||'',归属止月:line.attribution?.endMonth||'',承担门店:line.attribution?.stores.map(store => `${store.target_name} ${store.amount.toFixed(2)}`).join('；')||'',状态:item.status}));})}]});
+    '费用单号', '经销商', '时间', '费用日期', '经营归属月份', '抵扣月份', '抵扣人员及分摊', typeHeader,
+    ...(reimbursement ? ['报销事由'] : []), '费用发生方', '金额', '已结算金额',
+    ...(reimbursement ? ['待结算金额', '已结算待付金额', '已付款金额'] : []),
+    '门店', '制单人', '发起人', '状态', '付款方式', '是否有发票', '发票类型', '备注'
+  ], `费用报销管理_${new Date().toISOString().slice(0, 10)}.xlsx`, '费用报销管理', { sheets: [{ name: '报销类型明细', rows: detailRows }] });
 }
 
 async function previewExpenseSelection(ctx) {

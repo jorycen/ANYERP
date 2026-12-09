@@ -178,8 +178,11 @@
             <div class="summary-item">销售额：<strong>¥{{ formatMoney(employeeSummary.totalAmount) }}</strong></div>
             <div class="summary-item">实收：<strong>¥{{ formatMoney(employeeSummary.actualPayment) }}</strong></div>
             <div class="summary-item">基础毛利：<strong>¥{{ formatMoney(employeeSummary.baseGrossProfit) }}</strong></div>
-            <div class="summary-item">Care可用金抵扣：<strong :class="Number(employeeSummary.careCreditAdjustment || 0) >= 0 ? 'profit-positive' : 'profit-negative'">{{ Number(employeeSummary.careCreditAdjustment || 0) >= 0 ? '+' : '-' }}¥{{ formatMoney(Math.abs(employeeSummary.careCreditAdjustment || 0)) }}</strong></div>
-            <div class="summary-item">其他调整：<strong :class="Number(employeeSummary.otherApprovedAdjustment || 0) >= 0 ? 'profit-positive' : 'profit-negative'">{{ Number(employeeSummary.otherApprovedAdjustment || 0) >= 0 ? '+' : '-' }}¥{{ formatMoney(Math.abs(employeeSummary.otherApprovedAdjustment || 0)) }}</strong></div>
+            <div class="summary-item">期间 Care 抵扣：<strong :class="Number(employeeSummary.careCreditAdjustment || 0) >= 0 ? 'profit-positive' : 'profit-negative'">{{ Number(employeeSummary.careCreditAdjustment || 0) >= 0 ? '+' : '-' }}¥{{ formatMoney(Math.abs(employeeSummary.careCreditAdjustment || 0)) }}</strong></div>
+            <div class="summary-item">期间其他调整：<strong :class="Number(employeeSummary.otherApprovedAdjustment || 0) >= 0 ? 'profit-positive' : 'profit-negative'">{{ Number(employeeSummary.otherApprovedAdjustment || 0) >= 0 ? '+' : '-' }}¥{{ formatMoney(Math.abs(employeeSummary.otherApprovedAdjustment || 0)) }}</strong></div>
+            <div v-if="employeeSummary.cumulativeOrderAdjustment != null" class="summary-item">
+              所查订单累计调整：<strong>{{ Number(employeeSummary.cumulativeOrderAdjustment) >= 0 ? '+' : '-' }}¥{{ formatMoney(Math.abs(employeeSummary.cumulativeOrderAdjustment)) }}</strong>
+            </div>
             <div class="summary-item">业绩毛利：<strong>¥{{ formatMoney(employeeSummary.grossProfit) }}</strong></div>
             <div v-if="employeeCanViewProfit" class="summary-item">费用扣减：<strong class="profit-negative">¥{{ formatMoney(employeeSummary.expensePerformanceDeduction) }}</strong></div>
             <div v-if="employeeCanViewProfit" class="summary-item">扣减后毛利：<strong :class="Number(employeeSummary.netGrossProfit || 0) >= 0 ? 'profit-positive' : 'profit-negative'">¥{{ formatMoney(employeeSummary.netGrossProfit) }}</strong></div>

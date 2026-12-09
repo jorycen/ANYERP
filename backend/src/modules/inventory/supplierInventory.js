@@ -38,12 +38,15 @@ function quoteEndDate(value) {
   return Number.isFinite(stamp.getTime()) && stamp.toISOString().startsWith(date) ? date : null;
 }
 
-function findHeader(rows, aliases, maxRows = 20) {
+function findHeader(rows, aliases, maxRows = 20, exactKeys = []) {
   for (let rowIndex = 0; rowIndex < Math.min(rows.length, maxRows); rowIndex += 1) {
     const cells = rows[rowIndex].map(normalizeText);
     const found = {};
     Object.entries(aliases).forEach(([key, names]) => {
-      found[key] = cells.findIndex(cell => names.some(name => cell === name || cell.includes(name)));
+      found[key] = cells.findIndex(cell => {
+        if (exactKeys.includes(key)) return names.includes(cell.replace(/\s+/g, ''));
+        return names.some(name => cell === name || cell.includes(name));
+      });
     });
     if (found.pn >= 0 && found.name >= 0) return { rowIndex, found };
   }
@@ -95,8 +98,8 @@ function parseChanghong(workbook) {
     const header = findHeader(rows, {
       pn: ['商品编码', 'MTM', '物料编码', 'PN'],
       name: ['产品明细', '商品名称', '物料描述'],
-      sec: ['SEC'], own: ['自有1库'], cd: ['成都K'], price: ['含税单价']
-    });
+      sec: ['SEC'], own: ['自有1库'], cd: ['成都K', '成都K非原封'], price: ['含税单价']
+    }, 20, ['sec', 'own', 'cd']);
     if (!header || header.found.sec < 0 || header.found.own < 0 || header.found.cd < 0) {
       ignored.push(sheetName);
       return;

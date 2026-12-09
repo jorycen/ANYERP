@@ -586,6 +586,7 @@ export default {
   createBatchSettlementPayment: (data) => api.post('/finance/settlement-payment/batch', data),
   createDirectSettlementPayment: (data) => api.post('/finance/settlement-payment/direct', data),
   getSettlementPaymentBatches: (params) => api.get('/finance/settlement-payment/batches', { params }),
+  getPaidSettlementPaymentDetails: (params) => api.get('/finance/settlement-payment/paid-details', { params }),
   getExpenseFormOptions: () => api.get('/finance/expense/form-options'),
   exportSettlementPaymentBatches: (params) => exportApi.get('/finance/settlement-payment/batches/export', { params, responseType: 'blob' }).then(response => {
     const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))

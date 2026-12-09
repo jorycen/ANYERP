@@ -393,6 +393,13 @@
           <div class="filter-bar">
             <el-select v-model="expenseQuery.distributorId" clearable filterable placeholder="经销商" style="width:180px"><el-option v-for="item in distributorOptions" :key="item.distributor_id" :label="item.name" :value="item.distributor_id" /></el-select>
             <el-input v-model="expenseQuery.creator" clearable placeholder="制单人" style="width:140px" />
+            <el-input v-if="!expenseView" v-model="expenseQuery.keyword" clearable maxlength="100"
+              placeholder="搜索单号、制单人、金额、收款账号、备注" style="width:300px"
+              @keyup.enter="searchExpenseFilters" @clear="searchExpenseFilters" />
+            <el-select v-if="!expenseView" v-model="expenseQuery.status" clearable placeholder="全部状态"
+              style="width:140px" @change="searchExpenseFilters">
+              <el-option v-for="option in expenseStatusOptions" :key="option.value" :label="option.label" :value="option.value" />
+            </el-select>
             <el-select v-model="expenseQuery.storeId" clearable filterable placeholder="门店" style="width:160px"><el-option v-for="item in stores" :key="item.store_id" :label="item.name" :value="item.store_id" /></el-select>
             <el-date-picker v-model="expenseFilterDates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="制单开始日期" end-placeholder="制单结束日期" />
             <el-select v-model="expenseQuery.expenseType" clearable filterable placeholder="费用类别" style="width:160px"><el-option v-for="item in expenseTypeOptions" :key="item.type_id" :label="item.name" :value="item.name" /></el-select>
@@ -407,8 +414,7 @@
             <el-table-column prop="distributor_name" label="经销商" min-width="160" />
             <el-table-column prop="expense_no" :label="expenseView ? '报销单号' : '费用单号'" width="160">
               <template #default="{ row }">
-                <el-button v-if="expenseView === 'reimbursement-query'" link type="primary" @click="openPayableExpenseDetail({ source_type: 'reimbursement', source_id: row.expense_id })">{{ row.expense_no }}</el-button>
-                <span v-else>{{ row.expense_no }}</span>
+                <el-button link type="primary" @click="openPayableExpenseDetail({ source_type: expenseView ? 'reimbursement' : 'expense', source_id: row.expense_id })">{{ row.expense_no }}</el-button>
               </template>
             </el-table-column>
             <el-table-column prop="create_time" label="时间" width="160"><template #default="{ row }">{{ formatDateTime(row.create_time) }}</template></el-table-column>
@@ -2140,6 +2146,13 @@ const productSettlementQuery = reactive({
   sourceOrderNo: ''
 })
 
+const expenseStatusOptions = [
+  { value: 'draft', label: '草稿' }, { value: 'pending', label: '待提交' },
+  { value: 'pending_approval', label: '待审批' }, { value: 'approved', label: '已审批' },
+  { value: 'pending_payment,processing', label: '待付款' }, { value: 'paid', label: '已付款' },
+  { value: 'partial_reimbursement', label: '部分报销' }, { value: 'rejected', label: '已拒绝' },
+  { value: 'withdrawn', label: '已撤回' }, { value: 'cancelled', label: '已撤销' }
+]
 const expenseQuery = reactive({
   page: 1,
   pageSize: 20,
@@ -2153,7 +2166,7 @@ const searchExpenseFilters = () => {
   loadExpenseData()
 }
 const resetExpenseFilters = () => {
-  Object.assign(expenseQuery,{distributorId:'',creator:'',storeId:'',expenseType:'',startDate:'',endDate:''})
+  Object.assign(expenseQuery,{distributorId:'',creator:'',storeId:'',expenseType:'',startDate:'',endDate:'',keyword:'',status:''})
   expenseFilterDates.value=[];searchExpenseFilters()
 }
 
@@ -2198,8 +2211,8 @@ const handleExportSubsidy = () => runListExport('subsidy', '国补应收单', ap
 const handleExportProductSettlement = () => runListExport('product-settlement', '产品端毛利', api.exportProductSettlementOrders, buildProductSettlementParams())
 const expenseViewParams = () => ({
   ...(expenseView.value ? { reimbursementOnly: '1' } : { expenseOnly: '1' }),
-  ...(expenseView.value === 'application' ? { scope: 'my', status: 'draft,withdrawn,pending' } : {}),
-  ...(!expenseView.value ? { status: 'draft,withdrawn,pending_payment,pending_approval,pending,approved,paid,processing' } : {})
+  ...(expenseView.value === 'application' ? { scope: 'my', status: 'draft,withdrawn,pending,rejected' } : {}),
+  ...(expenseView.value === 'reimbursement-query' ? { keyword: '', status: '' } : {})
 })
 watch(expenseView, () => {
   expenseData.value = []
@@ -2207,7 +2220,9 @@ watch(expenseView, () => {
   expenseQuery.page = 1
   if (route.path === '/finance/expense') loadExpenseData()
 })
-const handleExportExpense = () => runListExport('expense', '费用清单', api.exportExpenseList, { ...expenseQuery, ...expenseViewParams() })
+const handleExportExpense = () => runListExport('expense', expenseView.value ? '报销清单' : '费用清单', api.exportExpenseList, {
+  ...expenseQuery, startDate: expenseFilterDates.value?.[0] || '', endDate: expenseFilterDates.value?.[1] || '', ...expenseViewParams()
+})
 const handleExportRebate = () => runListExport('rebate', '返利流水', api.exportRebateList, {
   ...(rebateSupplierFilter.value ? { supplierId: rebateSupplierFilter.value } : {}),
   ...(rebateTypeFilter.value ? { type: rebateTypeFilter.value } : {})
@@ -4329,7 +4344,9 @@ const getExpenseStatusText = (status) => {
     pending_approval: '待审批',
     pending_payment: '待付款',
     processing: '待付款',
-    approved: '待结算',
+    approved: '已审批',
+    partial_reimbursement: '部分报销',
+    cancelled: '已撤销',
     paid: '已付款',
     rejected: '已拒绝',
     withdrawn: '已撤回'

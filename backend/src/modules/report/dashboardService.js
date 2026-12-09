@@ -204,7 +204,6 @@ function buildEmployeePerformance(orderRows, adjustmentRows, selectedEmployeeId,
     const participantCount = participants.length;
     const adjustments = adjustmentMap.get(String(order.order_id)) || [];
     const sharedAdjustments = adjustments.filter(row => !row.participantKey);
-    const totalAdjustment = roundMoney(sharedAdjustments.reduce((sum, row) => sum + row.signedAmount, 0));
     const salesShare = roundMoney(toNumber(order.sales_amount) / participantCount);
     const instantRetail = !order.entry_type && isInstantRetail({...order,create_time:order.source_create_time||order.create_time});
     const adjustmentOnly=order.entry_type==='return_adjustment';
@@ -213,7 +212,8 @@ function buildEmployeePerformance(orderRows, adjustmentRows, selectedEmployeeId,
     const baseProfitShares = adjustmentOnly?participants.map(()=>0):instantRetail
       ? instantRetailStaffShares(order.base_gross_profit, participants)
       : returnShares.has(order) ? [returnShares.get(order)] : originalShares;
-    const sharedAdjustmentShares = allocateAdjustment(participants,allocationBase,totalAdjustment);
+    const adjustmentShares = sharedAdjustments.map(row =>
+      allocateAdjustment(participants, allocationBase, row.signedAmount, row.adjustmentNo));
 
     participants.forEach((participant, index) => {
       if (selectedEmployeeId && String(participant.staffId || '') !== String(selectedEmployeeId)) return;
@@ -234,7 +234,7 @@ function buildEmployeePerformance(orderRows, adjustmentRows, selectedEmployeeId,
       const directAdjustment = roundMoney(participantAdjustments
         .filter(row => row.participantKey)
         .reduce((sum, row) => sum + row.signedAmount, 0));
-      const participantAdjustment = roundMoney(directAdjustment + sharedAdjustmentShares[index]);
+      const participantAdjustment = roundMoney(directAdjustment + adjustmentShares.reduce((sum, shares) => sum + shares[index], 0));
       const baseProfitShare = baseProfitShares[index];
       const participantGrossProfitShare = roundMoney(baseProfitShare + participantAdjustment);
       const rank = rankMap.get(participant.key);
