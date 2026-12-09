@@ -328,7 +328,13 @@ async function enrichSettlementMetadata(rows, transaction = null) {
     setDataValue(row, 'distributor_name', distributorMap.get(String(row.distributor_id || '')) || row.distributor_id || '未知经销商');
     const linkedExpenses=(row.items||[]).map(item=>payableMap.get(String(item.payable_id))).filter(p=>p&&['expense','reimbursement'].includes(p.source_type)).map(p=>expenseMap.get(String(p.source_id))).filter(Boolean);
     setDataValue(row,'expense_types',[...new Set(linkedExpenses.map(e=>e.expense_type).filter(Boolean))].join('、'));
-    setDataValue(row,'store_names',[...new Set(linkedExpenses.map(e=>expenseStores.find(s=>String(s.store_id)===String(e.store_id))?.name).filter(Boolean))].join('、'));
+    const storeNames = row.settlement_type === 'supplier'
+      ? (row.items || []).map(item => {
+        const payable = payableMap.get(String(item.payable_id));
+        return requestMap.get(String(payable?.request_id || ''))?.Store?.name;
+      })
+      : linkedExpenses.map(expense => expenseStores.find(store => String(store.store_id) === String(expense.store_id))?.name);
+    setDataValue(row, 'store_names', [...new Set(storeNames.filter(Boolean))].join('、'));
     setDataValue(row,'can_submit',row.status==='draft');
     (row.items || []).forEach(item => {
       const payable = payableMap.get(String(item.payable_id));
@@ -1505,7 +1511,15 @@ function buildSettlementListWhere(query, user) {
   if(query.ids)where.settlement_id={[Op.in]:require('./batchSubmission').ids(query.ids)};
   if(query.creator)where.create_user={[Op.like]:`%${String(query.creator).trim()}%`};
   if(query.startDate||query.endDate){where.create_time={};if(query.startDate)where.create_time[Op.gte]=new Date(query.startDate+'T00:00:00+08:00');if(query.endDate)where.create_time[Op.lt]=new Date(new Date(query.endDate+'T00:00:00+08:00').getTime()+86400000);}
-  if(query.storeId||query.expenseType){
+  if (query.storeId && settlementType === 'supplier') {
+    const storeId = sequelize.escape(String(query.storeId));
+    where[Op.and] = [sequelize.literal(`EXISTS (
+      SELECT 1 FROM T_SETTLEMENT_ITEM si
+      JOIN T_PAYABLE p ON p.PAYABLE_ID = si.PAYABLE_ID
+      JOIN T_PURCHASE_REQUEST pr ON pr.REQUEST_ID = COALESCE(p.REQUEST_ID, CASE WHEN p.SOURCE_TYPE = 'purchase' THEN p.SOURCE_ID END)
+      WHERE si.SETTLEMENT_ID = Settlement.SETTLEMENT_ID AND pr.STORE_ID = ${storeId}
+    )`)];
+  } else if(query.storeId||query.expenseType){
     const clauses=["p.SOURCE_TYPE IN ('expense','reimbursement')"];
     if(query.storeId)clauses.push(`e.STORE_ID=${sequelize.escape(String(query.storeId))}`);
     if(query.expenseType)clauses.push(`e.EXPENSE_TYPE=${sequelize.escape(String(query.expenseType))}`);
@@ -1622,7 +1636,7 @@ async function exportSettlementList(ctx) {
   data.push({结算单号:`合计（${data.length}单）`,结算金额:require('./batchSubmission').totals(rows,'total_amount').totalAmount});
   sendExcel(ctx, data, [
     '结算单号', '收款方', '收款单位', '收款开户行', '收款账号', '收款方税号', '收款备注',
-    '来源单号', '结算类型', '经销商', '门店', '费用类别', '税务属性', '结算金额', '已付金额',
+    '来源单号', '结算类型', '经销商', '门店', ...(ctx.query.settlementType === 'supplier' ? [] : ['费用类别']), '税务属性', '结算金额', '已付金额',
     '状态', '当前审批环节', '付款状态', '经手人', '制单人', '备注', '创建时间', '确认时间'
   ], `应付结算单_${new Date().toISOString().slice(0, 10)}.xlsx`, '应付结算单');
 }

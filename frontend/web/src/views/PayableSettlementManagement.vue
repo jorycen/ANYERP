@@ -47,7 +47,6 @@
         <el-input v-model="query.creator" clearable placeholder="制单人" style="width:140px" />
         <el-select v-model="query.storeId" clearable filterable placeholder="门店" style="width:160px"><el-option v-for="item in filterStores" :key="item.store_id" :label="item.name" :value="item.store_id" /></el-select>
         <el-date-picker v-model="filterDates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="制单开始日期" end-placeholder="制单结束日期" @change="applyDates" />
-        <el-select v-model="query.expenseType" clearable filterable placeholder="费用类别" style="width:160px"><el-option v-for="item in filterTypes" :key="item.type_id" :label="item.name" :value="item.name" /></el-select>
         <el-button type="success" @click="exportFiltered">导出筛选结果</el-button>
       </div>
 
@@ -56,11 +55,10 @@
         <el-table-column type="selection" :selectable="row => row.can_submit === true" width="45" />
         <el-table-column prop="create_user" label="制单人" width="100" />
         <el-table-column prop="store_names" label="门店" min-width="140" />
-        <el-table-column prop="expense_types" label="费用类别" min-width="140" />
         <el-table-column prop="settlement_no" label="结算单号" width="190" />
-        <el-table-column label="报销/采购单号" width="190">
+        <el-table-column label="采购单号" width="190">
           <template #default="{ row }">
-            <el-button v-if="row.source_no && ['expense', 'reimbursement', 'purchase'].includes(row.source_type)" link type="primary" @click="openSourceDetail(row)">{{ row.source_no }}</el-button>
+            <el-button v-if="row.source_no && row.source_type === 'purchase' && row.source_id" link type="primary" @click="openSourceDetail(row)">{{ row.source_no }}</el-button>
             <span v-else>-</span>
           </template>
         </el-table-column>
@@ -157,9 +155,9 @@
         </el-descriptions>
 
         <el-table :data="detail.items || []" stripe border class="detail-table">
-          <el-table-column label="报销/采购单号" width="180">
+          <el-table-column label="采购单号" width="180">
             <template #default="{ row }">
-              <el-button v-if="row.source_id || row.purchase_request_id" link type="primary" @click="openSourceDetail({ source_type: row.source_type, source_id: row.source_id, purchase_request_id: row.purchase_request_id, source_no: row.source_no })">
+              <el-button v-if="row.purchase_request_id || (row.source_type === 'purchase' && row.source_id)" link type="primary" @click="openSourceDetail({ source_type: row.source_type, source_id: row.source_id, purchase_request_id: row.purchase_request_id, source_no: row.source_no })">
                 {{ row.source_no || row.request_no || '-' }}
               </el-button>
               <span v-else>{{ row.request_no || '-' }}</span>
@@ -189,26 +187,8 @@
       </div>
     </el-dialog>
 
-    <el-dialog v-model="sourceDetailVisible" destroy-on-close :title="sourceDetailType === 'expense' ? '报销单详情' : '采购单详情'" width="900px">
-      <div v-if="sourceDetailType === 'expense' && sourceDetail">
-        <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="报销单号">{{ sourceDetail.expense_no || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="报销类型">{{ sourceDetail.expense_type || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="费用发生方">{{ sourceDetail.expense_party || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="金额">¥{{ money(sourceDetail.amount) }}</el-descriptions-item>
-          <el-descriptions-item label="状态">{{ sourceDetail.status || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="费用日期">{{ dateTime(sourceDetail.expense_date) }}</el-descriptions-item>
-          <el-descriptions-item label="申请人">{{ sourceDetail.applicant_name || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="关联采购单">
-            <el-button v-if="sourceDetail.related_order_no || sourceDetail.source_type === 'purchase'" link type="primary" @click="openRelatedPurchase(sourceDetail)">
-              {{ sourceDetail.related_order_no || sourceDetail.source_no || '查看采购单' }}
-            </el-button>
-            <span v-else>-</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="备注" :span="2">{{ sourceDetail.remark || '-' }}</el-descriptions-item>
-        </el-descriptions>
-      </div>
-      <div v-else-if="sourceDetailType === 'purchase' && sourceDetail">
+    <el-dialog v-model="sourceDetailVisible" destroy-on-close title="采购单详情" width="900px">
+      <div v-if="sourceDetail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="采购单号">{{ sourceDetail.request_no || '-' }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ sourceDetail.status || '-' }}</el-descriptions-item>
@@ -294,7 +274,6 @@ const data = ref([])
 const selectedRows = ref([])
 const filterDates = ref([])
 const filterStores = ref([])
-const filterTypes = ref([])
 const applyDates = () => { query.startDate=filterDates.value?.[0]||'';query.endDate=filterDates.value?.[1]||'';reload() }
 const exportFiltered = async () => { try{await api.exportSettlementList(query)}catch(error){ElMessage.error(error.response?.data?.message||'导出失败')} }
 const total = ref(0)
@@ -303,7 +282,6 @@ const accounts = ref([])
 const detailVisible = ref(false)
 const detail = ref(null)
 const sourceDetailVisible = ref(false)
-const sourceDetailType = ref('expense')
 const sourceDetail = ref(null)
 const draftVisible = ref(false), draftSaving = ref(false), draftForm = ref(null)
 const draftTotal = computed(() => (draftForm.value?.items || []).reduce((sum, item) => sum + Number(item.amount || 0), 0))
@@ -334,7 +312,7 @@ const distributorOptions = ref([
   { distributor_id: 'DIST001', name: '艾诺云' },
   { distributor_id: 'DIST002', name: '艾诺志兴' }
 ])
-const query = reactive({ page: 1, pageSize: 20, settlementType: 'supplier,expense,reimbursement', distributorId: '', taxStatus: '', status: '', settlementNo: '', payeeName: '' })
+const query = reactive({ page: 1, pageSize: 20, settlementType: 'supplier', distributorId: '', taxStatus: '', status: '', settlementNo: '', payeeName: '' })
 const payeeOptions = ref([])
 const payeeLoading = ref(false)
 
@@ -426,31 +404,17 @@ const openDetail = async row => {
 }
 
 const openSourceDetail = async row => {
-  const type = ['expense', 'reimbursement'].includes(String(row?.source_type || '').toLowerCase()) ? 'expense' : 'purchase'
-  const id = row?.source_id || row?.purchase_request_id
+  const id = row?.purchase_request_id || (row?.source_type === 'purchase' ? row.source_id : null)
   if (!id) return ElMessage.warning('当前单据没有关联来源单据')
   try {
-    const res = type === 'expense'
-      ? await api.getExpenseDetail(id)
-      : await api.getPurchaseRequestDetail(id)
+    const res = await api.getPurchaseRequestDetail(id)
     if (res.code === 0) {
-      sourceDetailType.value = type
       sourceDetail.value = res.data
       sourceDetailVisible.value = true
     } else ElMessage.error(res.message || '加载来源单据失败')
   } catch (error) {
     ElMessage.error(error.response?.data?.message || '加载来源单据失败')
   }
-}
-
-const openRelatedPurchase = async expense => {
-  const purchaseId = expense?.source_type === 'purchase'
-    ? expense.source_id
-    : expense?.purchase_request_id
-  const purchaseNo = expense?.related_order_no || expense?.source_no
-  if (!purchaseId && !purchaseNo) return ElMessage.warning('该报销单没有关联采购单')
-  if (purchaseId) return openSourceDetail({ source_type: 'purchase', source_id: purchaseId })
-  ElMessage.info('该报销单只保存了采购单号，暂时无法打开采购详情')
 }
 
 const searchPayees = async keyword => {
@@ -559,7 +523,6 @@ const voidSettlement = async row => {
 
 onMounted(() => {
   api.getStoreList({page:1,pageSize:1000}).then(res=>{filterStores.value=res.data?.list||res.data||[]}).catch(()=>ElMessage.error('门店筛选加载失败'))
-  api.getExpenseTypes().then(res=>{filterTypes.value=res.data||[]}).catch(()=>ElMessage.error('费用类别加载失败'))
   loadDistributorOptions()
   loadData()
   loadAccounts()
