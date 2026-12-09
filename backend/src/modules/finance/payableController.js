@@ -223,6 +223,21 @@ function getPayableTaxStatus(invoiceType) {
   return parsePayableInvoice(invoiceType).taxStatus;
 }
 
+const taxExportLabels = { TAX_INCLUDED: '含税', UNTAXED: '未税', MIXED: '混合税务', UNKNOWN: '待补充' };
+const settlementExportLabels = { supplier: '采购结算', reimbursement: '个人报销', expense: '费用' };
+const settlementStatusExportLabels = {
+  draft: '草稿', pending_approval: '待审批', confirmed: '待付款', pending_payment: '待付款',
+  partial_paid: '部分付款', paid: '已付款', settled: '已冲平', pending_refund: '待供应商退款',
+  refunded: '供应商已退款', voided: '已作废', cancelled: '已取消', rejected: '已拒绝'
+};
+const paymentStatusExportLabels = {
+  unpaid: '未付款', partial_paid: '部分付款', paid: '已付款', pending_refund: '待退款到账',
+  partial_refunded: '部分退款到账', refunded: '退款已到账', voided: '已作废', cancelled: '已取消'
+};
+function exportStatusLabel(labels, value) {
+  return Object.hasOwn(labels, value) ? labels[value] : value ? '待核实' : '';
+}
+
 function combineTaxStatuses(statuses) {
   const values = [...new Set((statuses || []).map(value => String(value || '').toUpperCase()).filter(value => ['TAX_INCLUDED', 'UNTAXED'].includes(value)))];
   if (values.includes('TAX_INCLUDED') && values.includes('UNTAXED')) return 'MIXED';
@@ -1617,16 +1632,16 @@ async function exportSettlementList(ctx) {
     收款方税号: row.counterparty_payment_info.taxNo || '',
     收款备注: row.counterparty_payment_info.remark || '',
     来源单号: row.source_no || '',
-    结算类型: row.settlement_type || '',
+    结算类型: exportStatusLabel(settlementExportLabels, row.settlement_type),
     经销商: row.distributor_name || row.distributor_id || '',
     门店: row.store_names || '',
     费用类别: row.expense_types || '',
-    税务属性: row.tax_status || 'UNKNOWN',
+    税务属性: exportStatusLabel(taxExportLabels, row.tax_status || 'UNKNOWN'),
     结算金额: Number(row.total_amount || 0),
     已付金额: Number(row.paid_amount || 0),
-    状态: row.status || '',
+    状态: exportStatusLabel(settlementStatusExportLabels, row.status),
     当前审批环节: row.approval_progress_text || '',
-    付款状态: row.payment_status || '',
+    付款状态: exportStatusLabel(paymentStatusExportLabels, row.payment_status),
     经手人: row.operator_name || '',
     制单人: row.create_user || '',
     备注: row.remark || '',
@@ -2265,7 +2280,7 @@ async function exportPaymentCandidates(ctx) {
     结算单号: row.settlement_no,
     付款对象: row.payee_name || row.supplier_name || '',
     经销商: row.distributor_name || row.distributor_id || '',
-    税务属性: row.tax_status || 'UNKNOWN',
+    税务属性: exportStatusLabel(taxExportLabels, row.tax_status || 'UNKNOWN'),
     结算金额: Number(row.total_amount || 0),
     已付金额: Number(row.paid_amount || 0),
     剩余应付金额: getRemainingAmount(row),
@@ -2852,6 +2867,60 @@ async function getPaymentBatches(ctx, exportMode = false) {
 
 async function exportPaymentBatches(ctx) { return getPaymentBatches(ctx, true); }
 
+async function getPaidPaymentDetails(ctx) {
+  const { page = 1, pageSize = 20, keyword, settlementType, startDate, endDate, distributorId } = ctx.query;
+  const batchWhere = { status: 'active' };
+  if (distributorId) batchWhere.distributor_id = distributorId;
+  applyDistributorFilter(batchWhere, ctx.state.user);
+  const where = { status: 'active', amount: { [Op.gt]: 0 } };
+  const dateRange = require('../approval/handledFilters').dateRange;
+  let range;
+  try { range = dateRange({ startDate, endDate }); }
+  catch (error) { ctx.throw(400, error.message); }
+  if (range) where.payment_time = range;
+
+  const settlementWhere = {};
+  if (settlementType) {
+    if (!['supplier', 'expense', 'reimbursement'].includes(settlementType)) ctx.throw(400, '付款来源类型无效');
+    settlementWhere.settlement_type = settlementType;
+  }
+  const search = String(keyword || '').trim();
+  if (search.length > 100) ctx.throw(400, '关键词最多100字');
+  if (search) {
+    const term = sequelize.escape(search);
+    where[Op.and] = [sequelize.literal(`(
+      LOCATE(${term}, SettlementPaymentRecord.SETTLEMENT_NO) > 0 OR
+      LOCATE(${term}, SettlementPaymentRecord.SUPPLIER_NAME) > 0 OR
+      LOCATE(${term}, SettlementPaymentBatch.BATCH_NO) > 0 OR
+      LOCATE(${term}, Settlement.SOURCE_NO) > 0 OR
+      LOCATE(${term}, Settlement.PAYEE_NAME) > 0
+    )`)];
+  }
+  const { count, rows } = await SettlementPaymentRecord.findAndCountAll({
+    where,
+    attributes: ['payment_id', 'batch_id', 'settlement_id', 'settlement_no', 'supplier_name', 'amount', 'payment_time', 'create_user', 'remark'],
+    include: [
+      { model: SettlementPaymentBatch, attributes: ['batch_no', 'account_name', 'distributor_id'], required: true, where: batchWhere },
+      { model: Settlement, attributes: ['settlement_type', 'source_no', 'payee_name'], required: Boolean(settlementType), where: settlementWhere }
+    ],
+    order: [['payment_time', 'DESC'], ['payment_id', 'DESC']],
+    ...paginate({}, { page, pageSize })
+  });
+  const list = rows.map(row => {
+    const { SettlementPaymentBatch: batch, Settlement: settlement, ...record } = row.toJSON();
+    return {
+      ...record,
+      batch_no: batch.batch_no,
+      account_name: batch.account_name,
+      distributor_id: batch.distributor_id,
+      settlement_type: settlement?.settlement_type,
+      source_no: settlement?.source_no,
+      payee_name: record.supplier_name || settlement?.payee_name
+    };
+  });
+  ctx.body = formatPaginatedResult(list, { page, pageSize, count });
+}
+
 async function getPaymentBatchDetail(ctx) {
   const { id } = ctx.params;
   const batch = await SettlementPaymentBatch.findByPk(id, {
@@ -2935,6 +3004,7 @@ module.exports = {
   registerSupplierRefund,
   confirmSupplierRefund,
   getPaymentBatches,
+  getPaidPaymentDetails,
   exportPaymentBatches,
   getPaymentBatchDetail,
   voidPaymentBatch,

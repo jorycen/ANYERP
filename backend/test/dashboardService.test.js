@@ -94,6 +94,31 @@ test('同比和环比在基数为零时返回 null', () => {
   assert.equal(comparisonRate(80, 100), -20);
 });
 
+test('归档后多次调整毛利，辅助销售固定分利仍为原金额', () => {
+  const sale = {
+    order_id: 'ORDER_FIXED_SHARE',
+    create_staff_id: 1,
+    create_user: '主销售',
+    auxiliary_sales_list: [{ staffId: 2, name: '辅助销售', profitAmount: 500, ratio: 0 }],
+    base_gross_profit: 1087.77
+  };
+  const adjustments = [713.40, -174].map((signedAmount, index) => ({
+    orderId: `adjustment-${index}`,
+    adjustmentNo: `PPA-${index}`,
+    signedAmount
+  }));
+  const events = adjustments.map(({ orderId }) => ({
+    ...sale,
+    order_id: orderId,
+    entry_type: 'return_adjustment',
+    allocation_gross_profit: sale.base_gross_profit,
+    base_gross_profit: 0
+  }));
+  const { ranking } = buildEmployeePerformance([sale, ...events], adjustments, '', true);
+  assert.equal(ranking.find(row => row.staffId === '1').grossProfit, 1127.17);
+  assert.equal(ranking.find(row => row.staffId === '2').grossProfit, 500);
+});
+
 test('辅助销售参与人去重并保留主销售和辅助销售角色', () => {
   const participants = normalizeParticipants({
     create_staff_id: 1,

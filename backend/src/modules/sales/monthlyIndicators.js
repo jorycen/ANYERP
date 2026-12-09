@@ -364,19 +364,18 @@ async function submit(ctx) {
     }
     if (!await M.MonthlyIndicatorAssignment.findByPk(assignment.assignment_id, { transaction, lock: transaction.LOCK.UPDATE })) ctx.throw(409, '任务分解已变更');
     const staff = await M.Staff.findByPk(user.staffId, { transaction, lock: transaction.LOCK.SHARE });
-    const supervisor = staff?.supervisor_staff_id && await M.Staff.findByPk(staff.supervisor_staff_id, { transaction });
-    if (!supervisor?.status || supervisor.is_deleted || key(supervisor.staff_id) === key(staff.staff_id)) ctx.throw(409, '请检查直属上级配置');
+    if (!staff?.status || staff.is_deleted) ctx.throw(409, '员工账号已停用');
     const instance = await approval.startInstance({
       flowCode: 'monthly_indicator_evidence', businessType: 'monthly_indicator_evidence', businessId: id,
-      subjectStaffId: staff.staff_id, storeId: null, distributorId: staff.distributor_id,
+      subjectStaffId: staff.staff_id, storeId: indicator.store_id || staff.store_id || null,
+      distributorId: indicator.distributor_id || staff.distributor_id,
       title: indicator.name, summary: textMode ? resultText : indicator.requirements,
       payload: textMode ? { resultText } :
         { indicatorEvidenceId: id, original_name: key(file.originalname).slice(0, 255), mime_type: file.mimetype }
     }, user, transaction);
-    const tasks = await M.ApprovalTask.findAll({ where: { instance_id: instance.instance_id }, transaction });
-    if (tasks.length !== 1 || key(tasks[0].assignee_staff_id) !== key(supervisor.staff_id)) ctx.throw(409, '管理指标审批须由直属上级处理');
+    const tasks = await M.ApprovalTask.findAll({ where: { instance_id: instance.instance_id }, order: [['task_order', 'ASC']], transaction });
     await M.MonthlyIndicatorEvidence.create({ evidence_id: id, assignment_id: assignment.assignment_id,
-      instance_id: instance.instance_id, applicant_staff_id: staff.staff_id, supervisor_staff_id: supervisor.staff_id,
+      instance_id: instance.instance_id, applicant_staff_id: staff.staff_id, supervisor_staff_id: tasks[0]?.assignee_staff_id || staff.staff_id,
       original_name: textMode ? '' : key(file.originalname).slice(0, 255), mime_type: textMode ? '' : file.mimetype,
       attachment: textMode ? Buffer.alloc(0) : file.buffer, result_text: textMode ? resultText : null }, { transaction });
   });
@@ -386,7 +385,14 @@ async function submit(ctx) {
 async function download(ctx) {
   const row = await M.MonthlyIndicatorEvidence.findByPk(ctx.params.evidenceId);
   const id = key(ctx.state.user.staffId);
-  if (!row || row.result_text || ![key(row.applicant_staff_id), key(row.supervisor_staff_id)].includes(id)) ctx.throw(404, '证明文件不存在');
+  if (!row || row.result_text || !id) ctx.throw(404, '证明文件不存在');
+  if (![key(row.applicant_staff_id), key(row.supervisor_staff_id)].includes(id)) {
+    const task = row.instance_id && await M.ApprovalTask.findOne({
+      where: { instance_id: row.instance_id, assignee_staff_id: id, status: ['pending', 'approved', 'rejected'] },
+      attributes: ['task_id']
+    });
+    if (!task) ctx.throw(404, '证明文件不存在');
+  }
   if (ctx.query?.format === 'base64' && /^image\/(jpeg|png)$/.test(row.mime_type)) {
     return result(ctx, { photoBase64: row.attachment.toString('base64'), mimeType: row.mime_type });
   }
