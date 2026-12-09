@@ -52,4 +52,41 @@ function productFilter(M, registry, kind, value) {
   }
   return literal('('+alternatives.join(' OR ')+')');
 }
-module.exports={dateRange,productFilter};
+function amountFilter(models, registry, value) {
+  const amount = String(value ?? '').trim();
+  if (!amount) return null;
+  if (!/^-?\d{1,10}(\.\d{1,2})?$/.test(amount)) throw new Error('请输入有效金额，最多两位小数');
+
+  const sources = {
+    expense: { model: 'Expense', id: 'expense_id', field: 'amount' },
+    payable_settlement: { model: 'Settlement', id: 'settlement_id', field: 'total_amount' },
+    purchase_request: { ...registry.purchase_request, field: 'total_amount' },
+    purchase: { ...registry.purchase_request, field: 'total_amount' },
+    purchase_expense: { ...registry.purchase_expense, field: 'amount' },
+    sales_return: { ...registry.sales_return, field: 'refund_amount' },
+    deposit_refund: { ...registry.deposit_refund, field: 'amount' },
+    sales_order_negative_gross_profit: { ...registry.sales_order_negative_gross_profit, field: 'total_amount' },
+    sales_negative_gross_profit: { ...registry.sales_order_negative_gross_profit, field: 'total_amount' },
+    profit_adjustment: { ...registry.profit_adjustment, field: 'signed_amount' },
+    subsidy_receivable_adjustment: { ...registry.subsidy_receivable_adjustment, field: 'amount' },
+    expense_performance_allocation: { ...registry.expense_performance_allocation, field: 'amount' },
+    resource_claim: { ...registry.resource_claim, field: 'change_amount' },
+    sale_resource_reward: { ...registry.sale_resource_reward, field: 'change_amount' },
+    sale_share: { ...registry.sale_share, field: 'change_amount' }
+  };
+  const generator = models.sequelize.getQueryInterface().queryGenerator;
+  const quote = name => generator.quoteIdentifier(name);
+  const exactAmount = `CAST(${models.sequelize.escape(amount)} AS DECIMAL(12,2))`;
+  const alternatives = Object.entries(sources).map(([type, source]) => {
+    const model = models[source.model];
+    const table = generator.quoteTable(model.getTableName());
+    const column = field => quote(model.rawAttributes[field].field || field);
+    return `(\`ApprovalFlowInstance\`.\`business_type\` = ${models.sequelize.escape(type)}
+      AND \`ApprovalFlowInstance\`.\`business_id\` COLLATE utf8mb4_unicode_ci IN (
+        SELECT ${column(source.id)} COLLATE utf8mb4_unicode_ci FROM ${table}
+        WHERE ${column(source.field)} = ${exactAmount}
+      ))`;
+  });
+  return literal(`(${alternatives.join(' OR ')})`);
+}
+module.exports={dateRange,productFilter,amountFilter};
