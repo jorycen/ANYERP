@@ -160,7 +160,7 @@ async function resolveRule(rule, subject, transaction) {
   return ids;
 }
 
-async function resolveApprovers(node, instance, transaction) {
+async function resolveApprovers(node, instance, transaction, { allowEmpty = false } = {}) {
   const employee = await getSubject(instance.subject_staff_id, transaction);
   const subject = { ...(employee.toJSON ? employee.toJSON() : employee),
     ...(instance.store_id !== undefined ? { store_id: instance.store_id } : {}),
@@ -223,7 +223,7 @@ async function resolveApprovers(node, instance, transaction) {
     .map(staff => Number(staff.staff_id))
     .filter(id => id);
   const unique = [...new Set(ids)].filter(id => eligible.includes(id));
-  if (!unique.length) throw new Error(`审批节点“${node.name}”未解析到可用审批人，请检查门店店长、直属上级或角色范围配置`);
+  if (!unique.length && !allowEmpty) throw new Error(`审批节点“${node.name}”未解析到可用审批人，请检查门店店长、直属上级或角色范围配置`);
   return unique;
 }
 
@@ -276,7 +276,26 @@ async function createNodeTasks(instance, config, nodeIndex, roundNo, transaction
     await completeBusinessApproval(instance, transaction, actor, completionComment);
     return;
   }
-  const assigneeIds = await resolveApprovers(node, instance, transaction);
+  let assigneeIds = await resolveApprovers(node, instance, transaction);
+  const requester = Number(instance.applicant_staff_id);
+  const managerRules = node.approvers.filter(rule => rule.type === 'store_manager');
+  const remainingRules = node.approvers.filter(rule => rule.type !== 'store_manager');
+  if ((config.skipApplicantStoreManager || roundNo > 0) && requester && managerRules.length && assigneeIds.includes(requester)) {
+    const store = await Store.findByPk(instance.store_id, { attributes: ['manager_staff_id'], transaction });
+    if (Number(store?.manager_staff_id) === requester) {
+      const retained = remainingRules.length ? await resolveApprovers({ ...node, approvers: remainingRules }, instance, transaction, { allowEmpty: true }) : [];
+      const filtered = assigneeIds.filter(id => id !== requester || retained.includes(id));
+      const managed = parseJson(instance.payload_json, {}).managedBusiness;
+      if (filtered.length !== assigneeIds.length && (filtered.length || config.nodes[nodeIndex + 1] || !managed)) {
+        await writeLog(instance.instance_id, null, 'skip_store_manager', actor || { staffId: requester },
+          '申请人是单据所属门店店长，跳过本人的店长审批', { nodeIndex, nodeName: node.name, staffId: requester }, transaction);
+        if (!filtered.length) {
+          return createNodeTasks(instance, config, nodeIndex + 1, roundNo, transaction, actor, completionComment);
+        }
+        assigneeIds = filtered;
+      }
+    }
+  }
   const rows = assigneeIds.map((staffId, index) => ({
     task_id: generateUUID(),
     instance_id: instance.instance_id,
@@ -332,10 +351,10 @@ async function startInstance(input, actor, transaction) {
     status: 'pending',
     resubmit_count: 0,
     payload_json: input.payload === undefined ? null : JSON.stringify(input.payload),
-    definition_snapshot_json: JSON.stringify(config)
+    definition_snapshot_json: JSON.stringify({ ...config, skipApplicantStoreManager: !input.initialNodeIndex && !input.historical })
   }, { transaction });
-  await createNodeTasks(instance, config, input.initialNodeIndex || 0, 0, transaction);
   await writeLog(instance.instance_id, null, 'submit', actor, input.comment, { flowCode: flow.flow_code, version: flow.version }, transaction);
+  await createNodeTasks(instance, { ...config, skipApplicantStoreManager: !input.initialNodeIndex && !input.historical }, input.initialNodeIndex || 0, 0, transaction, actor);
   return instance;
 }
 

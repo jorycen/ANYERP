@@ -469,6 +469,11 @@ async function getInstance(ctx) {
   if (!row) ctx.throw(404, '审批实例不存在');
   if (!(await canReadInstance(ctx, row))) ctx.throw(403, '无权查看该审批实例');
   const data = toInstance(row);
+  if (data.business_type === 'store_demand') {
+    const demand = data.payload || {};
+    data.moduleData = { store_name: demand.storeName, reason: demand.description,
+      demand_type: demand.demandType, quantity: demand.quantity, expected_date: demand.expectedDate };
+  }
   if (data.business_type === 'monthly_indicator_evidence') {
     const applicant = data.applicant_staff_id && await Staff.findByPk(data.applicant_staff_id, { attributes: ['name'] });
     data.applicant_name = applicant?.name || '';
@@ -636,6 +641,7 @@ async function submitInstance(ctx) {
   if (['storeId', 'distributorId', 'initialNodeIndex'].some(key => input[key] !== undefined)) ctx.throw(400, '审批归属和起始节点由业务单据确定，不可手动指定');
   if (input.payload?.managedBusiness || require('./businessRuntime').registry[input.businessType]) ctx.throw(400, '请从原业务单据提交审批');
   const selectedFlow = await ApprovalFlowDefinition.findOne({ where: input.flowId ? { definition_id: input.flowId } : { flow_code: input.flowCode || '' }, order: [['version', 'DESC']] });
+  if (selectedFlow?.business_type === 'store_demand') ctx.throw(400, '请从门店需求提报提交');
   if (selectedFlow?.business_type === 'monthly_indicator_evidence') ctx.throw(400, '请从日常工作台提交证明');
   if (selectedFlow && require('./businessRuntime').registry[selectedFlow.business_type]) ctx.throw(400, '请从原业务单据提交审批');
   try {

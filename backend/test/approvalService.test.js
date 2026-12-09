@@ -217,3 +217,37 @@ test('店长审批范围只包含已分配管理门店', () => {
     ['STORE_1']
   );
 });
+
+test('本人店长节点自动跳过，单节点需求直接通过，采购继续下一节点', async t => {
+  const { startInstance } = require('../src/modules/approval/service');
+  const approver = { staff_id: 8, store_id: 'S', distributor_id: 'D', name: '店长', status: 1, is_deleted: 0 };
+  const product = { staff_id: 3, distributor_id: 'D' };
+  const managerNode = { name: '店长审批', approvers: [{ type: 'store_manager' }] };
+  let nodes = [managerNode];
+  let tasks = [];
+  const logs = [];
+  t.mock.method(M.ApprovalFlowDefinition, 'findOne', async ({ where }) => ({
+    definition_id: 'FLOW', flow_code: where.flow_code, business_type: where.business_type,
+    version: 3, config_json: JSON.stringify({ nodes })
+  }));
+  t.mock.method(M.Staff, 'findByPk', async () => approver);
+  t.mock.method(M.Staff, 'findAll', async ({ where }) => [approver, product]
+    .filter(staff => where.staff_id[require('sequelize').Op.in].includes(staff.staff_id)));
+  t.mock.method(M.Store, 'findByPk', async () => ({ manager_staff_id: 8 }));
+  t.mock.method(M.ApprovalFlowInstance, 'create', async values => ({
+    ...values, async update(fields) { Object.assign(this, fields); }
+  }));
+  t.mock.method(M.ApprovalActionLog, 'create', async values => logs.push(values.action));
+  t.mock.method(M.ApprovalTask, 'bulkCreate', async values => { tasks = values; });
+  const actor = { staffId: 8, name: '店长', accessibleStoreIds: ['S'], distributorId: 'D' };
+  const input = { businessId: 'DOC', storeId: 'S', distributorId: 'D', subjectStaffId: 8 };
+  const demand = await startInstance({ ...input, flowCode: 'store_demand_stock', businessType: 'store_demand' }, actor, {});
+  assert.equal(demand.status, 'approved');
+  assert.deepEqual(logs, ['submit', 'skip_store_manager']);
+  assert.equal(tasks.length, 0);
+  nodes = [managerNode, { name: '产品审批', approvers: [{ type: 'fixed_user', staffId: 3 }] }];
+  const purchase = await startInstance({ ...input, flowCode: 'purchase_request', businessType: 'purchase_request',
+    payload: { managedBusiness: true } }, actor, {});
+  assert.equal(purchase.current_node_index, 1);
+  assert.equal(tasks[0].assignee_staff_id, 3);
+});

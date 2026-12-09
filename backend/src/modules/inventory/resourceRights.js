@@ -2824,6 +2824,10 @@ function resourceTaskLabel(resourceType) {
   return { EDU_SUBSIDY: '教育优惠返款', SALES_REPORT: '销售报号', SALES_RED_PACKET: '晒单激励', OTHER_POLICY: '其他政策待获取' }[resourceType] || resourceType;
 }
 
+function isEditableSalesReportTask(task) {
+  return task.resource_type === 'SALES_REPORT' && ['pending_submit', 'rejected'].includes(task.approval_status);
+}
+
 async function assertSaleResourceTaskReadable(ctx, task, { review = false } = {}) {
   const order = await Order.findByPk(task.related_sale_order_id);
   if (!order) ctx.throw(404, '关联销售订单不存在');
@@ -2832,9 +2836,11 @@ async function assertSaleResourceTaskReadable(ctx, task, { review = false } = {}
   const manager = roles(user).some(role => ['boss', 'admin', 'manager', 'store_manager', 'store_admin'].includes(role));
   const stores = Array.isArray(user.accessibleStoreIds) ? user.accessibleStoreIds.map(String) : [];
   const storeAllowed = stores.includes('*') || stores.includes(String(order.store_id));
+  const originalSellerCanResubmit = actorId > 0 && storeAllowed &&
+    Number(order.create_staff_id) === actorId && isEditableSalesReportTask(task);
   if (review) {
     if (!manager || !storeAllowed) ctx.throw(403, '仅订单所属门店店长可审核晒单');
-  } else if (Number(task.applicant_staff_id || order.create_staff_id || 0) !== actorId && !(manager && storeAllowed) && !(storeAllowed && (await resourceReviewState(ctx, task)).can_review)) {
+  } else if (Number(task.applicant_staff_id || order.create_staff_id || 0) !== actorId && !originalSellerCanResubmit && !(manager && storeAllowed) && !(storeAllowed && (await resourceReviewState(ctx, task)).can_review)) {
     ctx.throw(403, '无权操作该销售资源任务');
   }
   return order;
@@ -2869,7 +2875,13 @@ async function listSaleResourceTasks(ctx) {
       ? null : ['SALES_REPORT', 'EDU_SUBSIDY'].includes(row.resource_type)
         ? (row.reward_snapshot_json ? rewardAmount(row.reward_snapshot_json) : row.resource_type === 'SALES_REPORT' ? rewardAmount(null) : null) : null,
     ...(await resourceReviewState(ctx, row)) })));
-  if (rows.length) await assertSaleResourceTaskReadable(ctx, rows[Math.max(0, result.findIndex(row => row.can_review))]);
+  if (rows.length) {
+    const actorId = Number(ctx.state.user?.staffId || 0);
+    const reviewIndex = result.findIndex(row => row.can_review);
+    const task = rows[reviewIndex] || rows.find(row => actorId > 0 && Number(row.applicant_staff_id) === actorId)
+      || rows.find(isEditableSalesReportTask) || rows[0];
+    await assertSaleResourceTaskReadable(ctx, task);
+  }
   ctx.body = result;
 }
 

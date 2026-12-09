@@ -84,7 +84,7 @@ async function begin(type, row, transaction, { historical = false } = {}) {
   const employee = info.employee;
   const instance = await S.startInstance({ flowCode: type, businessType: type, businessId: row[registry[type].id],
     subjectStaffId: info.subject_staff_id, storeId: info.store_id, distributorId: info.distributor_id,
-    initialNodeIndex: historical ? legacyIndex(type, row) : 0,
+    initialNodeIndex: historical ? legacyIndex(type, row) : 0, historical,
     title: `${row[registry[type].no] || row[registry[type].id]}`, summary: row.reason || row.remark || '',
     payload: { managedBusiness: true, businessNo: row[registry[type].no] || '', manualPath: registry[type].manual || null,
       ...(type === 'sale_resource_reward' ? { resource_type: row.resource_type, sn_code: row.sn_code,

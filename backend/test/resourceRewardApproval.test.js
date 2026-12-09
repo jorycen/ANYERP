@@ -106,10 +106,10 @@ test('截图提交不可省略，缺少凭证时不创建审批或收益', async
   await assert.rejects(require('../src/modules/inventory/resourceRights').submitSaleResourceTask(ctx), error => error.status === 400 && /证明图片/.test(error.message));
 });
 
-test('历史待提交报号必须手填金额，提交后冻结手填值', async t => {
+test('原开单人可补传他人提交后被退回的报号凭证，额度按重提值冻结', async t => {
   const { tx } = fixture(t, [node('or', [2])]);
-  const task = { change_id: 'OLD', resource_type: 'SALES_REPORT', change_reason: 'SALE_RESOURCE_TASK', approval_status: 'pending_submit',
-    related_sale_order_id: 'ORDER', applicant_staff_id: 1, sn_id: 'SN', async reload() {}, async update(values) { Object.assign(this, values); } };
+  const task = { change_id: 'OLD', resource_type: 'SALES_REPORT', change_reason: 'SALE_RESOURCE_TASK', approval_status: 'rejected',
+    related_sale_order_id: 'ORDER', applicant_staff_id: 4, sn_id: 'SN', async reload() {}, async update(values) { Object.assign(this, values); } };
   t.mock.method(M.ResourceRightChangeOrder, 'findByPk', async () => task);
   t.mock.method(M.Order, 'findByPk', async () => ({ order_id: 'ORDER', store_id: 'STORE', create_staff_id: 1, order_status: '已归档' }));
   t.mock.method(M.OrderItem, 'findOne', async () => ({ item_id: 7, sn_id: 'SN' }));
@@ -119,12 +119,16 @@ test('历史待提交报号必须手填金额，提交后冻结手填值', async
     state: { user: { staffId: 1, roles: ['clerk'], accessibleStoreIds: ['STORE'] } },
     throw(status, message) { throw Object.assign(new Error(message), { status }); } };
   const { submitSaleResourceTask } = require('../src/modules/inventory/resourceRights');
+  ctx.state.user.accessibleStoreIds = ['OTHER_STORE'];
+  await assert.rejects(submitSaleResourceTask(ctx), { status: 403 });
+  ctx.state.user.accessibleStoreIds = ['STORE'];
   await assert.rejects(submitSaleResourceTask(ctx), { status: 400 });
-  assert.equal(task.approval_status, 'pending_submit');
+  assert.equal(task.approval_status, 'rejected');
   ctx.request.body.rewardAmount = '120.50';
   await submitSaleResourceTask(ctx);
   assert.equal(JSON.parse(task.reward_snapshot_json).amount, 120.5);
   assert.equal(task.change_amount, 120.5);
+  assert.equal(task.applicant_staff_id, 1);
   ctx.request.body.rewardAmount = '160';
   await assert.rejects(submitSaleResourceTask(ctx), { status: 409 });
   assert.equal(task.change_amount, 120.5);

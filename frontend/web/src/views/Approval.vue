@@ -806,6 +806,7 @@ function businessTypeText(value) {
     gift_receipt: '获赠入库审批',
     sale_share: '销售晒单审核',
     sale_resource_reward: '教育补贴及销量报号审批',
+    store_demand: '门店需求提报',
     purchase_request: '采购申请审批',
     product_application: '新建商品审批',
     inventory_transfer: '库存调拨审批',
@@ -896,7 +897,8 @@ function taskTaxStatus(row) {
   if (value.includes('未税') || value.includes('收据') || value.includes('普票')) return '未税'
   return '待补充'
 }
-const detailFieldLabels = { recipient_display: '\u6536\u6b3e\u4fe1\u606f',
+const detailFieldLabels = {
+  demand_type: '需求类型', quantity: '需求数量', expected_date: '期望到货日期', recipient_display: '\u6536\u6b3e\u4fe1\u606f',
   resource_name: '套回资源',
   sales_order_no: '销售订单号', sale_price: '销售价格', original_pickup_price: '原实际提货价', original_pickup_price_display: '原实际提货价', pickup_price_at_sale_display: '销售时政策提货价', settlement_price_at_sale_display: '销售时结算基准价（快照）', settlement_price_at_sale: '销售时结算基准价（快照）', po_policy_at_sale: 'PO政策', so_policy_at_sale: 'SO政策', other_policy_at_sale: '其他政策', policy_remark: '备注', policy_name: '当前政策', policy_content: '政策内容', sn: 'SN',
   application_no: '申请单号', application_id: '申请ID', request_no: '采购申请单号', request_id: '采购申请ID',
@@ -933,7 +935,7 @@ const detailArrayColumnLabels = {
 Object.assign(detailArrayColumnLabels, { target_type: '\u5f52\u5c5e\u7c7b\u578b', target_name: '\u5f52\u5c5e\u5bf9\u8c61', url: '\u9644\u4ef6' })
 Object.assign(detailArrayColumnLabels,{expenseType:'报销类型',remark:'明细说明',attributionSummary:'明细归属'})
 const detailAllowedKeys = new Set([
-  'resource_name',
+  'resource_name', 'demand_type', 'quantity', 'expected_date',
   'sales_order_no', 'sale_price', 'original_pickup_price', 'original_pickup_price_display', 'pickup_price_at_sale_display', 'settlement_price_at_sale_display', 'settlement_price_at_sale', 'po_policy_at_sale', 'so_policy_at_sale', 'other_policy_at_sale', 'policy_remark', 'policy_name', 'policy_content', 'sn',
   'application_no', 'request_no', 'expense_no', 'return_no', 'change_order_no', 'adjustment_no', 'order_no', 'settlement_no',
   'create_time', 'submit_time', 'applicant_name', 'submitter_name', 'submit_user', 'apply_user', 'applicant_store_name', 'store_name',
