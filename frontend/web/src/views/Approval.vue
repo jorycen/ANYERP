@@ -96,6 +96,15 @@
             <el-form-item label="审批主题"><el-input v-model="handledFilters.title" clearable placeholder="主题关键词" @keyup.enter="searchHandled" /></el-form-item>
             <el-form-item label="业务类型"><el-select v-model="handledFilters.businessType" filterable clearable placeholder="全部类型" style="width:210px"><el-option v-for="item in handledBusinessTypes" :key="item.value" :value="item.value" :label="item.label" /></el-select></el-form-item>
             <el-form-item label="申请编号"><el-input v-model="handledFilters.instanceNo" clearable placeholder="申请编号关键词" @keyup.enter="searchHandled" /></el-form-item>
+            <el-form-item label="金额"><el-input v-model.trim="handledFilters.amount" inputmode="decimal" clearable maxlength="14" placeholder="输入准确金额" style="width:150px" @keyup.enter="searchHandled" /></el-form-item>
+            <el-form-item label="流程提交人">
+              <el-select v-model="handledFilters.applicantStaffId" filterable clearable placeholder="全部提交人" style="width:170px">
+                <el-option v-for="item in handledApplicantOptions" :key="item.id" :value="item.id" :label="item.name">
+                  <span>{{ item.name }}</span>
+                  <span style="float:right;color:var(--el-text-color-secondary)">{{ item.id }}</span>
+                </el-option>
+              </el-select>
+            </el-form-item>
             <el-form-item label="时间"><el-select v-model="handledFilters.dateType" style="width:145px"><el-option label="我的审批时间" value="reviewed" /><el-option label="提交时间" value="submitted" /></el-select><el-date-picker v-model="handledDateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" style="width:250px;margin-left:8px" /></el-form-item>
             <el-form-item label="PN"><el-input v-model="handledFilters.pn" clearable maxlength="128" placeholder="PN关键词" @keyup.enter="searchHandled" /></el-form-item>
             <el-form-item label="SN"><el-input v-model="handledFilters.sn" clearable maxlength="128" placeholder="SN关键词" @keyup.enter="searchHandled" /></el-form-item>
@@ -461,17 +470,19 @@ function resetInstanceFilters() {
   instanceDateRange.value = []
   searchInstances()
 }
-const handledFilters = reactive({ title:'', businessType:'', instanceNo:'', dateType:'reviewed', pn:'', sn:'', reviewStatus:'', status:'' })
+const defaultHandledFilters = { title:'', businessType:'', instanceNo:'', amount:'', applicantStaffId:'', dateType:'reviewed', pn:'', sn:'', reviewStatus:'', status:'' }
+const handledFilters = reactive({ ...defaultHandledFilters })
 const handledDateRange = ref([])
 const appliedHandledFilters = ref({})
 const handledBusinessTypes = ref([])
+const handledApplicantOptions = ref([])
 function searchHandled() {
   appliedHandledFilters.value = { ...handledFilters, startDate:handledDateRange.value?.[0] || '', endDate:handledDateRange.value?.[1] || '' }
   handledPage.value = 1
   loadHandledInstances()
 }
 function resetHandledFilters() {
-  Object.assign(handledFilters,{title:'',businessType:'',instanceNo:'',dateType:'reviewed',pn:'',sn:'',reviewStatus:'',status:''})
+  Object.assign(handledFilters, defaultHandledFilters)
   handledDateRange.value = []
   searchHandled()
 }
@@ -722,6 +733,7 @@ async function loadHandledInstances() {
     const payload = response?.data || {}
     handledInstances.value = payload.list || []
     handledBusinessTypes.value = (payload.businessTypes || []).map(value => ({value,label:businessTypeText(value)}))
+    handledApplicantOptions.value = payload.applicantOptions || []
     handledTotal.value = Number(payload.total || 0)
   } catch (error) {
     if (requestId !== handledRequestId) return

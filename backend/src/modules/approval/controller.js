@@ -392,6 +392,18 @@ async function listInstances(ctx) {
     where.instance_id = taskRows.length ? [...new Set(taskRows.map(row => String(row.instance_id)))] : '';
   }
   if (ctx.query.status) where.status = ctx.query.status;
+  if (scope === 'handled') {
+    try {
+      const models = require('../../models');
+      const amount = handledFilters.amountFilter(models, require('./businessRuntime').registry, ctx.query.amount);
+      if (amount) where[Op.and] = [...(where[Op.and] || []), amount];
+      if (ctx.query.applicantStaffId) {
+        const staffId = String(ctx.query.applicantStaffId);
+        if (!/^[1-9]\d{0,19}$/.test(staffId)) ctx.throw(400, '流程提交人无效');
+        where.applicant_staff_id = staffId;
+      }
+    } catch (error) { ctx.throw(400, error.message); }
+  }
   const paginated = ctx.query.page !== undefined || ctx.query.pageSize !== undefined;
   const page = Math.max(1, Number(ctx.query.page) || 1);
   const pageSize = Math.min(100, Math.max(1, Number(ctx.query.pageSize) || Number(ctx.query.limit) || 20));
@@ -403,24 +415,28 @@ async function listInstances(ctx) {
   const result = paginated
     ? await ApprovalFlowInstance.findAndCountAll(queryOptions)
     : { rows: await ApprovalFlowInstance.findAll(queryOptions) };
-  const businessTypes = scope === 'handled' ? (await ApprovalFlowInstance.findAll({
-    attributes: ['business_type'],
+  const handledOptions = scope === 'handled' && paginated ? await ApprovalFlowInstance.findAll({
+    attributes: ['business_type', 'applicant_staff_id'],
     include: [{ model: ApprovalTask, as: 'Tasks', attributes: [], required: true,
       where: { assignee_staff_id: ctx.state.user.staffId, status: { [Op.in]: ['approved','rejected'] } } }],
-    group: ['ApprovalFlowInstance.business_type'], raw: true
-  })).map(row => row.business_type) : scope === 'mine' ? (await ApprovalFlowInstance.findAll({
+    group: ['ApprovalFlowInstance.business_type', 'ApprovalFlowInstance.applicant_staff_id'], raw: true
+  }) : [];
+  const businessTypes = scope === 'handled' ? [...new Set(handledOptions.map(row => row.business_type))] : scope === 'mine' ? (await ApprovalFlowInstance.findAll({
     attributes: ['business_type'],
     where: instanceAccessWhere(ctx.state.user, 'mine'),
     group: ['business_type'], raw: true
   })).map(row => row.business_type) : [];
   const rows = result.rows;
   await enrichInstanceProgress(rows);
-  const applicantIds = [...new Set(rows.map(row => row.applicant_staff_id).filter(Boolean))];
+  const optionIds = [...new Set(handledOptions.map(row => row.applicant_staff_id).filter(Boolean).map(String))];
+  const applicantIds = [...new Set([...optionIds, ...rows.map(row => row.applicant_staff_id).filter(Boolean).map(String)])];
   const applicants = applicantIds.length ? await Staff.findAll({
     where: { staff_id: { [Op.in]: applicantIds } },
     attributes: ['staff_id', 'name']
   }) : [];
   const applicantNames = new Map(applicants.map(row => [String(row.staff_id), row.name]));
+  const applicantOptions = optionIds.map(id => ({ id, name: applicantNames.get(id) || `员工 ${id}` }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.id.localeCompare(b.id));
   const lastHandled = new Map();
   for (const task of handledTasks) {
     const key = String(task.instance_id);
@@ -440,7 +456,7 @@ async function listInstances(ctx) {
     return data;
   });
   ctx.body = paginated
-    ? { list, total: result.count, page, pageSize, totalPages: Math.ceil(result.count / pageSize), ...(['handled', 'mine'].includes(scope) ? { businessTypes } : {}) }
+    ? { list, total: result.count, page, pageSize, totalPages: Math.ceil(result.count / pageSize), ...(['handled', 'mine'].includes(scope) ? { businessTypes } : {}), ...(scope === 'handled' ? { applicantOptions } : {}) }
     : list;
 }
 
