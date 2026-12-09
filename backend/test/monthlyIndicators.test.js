@@ -180,23 +180,25 @@ test('product indicators use selected amounts and leave unallocated product prof
   assert.equal(indicatorActual({ ...actual, unallocatedProfit: true }, 'profit', ['P']), null);
 });
 
-test('proof uses the direct supervisor and an authenticated attachment endpoint', async t => {
+test('proof follows configured approvers and uses an authenticated attachment endpoint', async t => {
   const tx = { LOCK: { UPDATE: 'UPDATE', SHARE: 'SHARE' } };
   t.mock.method(M.sequelize, 'transaction', async callback => callback(tx));
   t.mock.method(M.MonthlyIndicatorAssignment, 'findByPk', async () => ({ assignment_id: 'E', indicator_id: 'I', staff_id: 3 }));
-  const indicator = { name: 'Inspection', month_key: monthKey, metric: 'management', status: 1 };
+  const indicator = { name: 'Inspection', month_key: monthKey, metric: 'management', status: 1, store_id: 'S' };
   t.mock.method(M.MonthlyIndicator, 'findByPk', async () => indicator);
-  t.mock.method(M.Staff, 'findByPk', async id => ({ staff_id: id, supervisor_staff_id: 2, distributor_id: 'D', status: 1 }));
+  t.mock.method(M.Staff, 'findByPk', async id => ({ staff_id: id, supervisor_staff_id: 9, distributor_id: 'D', status: 1 }));
   const approval = require('../src/modules/approval/service');
   let started = 0;
   t.mock.method(approval, 'startInstance', async (input, actor, transaction) => {
     assert.equal(input.subjectStaffId, 3);
+    assert.equal(input.storeId, 'S');
     assert.equal(actor.staffId, 3);
     assert.equal(transaction, tx);
     started++;
     return { instance_id: 'A1' };
   });
   t.mock.method(M.ApprovalTask, 'findAll', async () => [{ assignee_staff_id: 2 }]);
+  t.mock.method(M.ApprovalTask, 'findOne', async () => null);
   let stored;
   t.mock.method(M.MonthlyIndicatorEvidence, 'create', async row => { stored = row; });
   t.mock.method(M.MonthlyIndicatorEvidence, 'findByPk', async id => !id || stored?.evidence_id === id ? stored : null);
