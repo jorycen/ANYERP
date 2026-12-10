@@ -49,6 +49,7 @@
           <el-input v-model="educationPolicyQuery.pn" placeholder="按商品编号/PN筛选" clearable style="width:210px" @keyup.enter="loadEducationPolicies" />
           <el-button type="primary" @click="loadEducationPolicies">查询/刷新</el-button>
           <el-button type="success" @click="openEducationImport">上传教育优惠表</el-button>
+          <ResourcePolicyExport section="resource-rights/education-policy" :params="educationPolicyQuery" file-name="教育优惠政策" />
         </div>
         <el-table :data="educationPolicies" border stripe v-loading="educationPolicyLoading">
           <el-table-column prop="pn" label="商品编号/PN" min-width="150" />
@@ -69,6 +70,7 @@
           <el-input v-model="nbPolicyQuery.pn" placeholder="PN" clearable style="width:180px" @keyup.enter="loadNbPolicies" />
           <el-button @click="loadNbPolicies">查询</el-button>
           <el-button type="primary" @click="openNbPolicyImport">上传产品政策表</el-button>
+          <ResourcePolicyExport section="resource-rights/nb-policy" :params="nbPolicyQuery" file-name="产品运作政策" />
         </div>
         <el-table :data="nbPolicies" border stripe v-loading="nbPolicyLoading">
           <el-table-column prop="pn" label="PN" min-width="140" />
@@ -101,6 +103,7 @@
             <el-option label="待财务审批" value="pending_finance" /><el-option label="已通过" value="approved" /><el-option label="已拒绝" value="rejected" />
           </el-select>
           <el-button type="primary" @click="loadChanges">查询</el-button>
+          <ResourcePolicyExport section="resource-rights/changes" :params="changeQuery" file-name="权益变更记录" />
         </div>
         <el-table :data="changes" border stripe v-loading="loading">
           <el-table-column prop="change_order_no" label="变更单号" min-width="190" />
@@ -128,6 +131,7 @@
         <ResourceRewardRules v-if="tab === 'reward-rules'" />
       </el-tab-pane>
       <el-tab-pane label="商品资源成本定义" name="costs">
+        <ResourcePolicyExport section="resource-rights/cost-configs" file-name="商品资源成本定义" />
         <div class="filter-bar">
           <el-select v-model="costForm.productId" filterable remote reserve-keyword placeholder="搜索商品" :remote-method="searchProducts" :loading="productLoading" style="width:300px">
             <el-option v-for="item in products" :key="item.product_id" :label="`${item.name} (${item.pn || ''})`" :value="item.product_id" />
@@ -180,6 +184,7 @@
             <el-option v-for="item in resourceOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
           <el-button type="primary" @click="loadLedger">查询</el-button>
+          <ResourcePolicyExport section="resource-rights/cost-adjustments" :params="ledgerQuery" file-name="产品资源成本流水" />
         </div>
         <el-table :data="ledger" border stripe>
           <el-table-column prop="sn_code" label="SN" min-width="170" />
@@ -367,6 +372,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import api from '../api'
+import ResourcePolicyExport from './ResourcePolicyExport.vue'
 import { hasRole } from '../utils/user'
 import SalesCashRebateManagement from './SalesCashRebateManagement.vue'
 import ResourceRewardRules from './ResourceRewardRules.vue'
@@ -455,33 +461,8 @@ async function loadCosts(){ try{ const res=await api.getProductResourceCostConfi
 async function loadEducationPolicies(){
   educationPolicyLoading.value=true
   try{
-    const res=await api.getProductResourceCostConfigs({})
-    const configs=Array.isArray(res.data)?res.data:[]
-    const pn=String(educationPolicyQuery.pn||'').trim().toLowerCase()
-    educationPolicies.value=configs.flatMap(config=>{
-      if(config.resource_type!=='EDU_SUBSIDY'||Number(config.status)===0)return []
-      let rule={}
-      try{rule=typeof config.rule_config_json==='string'?JSON.parse(config.rule_config_json||'{}'):(config.rule_config_json||{})}catch(e){}
-      const entries=Array.isArray(rule.educationPolicies)?rule.educationPolicies:[]
-      const product=config.Product||{}
-      const base={pn:product.product_code||config.product_id,productName:product.name||'-',update_time:config.update_time}
-      const rows=entries.length?entries.map(item=>({
-        ...base,
-        studentDiscount:item.studentDiscount,
-        resourceRecalculationAmount:item.resourceRecalculationAmount,
-        promotionStart:item.promotionStart,
-        promotionEnd:item.promotionEnd,
-        sourceSheet:item.sourceSheet||'-'
-      })): [{
-        ...base,
-        studentDiscount:(String(config.remark||'').match(/主表优惠\s*¥?([\d.]+)/)||[])[1]||0,
-        resourceRecalculationAmount:config.cost_amount,
-        promotionStart:config.effective_start,
-        promotionEnd:config.effective_end,
-        sourceSheet:'-'
-      }]
-      return rows
-    }).filter(row=>!pn||String(row.pn||'').toLowerCase().includes(pn)||String(row.productName||'').toLowerCase().includes(pn))
+    const res = await api.getInventoryEducationPolicies(educationPolicyQuery)
+    educationPolicies.value = Array.isArray(res.data) ? res.data : []
   }catch(e){ElMessage.error(e.response?.data?.message||'加载教育优惠政策失败')}
   finally{educationPolicyLoading.value=false}
 }

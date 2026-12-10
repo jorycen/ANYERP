@@ -9,6 +9,7 @@
     <div class="actions">
       <el-button v-if="canEdit" @click="add">新增规则</el-button>
       <el-button @click="load">刷新</el-button>
+      <ResourcePolicyExport section="resource-rights/reward-rules" :params="{ resourceType }" file-name="权益奖励规则" />
       <el-button v-if="canEdit" type="primary" :disabled="!ready" :loading="saving" @click="save">保存规则</el-button>
     </div>
     <el-table :data="rules" border empty-text="暂无奖励规则">
@@ -40,6 +41,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '../api'
+import ResourcePolicyExport from './ResourcePolicyExport.vue'
 import { hasRole } from '../utils/user'
 const canEdit = hasRole(['boss', 'admin'])
 const resourceType = ref('SALES_REPORT')

@@ -1179,6 +1179,27 @@ async function listCostConfigs(ctx) {
   ctx.body = rows;
 }
 
+async function listEducationPolicies(ctx) {
+  await listCostConfigs(ctx);
+  const keyword = String(ctx.query.pn || '').trim().toLowerCase();
+  ctx.body = ctx.body.flatMap(config => {
+    if (config.resource_type !== 'EDU_SUBSIDY' || Number(config.status) === 0) return [];
+    const pn = config.Product?.product_code || config.product_id;
+    const productName = config.Product?.name || '-';
+    if (keyword && ![pn, productName].some(value => String(value || '').toLowerCase().includes(keyword))) return [];
+    const policies = parseJsonObject(config.rule_config_json).educationPolicies;
+    const entries = Array.isArray(policies) && policies.length ? policies : [{
+      studentDiscount: (String(config.remark || '').match(/主表优惠\s*¥?([\d.]+)/) || [])[1] || 0,
+      resourceRecalculationAmount: config.cost_amount,
+      promotionStart: config.effective_start,
+      promotionEnd: config.effective_end
+    }];
+    return entries.map(entry => ({ pn, productName, update_time: config.update_time,
+      studentDiscount: Number(entry.studentDiscount), resourceRecalculationAmount: Number(entry.resourceRecalculationAmount),
+      promotionStart: entry.promotionStart, promotionEnd: entry.promotionEnd, sourceSheet: entry.sourceSheet || '-' }));
+  });
+}
+
 async function listCostAdjustments(ctx) {
   requireAnyRole(ctx, ['boss', 'admin', 'finance', 'manager']);
   const { snCode, productId, resourceType, page = 1, pageSize = 20 } = ctx.query;
@@ -3272,6 +3293,7 @@ async function releaseSaleRights(order, items, transaction) {
 }
 
 module.exports = {
+  listEducationPolicies,
   LEGACY_RESOURCE_TYPES, buildSalesResourceSummary, summariesForSns,
   listRights, exportRights, snRights, saveSnRights, batchAdjustRights, importBatchRights, importEducationPolicies, supplementEducationResource, batchRefreshRights, reverseSaleUseResource, submitClaim, reviewClaim, listChanges, listCostConfigs, listCostAdjustments, saveCostConfig,
   listResourceCategories, saveResourceCategory, deleteResourceCategory,
