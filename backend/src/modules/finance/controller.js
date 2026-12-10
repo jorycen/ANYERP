@@ -506,7 +506,9 @@ async function submitExpenseLocked(ctx, transaction) {
   const record = await Expense.findByPk(id, {transaction,lock:transaction.LOCK.UPDATE});
   if (!record || record.is_deleted) ctx.throw(404, '支出记录不存在');
   if (!canAccessDistributor(user,record.distributor_id)) ctx.throw(403,'无权提交该经销商费用');
-  if (record.status === 'draft') {
+  const resubmitting = record.source_type === 'expense' && record.status === 'rejected';
+  if (resubmitting && !canManageRejectedExpense(user, record)) ctx.throw(403, '无权重新提交该报销单');
+  if (record.status === 'draft' || resubmitting) {
     if (!canManageExpenseDraft(user, record)) ctx.throw(403, '只有费用单创建人、店长或管理员可以提交');
     {
       await assertPeriodOpen(record.distributor_id, record.accounting_month || resolveExpenseAccountingMonth(null, record.expense_date), transaction);
@@ -906,9 +908,11 @@ async function createExpense(ctx) {
   if (expenseId) {
     existingRecord = await Expense.findOne({ where: { expense_id: expenseId, is_deleted: 0 } });
     if (!existingRecord) ctx.throw(404, '费用单不存在');
-    if (!['draft', 'withdrawn'].includes(existingRecord.status) || (existingRecord.status === 'withdrawn' && !isDraft)) {
-      ctx.throw(400, '只有草稿或已撤回的费用单可以编辑');
+    const rejected = existingRecord.status === 'rejected' && existingRecord.source_type === 'expense';
+    if (existingRecord.status !== 'draft' && !(isDraft && (existingRecord.status === 'withdrawn' || rejected))) {
+      ctx.throw(400, '只有草稿、已撤回或已驳回的报销单可以编辑');
     }
+    if (rejected && !canManageRejectedExpense(user, existingRecord)) ctx.throw(403, '无权编辑该报销单');
     if (!canManageExpenseDraft(user, existingRecord)) ctx.throw(403, '只有费用单创建人、店长或管理员可以编辑');
     if (existingRecord.status !== 'withdrawn' && String(existingRecord.store_id || '') !== String(targetStoreId || '')) {
       ctx.throw(400, '费用单草稿不可更换门店');
@@ -953,7 +957,13 @@ async function createExpense(ctx) {
   const currentExpenseId = existingRecord?.expense_id || expenseId || generateUUID();
   let record;
   await sequelize.transaction(async transaction => {
-    if(existingRecord){await existingRecord.reload({transaction,lock:transaction.LOCK.UPDATE});if(!['draft','withdrawn'].includes(existingRecord.status))ctx.throw(409,'费用状态已变化，请刷新后重试');}
+    if (existingRecord) {
+      const originalStatus = existingRecord.status;
+      await existingRecord.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      if (existingRecord.is_deleted || existingRecord.status !== originalStatus) {
+        ctx.throw(409, '费用状态已变化，请刷新后重试');
+      }
+    }
     await assertPeriodOpen(store.distributor_id, resolvedAccountingMonth, transaction);
     await expenseApplication.validateTargets(attribution, resolvedAccountingMonth, transaction);
     if (paymentMethod === 'PROFIT_DEDUCTION') recipient = await require('./expenseProfitDeduction').normalize(ctx.request.body.profitDeduction, {amount: normalizedAmount,store,user,transaction,draft:isDraft});
@@ -984,7 +994,7 @@ async function createExpense(ctx) {
       invoice_no: hasInvoice ? String(invoiceNo || '').trim() : '',
       expense_date: expenseDate || new Date(),
       attachment_urls: JSON.stringify(files),
-      status: isDraft ? 'draft' : 'pending_approval',
+      status: isDraft ? (existingRecord?.status === 'rejected' ? 'rejected' : 'draft') : 'pending_approval',
       applicant_staff_id: existingRecord?.applicant_staff_id || user.staffId || user.id || null,
       applicant_name: existingRecord?.applicant_name || user.name || user.phone || '',
       source_type: 'expense',
@@ -1017,8 +1027,8 @@ async function createExpense(ctx) {
     code: 0,
     expenseId: currentExpenseId,
     expenseNo,
-    status: isDraft ? 'draft' : 'pending_approval',
-    message: isDraft ? '费用单草稿已保存' : '报销单已提交审批'
+    status: record.status,
+    message: record.status === 'rejected' ? '报销单修改已保存' : (isDraft ? '费用单草稿已保存' : '报销单已提交审批')
   };
 }
 
@@ -1074,6 +1084,13 @@ function canManageExpenseDraft(user, record) {
   return privileged
     || String(user?.staffId || user?.id || '') === String(record.applicant_staff_id || '')
     || String(user?.name || '') === String(record.applicant_name || record.create_user || '');
+}
+
+function canManageRejectedExpense(user, record) {
+  return record.status === 'rejected' && record.source_type === 'expense'
+    && canAccessDistributor(user, record.distributor_id)
+    && (user.accessibleStoreIds || []).some(id => id === '*' || String(id) === String(record.store_id))
+    && canManageExpenseDraft(user, record);
 }
 
 async function saveExpenseDraft(ctx) {
@@ -1192,7 +1209,9 @@ async function getExpenseList(ctx) {
     row.setDataValue('distributor_name',dealers.find(d=>String(d.distributor_id)===String(row.distributor_id))?.name||'归属待核对');
     row.setDataValue('profit_deduction', require('./expenseProfitDeduction').display(row));
     row.setDataValue('expense_items', require('./expenseItems').display(row));
-    row.setDataValue('can_submit',(row.status==='draft'&&canManageExpenseDraft(user,row))||row.status==='pending');
+    const canManageRejected = canManageRejectedExpense(user, row);
+    row.setDataValue('can_manage_rejected', canManageRejected);
+    row.setDataValue('can_submit', canManageRejected || (row.status === 'draft' && canManageExpenseDraft(user, row)) || row.status === 'pending');
     const userId = user.staffId || user.id;
     const isApplicant = Number(row.applicant_staff_id) === Number(userId)
       || (!row.applicant_staff_id && [row.applicant_name, row.create_user].includes(user.name || user.phone));
@@ -1610,15 +1629,36 @@ async function reviewExpense(ctx) {
 
 async function cancelExpense(ctx) {
   const user = ctx.state.user;
-  const { reason = '报销申请已撤销' } = ctx.request.body || {};
+  const reason = String(ctx.request.body?.reason || '').trim();
   const staffId = user.staffId || user.id;
 
-  await sequelize.transaction(async transaction => {
+  const voided = await sequelize.transaction(async transaction => {
     const record = await Expense.findByPk(ctx.params.id, {
       transaction,
       lock: transaction.LOCK.UPDATE
     });
     if (!record || record.is_deleted) ctx.throw(404, '报销单不存在');
+    if (ctx.request.body?.expectedStatus === 'rejected'
+      && (record.status !== 'rejected' || record.source_type !== 'expense')) {
+      ctx.throw(409, '报销单状态已变化，请刷新后重试');
+    }
+    if (record.status === 'rejected' && record.source_type === 'expense') {
+      if (!canManageRejectedExpense(user, record)) ctx.throw(403, '无权作废该报销单');
+      if (!reason || reason.length > 512) ctx.throw(400, '请填写作废原因，最多512字');
+      await assertPeriodOpen(record.distributor_id, record.accounting_month || resolveExpenseAccountingMonth(null, record.expense_date), transaction);
+      const previousReview = {
+        comment: record.review_comment,
+        staffId: record.review_staff_id,
+        time: record.review_time
+      };
+      await cancelExpenseRecord(record, user, transaction, reason);
+      await closeExpenseApproval(record, user, transaction, reason, 'cancelled');
+      await recordBusinessAction({
+        businessType: 'expense', businessId: record.expense_id, businessNo: record.expense_no,
+        action: 'void_rejected', user, comment: reason, detail: { previousReview }, transaction
+      });
+      return true;
+    }
     const isApplicant = Number(record.applicant_staff_id) === Number(staffId)
       || (!record.applicant_staff_id && [record.applicant_name, record.create_user].includes(user.name || user.phone));
     if (!isApplicant) ctx.throw(403, '只有申请人可以撤销该报销');
@@ -1630,7 +1670,7 @@ async function cancelExpense(ctx) {
     await closeExpenseApproval(record, user, transaction, comment, 'cancelled');
   });
 
-  ctx.body = { code: 0, expenseId: ctx.params.id, status: 'cancelled', message: '报销申请已撤销' };
+  ctx.body = { code: 0, expenseId: ctx.params.id, status: 'cancelled', message: voided ? '报销单已作废' : '报销申请已撤销' };
 }
 
 async function withdrawExpense(ctx) {

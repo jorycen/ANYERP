@@ -456,8 +456,9 @@
             <el-table-column v-if="expenseView !== 'reimbursement-query'" label="操作" width="380">
               <template #default="{ row }">
                 <el-button v-if="row.status === 'draft'" link type="primary" @click="handleEditExpense(row)">编辑</el-button>
-                <el-button v-if="row.can_edit_withdrawn" link type="primary" @click="handleEditExpense(row)">编辑</el-button>
-                <el-button v-if="row.status === 'draft'" link type="success" @click="handleSubmitExpenseDraft(row)">提交</el-button>
+                <el-button v-if="row.can_edit_withdrawn || row.can_manage_rejected" link type="primary" @click="handleEditExpense(row)">编辑</el-button>
+                <el-button v-if="row.status === 'draft' || row.can_manage_rejected" link type="success" @click="handleSubmitExpenseDraft(row)">提交</el-button>
+                <el-button v-if="row.can_manage_rejected" link type="danger" @click="handleVoidRejectedExpense(row)">作废</el-button>
                 <el-button v-if="row.status === 'draft'" link type="danger" @click="handleDeleteExpenseDraft(row)">删除</el-button>
                 <el-button v-if="row.can_cancel_profit_deduction" link type="danger" @click="handleCancelProfitDeduction(row)">撤销毛利抵扣</el-button>
                 <el-button v-if="row.can_withdraw" link type="warning" @click="handleWithdrawExpense(row)">撤回</el-button>
@@ -472,7 +473,7 @@
                 <span v-else-if="row.status === 'processing'" style="color: #e6a23c; font-size: 12px;">
                   {{ row.payable_id ? '待付款（付款管理）' : '支付中 · ' + (row.submit_user || '-') }}
                 </span>
-                <span v-else-if="['paid', 'approved', 'cancelled', 'rejected'].includes(row.status)" style="color: #67c23a; font-size: 12px;">已完成</span>
+                <span v-else-if="['paid', 'approved'].includes(row.status)" style="color: #67c23a; font-size: 12px;">已完成</span>
               </template>
             </el-table-column>
           </el-table>
@@ -1113,7 +1114,7 @@
     </el-dialog>
 
     <!-- 添加支出对话框-->
-    <el-dialog v-model="expenseDialogVisible" :title="expenseAttributionOnly ? '调整费用归属' : (expenseForm.status === 'withdrawn' ? '编辑并重新提交费用单' : (expenseForm.expenseId ? '编辑费用单草稿' : '新建费用单'))" width="min(760px, 94vw)" @close="handleDialogClose">
+    <el-dialog v-model="expenseDialogVisible" :title="expenseAttributionOnly ? '调整费用归属' : (['withdrawn', 'rejected'].includes(expenseForm.status) ? '编辑并重新提交费用单' : (expenseForm.expenseId ? '编辑费用单草稿' : '新建费用单'))" width="min(760px, 94vw)" @close="handleDialogClose">
       <el-form :model="expenseForm" label-width="100px">
         <div class="expense-form-pair">
         <el-form-item label="门店" required>
@@ -1246,8 +1247,8 @@
       </el-form>
       <template #footer>
         <el-button @click="expenseDialogVisible = false">取消</el-button>
-        <el-button v-if="!expenseAttributionOnly" type="info" @click="saveExpenseDraft">保存草稿</el-button>
-        <el-button type="primary" @click="handleExpenseSubmit" :loading="submitLoading">{{ expenseForm.status === 'withdrawn' ? '修改并重新提交' : '确定' }}</el-button>
+        <el-button v-if="!expenseAttributionOnly" type="info" @click="saveExpenseDraft" :loading="submitLoading">{{ expenseForm.status === 'rejected' ? '保存修改' : '保存草稿' }}</el-button>
+        <el-button type="primary" @click="handleExpenseSubmit" :loading="submitLoading">{{ ['withdrawn', 'rejected'].includes(expenseForm.status) ? '修改并重新提交' : '确定' }}</el-button>
       </template>
     </el-dialog>
 
@@ -2211,7 +2212,7 @@ const handleExportSubsidy = () => runListExport('subsidy', '国补应收单', ap
 const handleExportProductSettlement = () => runListExport('product-settlement', '产品端毛利', api.exportProductSettlementOrders, buildProductSettlementParams())
 const expenseViewParams = () => ({
   ...(expenseView.value ? { reimbursementOnly: '1' } : { expenseOnly: '1' }),
-  ...(expenseView.value === 'application' ? { scope: 'my', status: 'draft,withdrawn,pending,rejected' } : {}),
+  ...(expenseView.value === 'application' ? { scope: 'my', status: 'draft,withdrawn,pending,rejected,cancelled' } : {}),
   ...(expenseView.value === 'reimbursement-query' ? { keyword: '', status: '' } : {})
 })
 watch(expenseView, () => {
@@ -3043,6 +3044,33 @@ const handleSubmitExpenseDraft = async (row) => {
     }
   } catch (err) {
     if (err !== 'cancel') ElMessage.error(err.response?.data?.message || '提交失败')
+  }
+}
+
+const handleVoidRejectedExpense = async (row) => {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `作废报销单 ${row.expense_no} 后无法再次提交。请填写原因。`,
+      '作废报销单',
+      {
+        type: 'warning',
+        confirmButtonText: '确认作废',
+        cancelButtonText: '取消',
+        inputValidator: value => {
+          const reason = String(value || '').trim()
+          return (reason.length > 0 && reason.length <= 512) || '请填写作废原因，最多512字'
+        }
+      }
+    )
+    const res = await api.cancelExpense(row.expense_id, { reason: value.trim(), expectedStatus: 'rejected' })
+    if (res.code !== 0) {
+      ElMessage.error(res.message || '作废失败')
+      return
+    }
+    ElMessage.success(res.message || '报销单已作废')
+    await loadExpenseData()
+  } catch (err) {
+    if (err !== 'cancel' && err !== 'close') ElMessage.error(err.response?.data?.message || '作废失败')
   }
 }
 
@@ -4273,7 +4301,7 @@ const saveExpenseDraft = () => {
   request.then(res => {
     if (res.code === 0) {
       expenseForm.expenseId = res.data?.expenseId || expenseForm.expenseId
-      ElMessage.success(res.data?.message || '费用单草稿已保存')
+      ElMessage.success(res.message || res.data?.message || '费用单已保存')
       clearDraft(FINANCE_EXPENSE_DRAFT_KEY)
       expenseDialogVisible.value = false
       return loadExpenseData()
