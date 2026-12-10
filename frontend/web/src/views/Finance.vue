@@ -4584,7 +4584,7 @@ const restoreAccountTxnDraft = () => {
 
 
 
-.module-tabs :deep(.el-tabs__header) {
+.module-tabs > :deep(.el-tabs__header) {
   display: none;
 }
 
