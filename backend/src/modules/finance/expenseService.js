@@ -18,6 +18,7 @@ const {
 const { Op } = require('sequelize');
 const { generateUUID } = require('../../utils');
 const moment = require('moment');
+const expenseInvoice = require('./expenseInvoiceType');
 const { roundAmount, getAllocationSummary, refreshExpenseState } = require('./settlementAllocation');
 
 const EXPENSE_ATTRIBUTION_TYPES = new Set(['PERSONAL', 'STORE', 'PRODUCT_SIDE', 'COMPANY', 'REBATE']);
@@ -43,14 +44,6 @@ function parseJson(value, fallback = null) {
 
 function money(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
-}
-
-function expenseTaxStatus(invoiceType) {
-  const value = String(invoiceType || '').trim().toLowerCase();
-  if (!value) return 'UNKNOWN';
-  if (value.includes('未税') || value.includes('untaxed') || value.includes('收据') || value.includes('普票')) return 'UNTAXED';
-  if (value.includes('含税') || value.includes('专票') || value.includes('special') || value.includes('tax_included')) return 'TAX_INCLUDED';
-  return 'UNKNOWN';
 }
 
 function directExpensePaymentBalance(payable, allocation) {
@@ -84,7 +77,7 @@ async function createDirectExpensePayment(expense, operator, transaction) {
     source_no: expense.expense_no,
     region_id: expense.region_id || null,
     distributor_id: expense.distributor_id || null,
-    tax_status: expenseTaxStatus(expense.invoice_type),
+    tax_status: expenseInvoice.settlementCode(expense.invoice_type),
     other_payment_remark: '审批通过的报销及费用',
     total_amount: amount,
     paid_amount: 0,
@@ -277,6 +270,7 @@ async function applyExpenseApproval(instance, transaction, actor, action, commen
     return expense;
   }
 
+  expenseInvoice.requireType(expense.invoice_type);
   await require('./expenseAmortization').validateSavedSchedule(expense, transaction);
   if (expense.payment_method === 'PROFIT_DEDUCTION') {
     const deduction=require('./expenseProfitDeduction');

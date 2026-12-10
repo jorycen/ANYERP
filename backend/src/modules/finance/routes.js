@@ -103,6 +103,7 @@ router.post('/expense/items-preview', async ctx => {
 router.post('/expense/profit-deduction-preview', require('./expenseProfitDeduction').preview);
 router.get('/expense/:id', getExpenseDetail);
 router.put('/expense/:id/attribution', updateExpenseAttribution);
+router.put('/expense/:id/invoice-type', require('./controller').updateExpenseInvoiceType);
 router.put('/expense/:id/amortization', requireRole('finance'), require('./expenseAmortization').update);
 router.post('/expense/:id/review', reviewExpense);
 router.post('/expense/:id/cancel', cancelExpense);
@@ -182,6 +183,7 @@ router.post('/settlement/reject', rejectSettlement);
 router.post('/settlement/revoke', revokeSettlement);
 router.post('/settlement/void', voidSettlement);
 router.get('/settlement-payment/candidates', getPaymentCandidates);
+router.put('/settlement-payment/:id/invoice-type', require('./payableController').confirmPaymentInvoiceType);
 router.get('/settlement-payment/export', exportPaymentCandidates);
 router.post('/settlement-payment/import/validate', validatePaymentImport);
 router.post('/settlement-payment/import/commit', commitPaymentImport);

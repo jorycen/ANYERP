@@ -1,5 +1,6 @@
 <template>
   <div class="approval-page">
+    <ExpenseInvoiceDialog ref="invoiceDialog" />
     <el-card>
       <div v-if="activeTab === 'tasks'" class="batch-approval-toolbar"><span>已选 {{ selectedBatchTasks.length }} 条（全选仅限当前筛选列表，每批最多100条）</span><el-button type="success" :loading="batchApproving" :disabled="loading || !selectedBatchTasks.length" @click="approveAll">批量通过</el-button></div>
       <template #header>
@@ -40,6 +41,7 @@
                 </template>
                 <template v-else-if="row.isModuleApproval">
                   <el-button link type="primary" @click="openModule(row)">审批详情</el-button>
+                  <el-button v-if="['expense', 'purchase_expense'].includes(row.moduleType)" link type="warning" @click="editExpenseInvoice(row)">修改票种</el-button>
                   <el-button link @click="openOriginalFromRow(row)">原始单据</el-button>
                   <el-button link type="success" @click="row.moduleType === 'product_application' ? openModule(row) : reviewModule(row, 'approve')">{{ row.manualPath ? '前往确认' : '通过' }}</el-button>
                   <el-button v-if="!row.manualPath" link type="danger" @click="reviewModule(row, 'reject')">拒绝</el-button>
@@ -48,6 +50,7 @@
                   <el-button link type="primary" @click="openInstance(row.instance_id, row)">审批详情</el-button>
                   <el-button v-if="canViewOriginal(row.Instance)" link @click="openOriginalFromRow(row)">原始单据</el-button>
                   <el-button v-if="row.Instance?.business_type === 'expense'" link type="warning" @click="openAttributionEditor(row)">调整分月摊销</el-button>
+                  <el-button v-if="['expense', 'purchase_expense'].includes(row.Instance?.business_type)" link type="warning" @click="editExpenseInvoice(row)">修改票种</el-button>
                   <el-button link type="success" @click="review(row, 'approve')">通过</el-button>
                   <el-button link type="danger" @click="review(row, 'reject')">拒绝</el-button>
                 </template>
@@ -437,6 +440,7 @@ import ExpenseLineAttribution from '../components/ExpenseLineAttribution.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
+import ExpenseInvoiceDialog from '../components/ExpenseInvoiceDialog.vue'
 import PurchaseApprovalEditor from '../components/PurchaseApprovalEditor.vue'
 import ResourceRewardProof from '../components/ResourceRewardProof.vue'
 import { confirmNegativeProfitBearer } from '../utils/negativeProfitBearer'
@@ -1572,6 +1576,26 @@ async function reviewModule(row, action) {
     ElMessage.error(error.response?.data?.message || error.message || '审批处理失败')
   }
 }
+const invoiceDialog = ref(null)
+async function editExpenseInvoice(row) {
+  const id = row.Instance.business_id
+  try {
+    const result = await api.getExpenseDetail(id)
+    if (result.code !== 0) throw new Error(result.message || '读取报销票种失败')
+    invoiceDialog.value.open({
+      heading: '修改发票类型',
+      initialType: result.data?.invoice_type_choice,
+      onSave: async data => {
+        const response = await api.updateExpenseInvoiceType(id, data)
+        if (response.code === 0) await reload()
+        return response
+      }
+    })
+  } catch (error) {
+    ElMessage.error(error.response?.data?.message || error.message)
+  }
+}
+
 async function review(row, action) {
   let comment = ''
   if (action === 'reject') { const result = await ElMessageBox.prompt('请输入拒绝原因', '拒绝审批', { inputType: 'textarea' }).catch(() => null); if (!result) return; comment = result.value }

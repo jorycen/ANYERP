@@ -139,3 +139,26 @@ test('待付款列表、合计与导出使用同一关键词和经销商范围',
     assert.ok(headers.includes(header), header);
   }
 });
+
+test('财务确认历史待付款票种后解除付款限制，已付清结算不能更改', async t => {
+  const transaction = { LOCK: { UPDATE: 'UPDATE' } };
+  const row = {
+    settlement_id: 'S', settlement_no: 'ST001', settlement_type: 'reimbursement',
+    status: 'confirmed', payment_status: 'unpaid', tax_status: 'UNKNOWN', distributor_id: 'D',
+    async update(values) { Object.assign(this, values); }
+  };
+  t.mock.method(M.sequelize, 'transaction', run => run(transaction));
+  t.mock.method(M.Settlement, 'findByPk', async () => row);
+  const audit = t.mock.method(M.BusinessActionLog, 'create', async () => {});
+  const ctx = {
+    params: { id: row.settlement_id }, state: { user: { staffId: 32, accessibleDistributorIds: ['D'] } },
+    request: { body: { invoiceType: '无发票', reason: '已核对原凭证' } },
+    throw(status, message) { throw Object.assign(new Error(message), { status }); }
+  };
+  await C.confirmPaymentInvoiceType(ctx);
+  assert.equal(row.tax_status, 'NO_INVOICE');
+  assert.equal(JSON.parse(audit.mock.calls[0].arguments[0].detail_json).previousTaxStatus, 'UNKNOWN');
+  row.payment_status = 'paid';
+  row.tax_status = 'UNKNOWN';
+  await assert.rejects(C.confirmPaymentInvoiceType(ctx), { status: 409 });
+});

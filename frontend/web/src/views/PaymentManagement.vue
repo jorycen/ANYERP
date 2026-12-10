@@ -1,5 +1,6 @@
 <template>
   <div class="payment-management-page">
+    <ExpenseInvoiceDialog ref="invoiceDialog" />
     <component :is="embedded ? 'div' : 'el-card'" :class="{ 'embedded-payment-panel': embedded }">
       <template v-if="!embedded" #header>
         <span>付款管理</span>
@@ -48,6 +49,9 @@
             <el-option v-for="item in distributorOptions" :key="item.distributor_id" :label="item.name" :value="item.distributor_id" />
           </el-select>
           <el-select v-model="paymentCandidateTaxFilter" placeholder="税务属性" clearable style="width: 140px" @change="loadPaymentCandidates">
+            <el-option label="专票" value="SPECIAL_INVOICE" />
+            <el-option label="普票" value="ORDINARY_INVOICE" />
+            <el-option label="无发票" value="NO_INVOICE" />
             <el-option label="含税" value="TAX_INCLUDED" />
             <el-option label="未税" value="UNTAXED" />
           </el-select>
@@ -99,7 +103,7 @@
         </el-table-column>
         <el-table-column prop="tax_status" label="税务属性" width="100">
           <template #default="{ row }">
-            <el-tag :type="taxStatusTagType(row.tax_status)" size="small">{{ taxStatusText(row.tax_status) }}</el-tag>
+            <el-tag :type="taxStatusTagType(row.tax_status)" size="small">{{ row.requires_invoice_confirmation ? '票种待确认' : taxStatusText(row.tax_status) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="对方收款信息" min-width="230">
@@ -128,7 +132,8 @@
         <el-table-column prop="remark" label="结算备注" min-width="180" show-overflow-tooltip />
         <el-table-column label="操作" width="210" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="Number(row.remaining_amount) > 0" link type="primary" @click="openImmediatePayment(row)">立即付款</el-button>
+            <el-button v-if="row.requires_invoice_confirmation" link type="warning" @click="confirmInvoice(row)">确认票种</el-button>
+            <el-button v-else-if="Number(row.remaining_amount) > 0" link type="primary" @click="openImmediatePayment(row)">立即付款</el-button>
             <el-button v-if="row.fund_direction === 'refund'" link type="success" @click="openSupplierRefund(row)">确认退款到账</el-button>
           </template>
         </el-table-column>
@@ -258,6 +263,7 @@
           <el-table-column prop="payment_status_label" label="结算付款状态" width="125" />
           <el-table-column prop="attribution_store_names" label="归属门店" min-width="150" show-overflow-tooltip />
           <el-table-column prop="expense_types" label="报销类型" min-width="130" show-overflow-tooltip />
+          <el-table-column prop="invoice_type_label" label="发票类型" width="100" />
           <el-table-column prop="account_name" label="付款账户" min-width="150" show-overflow-tooltip />
           <el-table-column label="经销商" width="130">
             <template #default="{ row }">{{ distributorText(row) }}</template>
@@ -568,6 +574,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import api from '../api'
+import ExpenseInvoiceDialog from '../components/ExpenseInvoiceDialog.vue'
 import DocumentRemarkEditor from '../components/DocumentRemarkEditor.vue'
 
 const props = defineProps({
@@ -759,7 +766,7 @@ const formatSettlementAccountOption = (account) => {
 const formatAmount = (amount) => Number(amount || 0).toFixed(2)
 
 const distributorText = row => row?.distributor_name || distributorOptions.value.find(item => String(item.distributor_id) === String(row?.distributor_id))?.name || row?.distributor_id || '未知经销商'
-const taxStatusText = status => ({ TAX_INCLUDED: '含税', UNTAXED: '未税', MIXED: '含税+未税', UNKNOWN: '未知' }[String(status || '').toUpperCase()] || '未知')
+const taxStatusText = status => ({ SPECIAL_INVOICE: '专票', ORDINARY_INVOICE: '普票', NO_INVOICE: '无发票', TAX_INCLUDED: '含税', UNTAXED: '未税', MIXED: '含税+未税', UNKNOWN: '未知' }[String(status || '').toUpperCase()] || '未知')
 const taxStatusTagType = status => ({ TAX_INCLUDED: 'success', UNTAXED: 'warning', MIXED: 'danger', UNKNOWN: 'info' }[String(status || '').toUpperCase()] || 'info')
 
 const counterpartyInfo = row => row?.counterparty_payment_info || row?.supplier_account_snapshot_parsed || row?.counterpartyPaymentInfo || row?.supplierAccount || {}
@@ -956,12 +963,27 @@ const handlePaymentSelectionChange = rows => {
   selectedPaymentCandidates.value = rows
 }
 
+const invoiceDialog = ref(null)
+function confirmInvoice(row) {
+  invoiceDialog.value.open({
+    heading: '确认待付款票种',
+    initialType: row.invoice_type_suggestion,
+    onSave: async data => {
+      const result = await api.confirmPaymentInvoiceType(row.settlement_id, data)
+      if (result.code === 0) await loadPaymentCandidates()
+      return result
+    }
+  })
+}
+
 const openBatchPayment = () => {
   const rows = selectedPaymentCandidates.value
   if (!rows.length) return ElMessage.warning('请先勾选待付款结算单')
   const distributorIds = [...new Set(rows.map(row => String(row.distributor_id || '')))]
   if (distributorIds.length > 1) return ElMessage.warning('不同经销商的结算单不能在同一批次付款')
-  const taxStatuses = [...new Set(rows.map(row => String(row.tax_status || 'UNKNOWN').toUpperCase()))]
+  if (rows.some(row => row.requires_invoice_confirmation)) return ElMessage.warning('请先确认所选结算单的发票类型')
+  const groups = { SPECIAL_INVOICE: 'TAX_INCLUDED', ORDINARY_INVOICE: 'UNTAXED' }
+  const taxStatuses = [...new Set(rows.map(row => groups[row.tax_status] || row.tax_status || 'UNKNOWN'))]
   if (taxStatuses.length > 1) return ElMessage.warning('含税与未税结算单不能在同一批次付款')
   batchPaymentRows.value = rows.map(row => ({
     settlementId: row.settlement_id,

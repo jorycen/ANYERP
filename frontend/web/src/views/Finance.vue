@@ -1,5 +1,6 @@
 <template>
   <div class="finance-page">
+    <ExpenseInvoiceDialog ref="expenseInvoiceDialog" />
     <el-card>
       <template #header>
         <span>财务管理</span>
@@ -1162,7 +1163,11 @@
         </el-form-item>
         <div class="expense-form-pair expense-total-row">
           <el-form-item label="汇总金额"><strong class="expense-total">{{ expenseAttributionOnly ? '¥' + formatMoney(expenseForm.amount) : expenseTotalLabel }}</strong></el-form-item>
-          <el-form-item label="是否有发票"><el-switch v-model="expenseForm.hasInvoice" /></el-form-item>
+          <el-form-item v-if="!expenseAttributionOnly" label="发票类型" required>
+            <el-select v-model="expenseForm.invoiceType" placeholder="请选择">
+              <el-option v-for="type in ['专票', '普票', '无发票']" :key="type" :label="type" :value="type" />
+            </el-select>
+          </el-form-item>
         </div>
         <el-form-item label="费用归属" required>
           <el-select v-model="expenseForm.attributionType" style="width: 100%" @change="handleAttributionTypeChange">
@@ -1232,10 +1237,7 @@
 
         <ExpenseProfitDeductionFields v-if="expenseForm.paymentMethod === 'PROFIT_DEDUCTION' && !expenseAttributionOnly" v-model="expenseForm.profitDeduction" :store-id="expenseForm.storeId" :amount="expenseItemsTotal" />
 
-        <template v-if="expenseForm.hasInvoice">
-          <el-form-item label="发票类型">
-            <el-input v-model="expenseForm.invoiceType" placeholder="如：普票、专票" />
-          </el-form-item>
+        <template v-if="['专票', '普票'].includes(expenseForm.invoiceType)">
           <el-form-item label="发票号码">
             <el-input v-model="expenseForm.invoiceNo" />
           </el-form-item>
@@ -1793,6 +1795,7 @@ import FinanceBatchBar from '../components/FinanceBatchBar.vue'
 import { saveDraft, loadDraft, clearDraft, cloneDraft } from '../utils/draft'
 import { getRoleCode } from '../utils/user'
 import PaymentManagement from './PaymentManagement.vue'
+import ExpenseInvoiceDialog from '../components/ExpenseInvoiceDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -2270,7 +2273,6 @@ const expenseForm = reactive({
   companyTargetType: 'store',
   companyTargetId: '',
   rebateSupplierId: '',
-  hasInvoice: false,
   invoiceType: '',
   invoiceNo: '',
   remark: ''
@@ -2892,7 +2894,20 @@ const loadExpenseTypes = async () => {
   }
 }
 
+const expenseInvoiceDialog = ref(null)
 const handleSubmitExpense = async (row) => {
+  if (!row.invoice_type_choice) {
+    expenseInvoiceDialog.value.open({
+      heading: '选择发票类型并提交报销',
+      requireReason: false,
+      onSave: async ({ invoiceType }) => {
+        const result = await api.submitExpense(row.expense_id, { invoiceType })
+        if (result.code === 0) await loadExpenseData()
+        return result
+      }
+    })
+    return
+  }
   try {
     await ElMessageBox.confirm(
       `确认将费用[${row.expense_no}] ¥${row.amount} 提交报销？`,
@@ -2964,8 +2979,7 @@ const handleEditExpense = (row) => {
     expenseForm.companyTargetId = attributionDetails[0]?.target_id || ''
   }
   if (expenseForm.attributionType === 'REBATE') expenseForm.rebateSupplierId = attributionDetails[0]?.target_id || ''
-  expenseForm.hasInvoice = Boolean(row.has_invoice)
-  expenseForm.invoiceType = row.invoice_type || ''
+  expenseForm.invoiceType = row.invoice_type_choice || ''
   expenseForm.invoiceNo = row.invoice_no || ''
   expenseForm.remark = row.remark || ''
   expenseDialogVisible.value = true
@@ -4196,7 +4210,6 @@ const buildExpensePayload = () => ({
   recipient: expenseForm.recipient,
   attachmentUrls: expenseForm.attachmentUrls,
   ...buildAttributionPayload(),
-  hasInvoice: expenseForm.hasInvoice,
   invoiceType: expenseForm.invoiceType,
   invoiceNo: expenseForm.invoiceNo,
   remark: expenseForm.remark
@@ -4247,6 +4260,10 @@ const validateExpenseForm = () => {
 }
 
 const handleExpenseSubmit = async () => {
+  if (!expenseAttributionOnly.value && !['专票', '普票', '无发票'].includes(expenseForm.invoiceType)) {
+    ElMessage.warning('请选择发票类型')
+    return
+  }
   if (!expenseAttributionOnly.value && !expenseForm.attachmentUrls.length) return ElMessage.warning("\u8bf7\u4e0a\u4f20\u8d39\u7528\u51ed\u8bc1")
   if (!validateExpenseForm()) return
 
@@ -4344,7 +4361,6 @@ const resetForm = () => {
   expenseForm.companyTargetType = 'store'
   expenseForm.companyTargetId = ''
   expenseForm.rebateSupplierId = ''
-  expenseForm.hasInvoice = false
   expenseForm.invoiceType = ''
   expenseForm.invoiceNo = ''
   expenseForm.remark = ''

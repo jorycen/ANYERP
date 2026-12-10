@@ -81,7 +81,7 @@ test('多类型费用由后台合计，仅创建一份整单审批并冻结所�
   t.mock.method(Date, 'now', () => Date.parse('2026-11-01T00:00:00+08:00'));
  const f=fixtures(t);
  t.mock.method(M.ExpenseType,'findAll',async()=>[{type_id:'TYPE',name:'交通'},{type_id:'TYPE2',name:'住宿'}]);
- const body={storeId:'S1',expenseParty:'费用单位',expenseItems:[{expenseTypeId:'TYPE',amount:10.01},{expenseTypeId:'TYPE2',amount:20.02}],paymentMethod:'PERSONAL_ADVANCE',expenseDate:'2026-11-16',attachmentUrls:[file],attributionType:'STORE'};
+ const body={storeId:'S1',expenseParty:'费用单位',expenseItems:[{expenseTypeId:'TYPE',amount:10.01},{expenseTypeId:'TYPE2',amount:20.02}],paymentMethod:'PERSONAL_ADVANCE', invoiceType: '无发票', expenseDate:'2026-11-16',attachmentUrls:[file],attributionType:'STORE'};
  await C.createExpense(ctx(body));
  assert.equal(f.created.length,1);assert.equal(f.created[0].amount,30.03);assert.equal(f.instances.length,1);
  assert.equal(f.instances[0].payload.expenseItems.length,2);
@@ -95,7 +95,7 @@ test('员工垫付和经营承担方相互独立；跨经销商平均分摊校�
   t.mock.method(Date, 'now', () => Date.parse('2026-10-01T00:00:00+08:00'));
   const fixture = fixtures(t);
   t.mock.method(M.ExpensePerformanceAllocation, 'create', async () => { throw Error('Must not deduct employee performance'); });
-  const request = ctx({ storeId: 'S1', expenseTypeId: 'TYPE', expenseParty: '费用单位', amount: 100.01, paymentMethod: 'PERSONAL_ADVANCE',
+  const request = ctx({ storeId: 'S1', expenseTypeId: 'TYPE', expenseParty: '费用单位', amount: 100.01, paymentMethod: 'PERSONAL_ADVANCE', invoiceType: '无发票',
     expenseDate: '2026-10-21', attributionType: 'STORE', attributionMethod: 'AVERAGE', attachmentUrls: [file],
     allocationDetails: [{ targetId: 'S1' }, { targetId: 'S2' }] });
   await C.createExpense(request);
@@ -113,7 +113,7 @@ test('公司其他账户申请保留单据快照，不修改供应商档案；�
   t.mock.method(Date, 'now', () => Date.parse('2026-10-01T00:00:00+08:00'));
   const fixture = fixtures(t);
   t.mock.method(M.Supplier, 'update', async () => { throw Error('Must not change master data'); });
-  const body = { storeId: 'S1', expenseTypeId: 'TYPE', expenseParty: '费用收款方', amount: 200, paymentMethod: 'CORPORATE_OTHER',
+  const body = { storeId: 'S1', expenseTypeId: 'TYPE', expenseParty: '费用收款方', amount: 200, paymentMethod: 'CORPORATE_OTHER', invoiceType: '专票',
     recipient, attachmentUrls: [file], attributionType: 'PRODUCT_SIDE', expenseDate: '2026-10-21' };
   await C.createExpense(ctx(body));
   assert.equal(JSON.parse(fixture.created[0].recipient_snapshot_json).mode, 'OTHER');
@@ -132,7 +132,7 @@ test('申请保存跨月摊销，审批更改起止月份后保留申请期间',
     return [];
   });
   const application = ctx({ storeId: 'S1', expenseTypeId: 'TYPE', expenseParty: '费用单位',
-    amount: 12000, paymentMethod: 'PERSONAL_ADVANCE', expenseDate: '2026-10-21',
+    amount: 12000, paymentMethod: 'PERSONAL_ADVANCE', invoiceType: '无发票',  expenseDate: '2026-10-21',
     attributionType: 'STORE', attributionMethod: 'MANUAL', attachmentUrls: [file],
     allocationDetails: [{ targetId: 'S1', amount: 7200 }, { targetId: 'S2', amount: 4800 }],
     amortizationStartMonth: '2026-10', amortizationEndMonth: '2026-12' });
@@ -201,7 +201,7 @@ test('经营统计计入来自其他经销商的门店分摊，合并查询不�
 
 test('最终审批付款使用本单冻结账户，不使用当前供应商账户；经营费用不生成员工绩效扣减', async t => {
   fixtures(t);
-  const expense = row({ expense_id: 'E', expense_no: 'EXP1', source_type: 'expense', status: 'pending_approval', payment_method: 'CORPORATE',
+  const expense = row({ expense_id: 'E', expense_no: 'EXP1', source_type: 'expense', status: 'pending_approval', invoice_type: '普票', payment_method: 'CORPORATE',
     amount: 200, store_id: 'S1', distributor_id: 'D1', accounting_month: '2026-10', applicant_name: '申请员工', expense_party: '费用单位',
     recipient_snapshot_json: JSON.stringify({ ...recipient, supplierName: '已选供应商', supplierId: 'SUPPLIER', mode: 'OTHER' }), attachment_urls: JSON.stringify([file]),
     attribution_type: 'PRODUCT_SIDE', attribution_details_json: JSON.stringify([{ target_type: 'product_side', target_id: 'PRODUCT_SIDE', amount: 200 }]) });

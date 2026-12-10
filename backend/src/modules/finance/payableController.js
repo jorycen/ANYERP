@@ -1,3 +1,4 @@
+const expenseInvoice = require('./expenseInvoiceType');
 /**
  * 应付管理控制器
  */
@@ -223,7 +224,7 @@ function getPayableTaxStatus(invoiceType) {
   return parsePayableInvoice(invoiceType).taxStatus;
 }
 
-const taxExportLabels = { TAX_INCLUDED: '含税', UNTAXED: '未税', MIXED: '混合税务', UNKNOWN: '待补充' };
+const taxExportLabels = { ...expenseInvoice.labels, TAX_INCLUDED: '含税', UNTAXED: '未税', MIXED: '混合税务', UNKNOWN: '待补充' };
 const settlementExportLabels = { supplier: '采购结算', reimbursement: '个人报销', expense: '费用' };
 const settlementStatusExportLabels = {
   draft: '草稿', pending_approval: '待审批', confirmed: '待付款', pending_payment: '待付款',
@@ -239,8 +240,10 @@ function exportStatusLabel(labels, value) {
 }
 
 function combineTaxStatuses(statuses) {
-  const values = [...new Set((statuses || []).map(value => String(value || '').toUpperCase()).filter(value => ['TAX_INCLUDED', 'UNTAXED'].includes(value)))];
-  if (values.includes('TAX_INCLUDED') && values.includes('UNTAXED')) return 'MIXED';
+  const values = [...new Set((statuses || []).map(value => String(value || '').toUpperCase()).filter(value => (['TAX_INCLUDED', 'UNTAXED'].includes(value) || Object.hasOwn(expenseInvoice.labels, value))))];
+  const groups = values.map(value => ({ SPECIAL_INVOICE: 'TAX_INCLUDED', ORDINARY_INVOICE: 'UNTAXED' }[value] || value));
+  if (new Set(groups).size > 1) return 'MIXED';
+  if (values.length > 1) return groups[0];
   return values[0] || 'UNKNOWN';
 }
 
@@ -356,7 +359,7 @@ async function enrichSettlementMetadata(rows, transaction = null) {
 
   list.forEach(row => {
     const rowTaxStatus = String(row.tax_status || '').toUpperCase();
-    if (!['TAX_INCLUDED', 'UNTAXED', 'MIXED'].includes(rowTaxStatus)) {
+    if (!['TAX_INCLUDED', 'UNTAXED', 'MIXED'].includes(rowTaxStatus) && !Object.hasOwn(expenseInvoice.labels, rowTaxStatus)) {
       const taxStatuses = (row.items || []).map(item => payableMap.get(String(item.payable_id))).filter(Boolean).map(payable => {
         if (['expense', 'reimbursement'].includes(payable.source_type)) return getPayableTaxStatus(expenseMap.get(String(payable.source_id))?.invoice_type);
         return getPayableTaxStatus(requestMap.get(String(payable.request_id))?.invoice_type);
@@ -381,6 +384,12 @@ async function enrichSettlementMetadata(rows, transaction = null) {
     setDataValue(row, 'payment_expense_types', joinPaymentLabels(expenseMetadata.flatMap((entry, index) =>
       entry.types.length ? entry.types : [linkedExpenses[index].expense_type])));
     setDataValue(row, 'expense_remarks', joinPaymentLabels(expenseMetadata.flatMap(entry => entry.remarks)));
+    const invoiceChoices = linkedExpenses.map(expense => expenseInvoice.normalize(expense.invoice_type));
+    const suggestedInvoiceType = invoiceChoices.length === (row.items || []).length && invoiceChoices[0]
+      && invoiceChoices.every(type => type === invoiceChoices[0])
+      ? invoiceChoices[0] : '';
+    setDataValue(row, 'invoice_type_suggestion', suggestedInvoiceType);
+
     setDataValue(row,'can_submit',row.status==='draft');
     (row.items || []).forEach(item => {
       const payable = payableMap.get(String(item.payable_id));
@@ -532,7 +541,9 @@ async function getPayableList(ctx) {
     const invoiceType = request?.invoice_type
       || expenseInvoiceTypes.get(String(row.source_id))
       || '';
-    const invoice = parsePayableInvoice(invoiceType);
+    const expenseType = ['expense', 'reimbursement'].includes(row.source_type) ? expenseInvoice.normalize(invoiceType) : '';
+    const invoice = expenseType ? { raw: invoiceType, documentType: expenseType, taxStatus: expenseInvoice.settlementCode(expenseType), taxRate: null }
+      : parsePayableInvoice(invoiceType);
     row.setDataValue('invoice_type_raw', invoice.raw);
     row.setDataValue('invoice_type', invoice.documentType);
     row.setDataValue('invoice_tax_rate', invoice.taxRate);
@@ -1256,7 +1267,7 @@ async function createExpenseSettlement(ctx) {
       source_no: payable.source_no || payable.request_no,
       region_id: payable.region_id || null,
       distributor_id: payable.distributor_id,
-      tax_status: getPayableTaxStatus(expense?.invoice_type),
+      tax_status: expenseInvoice.settlementCode(expense?.invoice_type),
       other_payment_remark: payable.source_type === 'reimbursement' ? '私人垫付报销' : '费用结算',
       total_amount: amount,
       paid_amount: 0,
@@ -1376,6 +1387,8 @@ function normalizeSettlement(row) {
   return {
     ...data,
     lifecycle_status: lifecycleStatus,
+    invoice_type_label: expenseInvoice.labels[data.tax_status] || '',
+    requires_invoice_confirmation: expenseInvoice.paymentNeedsInvoice(data),
     supplier_account_snapshot_parsed: supplierAccountSnapshot,
     counterparty_payment_info: buildCounterpartyPaymentInfo(data),
     application_attachments: require('./settlementAttachments').collectSettlementAttachments(data)
@@ -2280,6 +2293,29 @@ function buildPaymentCandidateWhere(query = {}, user = null, searchTerm = null) 
   return candidateWhere;
 }
 
+async function confirmPaymentInvoiceType(ctx) {
+  const user = ctx.state.user;
+  const reason = String(ctx.request.body?.reason || '').trim();
+  if (!reason || reason.length > 512) ctx.throw(400, '请填写票种确认依据，最多512字');
+  const type = expenseInvoice.requireType(ctx.request.body?.invoiceType);
+  const taxStatus = expenseInvoice.settlementCode(type);
+  await sequelize.transaction(async transaction => {
+    const settlement = await Settlement.findByPk(ctx.params.id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!settlement || settlement.is_deleted) ctx.throw(404, '结算单不存在');
+    assertDistributorOperation(ctx, settlement.distributor_id);
+    if (settlement.status !== 'confirmed' || !['unpaid', 'partial_paid'].includes(settlement.payment_status)
+      || !expenseInvoice.paymentNeedsInvoice(settlement)) ctx.throw(409, '只有票种待确认的历史待付费用和报销可以补录');
+    const previousTaxStatus = settlement.tax_status;
+    await settlement.update({ tax_status: taxStatus }, { transaction });
+    await recordBusinessAction({
+      businessType: 'payable_settlement', businessId: settlement.settlement_id, businessNo: settlement.settlement_no,
+      action: 'confirm_expense_invoice_type', user, comment: reason,
+      detail: { previousTaxStatus, invoiceType: type }, transaction
+    });
+  });
+  ctx.body = { code: 0, message: '付款票种已确认', invoiceType: type };
+}
+
 async function getPaymentCandidates(ctx) {
   const { page = 1, pageSize = 20 } = ctx.query;
   const where = buildPaymentCandidateWhere(ctx.query, ctx.state.user, paymentSearchTerm(ctx));
@@ -2323,7 +2359,7 @@ async function exportPaymentCandidates(ctx) {
   await enrichSettlementMetadata(rows);
 
   const normalized = normalizeSettlements(rows);
-  const data = normalized.filter(row => Number(row.total_amount) >= 0).map(row => ({
+  const data = normalized.filter(row => Number(row.total_amount) >= 0 && !row.requires_invoice_confirmation).map(row => ({
     付款对象类型: row.settlement_type === 'reimbursement' ? '个人报销' : row.settlement_type === 'expense' ? '费用' : '采购结算',
     对方公司: row.supplier_account_snapshot_parsed?.companyName || '',
     对方开户行: row.supplier_account_snapshot_parsed?.bankName || '',
@@ -2355,6 +2391,15 @@ async function exportPaymentCandidates(ctx) {
   const worksheet = XLSX.utils.json_to_sheet(data, { header: paymentHeaders });
   worksheet['!cols'] = paymentHeaders.map((header, index) => index === paymentHeaders.length - 1 ? { hidden: true } : {});
   XLSX.utils.book_append_sheet(workbook, worksheet, '实际付款');
+  const needsInvoice = normalized.filter(row => row.requires_invoice_confirmation && Number(row.total_amount) > 0);
+  if (needsInvoice.length) {
+    const pendingInvoiceSheet = XLSX.utils.json_to_sheet(needsInvoice.map(row => ({
+      结算单号: row.settlement_no, 付款对象: row.payee_name || row.supplier_name || '',
+      归属门店: row.attribution_store_names, 报销类型: row.payment_expense_types,
+      票种参考: row.invoice_type_suggestion, 剩余应付金额: getRemainingAmount(row), 结算备注: row.remark || ''
+    })));
+    XLSX.utils.book_append_sheet(workbook, pendingInvoiceSheet, '待确认票种');
+  }
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(normalized.filter(row => Number(row.total_amount) < 0).map(row => ({
     业务类型: '供应商退款', 结算单号: row.settlement_no, 供应商: row.supplier_name,
     结算金额: Number(row.total_amount), 已到账金额: -Number(row.paid_amount || 0),
@@ -2463,6 +2508,10 @@ async function validatePaymentImportRows(rows, accountId, user = null) {
       continue;
     }
 
+    if (expenseInvoice.paymentNeedsInvoice(settlement)) {
+      errors.push({ row: rowNo, settlementNo, message: '请先在付款管理确认发票类型' });
+      continue;
+    }
     const remainingAmount = getRemainingAmount(settlement);
     if (roundAmount(amount) > remainingAmount) {
       errors.push({ row: rowNo, settlementNo, message: `本次付款金额超过剩余未付款金额 ${remainingAmount}` });
@@ -2578,6 +2627,7 @@ async function commitPaymentImport(ctx) {
         ctx.throw(400, `结算单 ${row.settlementNo} 当前状态不可付款`);
       }
 
+      if (expenseInvoice.paymentNeedsInvoice(settlement)) ctx.throw(400, '请先确认结算单发票类型');
       const activePaidAmount = await SettlementPaymentRecord.sum('amount', {
         where: { settlement_id: row.settlementId, status: 'active' },
         transaction
@@ -2766,6 +2816,7 @@ async function createDirectPayment(ctx) {
       ctx.throw(400, '当前结算单不可付款');
     }
 
+    if (expenseInvoice.paymentNeedsInvoice(settlement)) ctx.throw(400, '请先确认结算单发票类型');
     const activePaidAmount = await SettlementPaymentRecord.sum('amount', {
       where: { settlement_id: settlementId, status: 'active' },
       transaction
@@ -2925,6 +2976,7 @@ async function getPaymentBatches(ctx, exportMode = false) {
       付款批次号: row.batch_no, 资金方向: row.fund_direction_label, 供应商: row.supplier_names, 经销商: row.distributor_name,
       付款账户: row.account_name, 付款总额: Number(row.total_amount || 0), 笔数: Number(row.total_count || 0),
       状态: row.status === 'active' ? '正常' : '已撤销', 操作人: row.create_user,
+      发票类型: joinPaymentLabels(row.records.map(record => expenseInvoice.labels[record.tax_status])),
       归属门店: joinPaymentLabels(row.records.map(record => record.Settlement?.attribution_store_names || record.settlement?.attribution_store_names)),
       报销类型: joinPaymentLabels(row.records.map(record => record.Settlement?.payment_expense_types || record.settlement?.payment_expense_types)),
       结算备注: joinPaymentLabels(row.records.map(record => record.settlement_remark)),
@@ -2932,7 +2984,7 @@ async function getPaymentBatches(ctx, exportMode = false) {
       业务备注: joinPaymentLabels(row.records.map(record => record.Settlement?.expense_remarks || record.settlement?.expense_remarks)),
       操作时间: row.create_time ? moment(row.create_time).utcOffset(480).format('YYYY-MM-DD HH:mm:ss') : '', 备注: row.remark || ''
     }));
-    sendExcel(ctx, data, ['付款批次号', '资金方向', '供应商', '经销商', '付款账户', '付款总额', '笔数', '状态', '操作人', '操作时间', '归属门店', '报销类型', '结算备注', '付款备注', '业务备注', '备注'],
+    sendExcel(ctx, data, ['付款批次号', '资金方向', '供应商', '经销商', '付款账户', '付款总额', '笔数', '状态', '操作人', '操作时间', '归属门店', '报销类型', '发票类型', '结算备注', '付款备注', '业务备注', '备注'],
       '付款批次.xlsx', '付款批次', { textHeaders: ['付款批次号'] });
     return;
   }
@@ -2974,7 +3026,7 @@ async function getPaidPaymentDetails(ctx, exportMode = false) {
     attributes: ['payment_id', 'batch_id', 'settlement_id', 'settlement_no', 'supplier_name', 'amount', 'payment_time', 'create_user', 'remark', 'status'],
     include: [
       { model: SettlementPaymentBatch, attributes: ['batch_no', 'account_name', 'distributor_id', 'remark'], required: true, where: batchWhere },
-      { model: Settlement, attributes: ['settlement_id', 'settlement_type', 'source_no', 'payee_name', 'payment_status', 'remark', 'distributor_id'],
+      { model: Settlement, attributes: ['settlement_id', 'settlement_type', 'source_no', 'payee_name', 'payment_status', 'tax_status', 'remark', 'distributor_id'],
         required: Boolean(settlementType), where: settlementWhere, include: [{ model: SettlementItem, as: 'items', separate: true }] }
     ],
     order: [['payment_time', 'DESC'], ['payment_id', 'DESC']],
@@ -2998,6 +3050,7 @@ async function getPaidPaymentDetails(ctx, exportMode = false) {
       payee_name: settlement?.payee_name || record.supplier_name,
       record_status_label: exportStatusLabel(paymentRecordStatusLabels, record.status),
       payment_status_label: exportStatusLabel(paymentStatusExportLabels, settlement?.payment_status),
+      invoice_type_label: expenseInvoice.labels[settlement?.tax_status] || '',
       attribution_store_names: settlement?.attribution_store_names,
       expense_types: settlement?.payment_expense_types,
       expense_remarks: settlement?.expense_remarks,
@@ -3007,13 +3060,13 @@ async function getPaidPaymentDetails(ctx, exportMode = false) {
   if (exportMode) {
     const sourceLabels = { supplier: '采购', expense: '费用', reimbursement: '报销' };
     const fields = ['付款批次号', '结算单号', '来源单号', '付款来源', '收款方', '付款金额', '付款时间', '付款账户',
-      '经销商', '归属门店', '报销类型', '付款记录状态', '结算付款状态', '操作人', '付款备注', '结算备注', '业务备注'];
+      '经销商', '归属门店', '报销类型', '发票类型', '付款记录状态', '结算付款状态', '操作人', '付款备注', '结算备注', '业务备注'];
     sendExcel(ctx, list.map(row => ({
       付款批次号: row.batch_no, 结算单号: row.settlement_no, 来源单号: row.source_no,
       付款来源: sourceLabels[row.settlement_type], 收款方: row.payee_name, 付款金额: Number(row.amount),
       付款时间: row.payment_time ? moment(row.payment_time).utcOffset(480).format('YYYY-MM-DD HH:mm:ss') : '',
       付款账户: row.account_name, 经销商: row.distributor_name || row.distributor_id, 归属门店: row.attribution_store_names,
-      报销类型: row.expense_types, 付款记录状态: row.record_status_label, 结算付款状态: row.payment_status_label,
+      报销类型: row.expense_types, 发票类型: row.invoice_type_label, 付款记录状态: row.record_status_label, 结算付款状态: row.payment_status_label,
       操作人: row.create_user, 付款备注: row.remark, 结算备注: row.settlement_remark, 业务备注: row.expense_remarks
     })), fields, '已付款明细.xlsx', '已付款明细', { textHeaders: ['付款批次号', '结算单号', '来源单号'] });
     return;
@@ -3098,6 +3151,7 @@ module.exports = {
   revokeSettlement,
   voidSettlement,
   getPaymentCandidates,
+  confirmPaymentInvoiceType,
   exportPaymentCandidates,
   validatePaymentImport,
   commitPaymentImport,

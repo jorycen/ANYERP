@@ -1,4 +1,5 @@
 const expenseApplication = require('./expenseApplication');
+const expenseInvoice = require('./expenseInvoiceType');
 /**
  * 财务管理控制器
  */
@@ -520,6 +521,7 @@ async function submitExpenseLocked(ctx, transaction) {
           await record.update({ status: 'pending_approval', submit_user: user.name, update_time: new Date() }, { transaction });
         }
       } else {
+        const invoiceType = expenseInvoice.requireType(record.invoice_type);
         assertExpenseSubmissionMonths(ctx, record, require('./expenseProfitDeduction').read(record)?.performanceMonth);
         await require('./expenseAmortization').validateSavedSchedule(record, transaction);
         expenseApplication.attachments(JSON.parse(record.attachment_urls || '[]'));
@@ -530,7 +532,10 @@ async function submitExpenseLocked(ctx, transaction) {
           await deduction.normalize(deduction.read(record), {amount:record.amount,store,user,transaction});
         }
 
-        await record.update({ status: 'pending_approval', submit_user: user.name, update_time: new Date() }, { transaction });
+        await record.update({
+          status: 'pending_approval', submit_user: user.name, update_time: new Date(),
+          invoice_type: invoiceType, has_invoice: invoiceType === '无发票' ? 0 : 1
+        }, { transaction });
         await startExpenseApproval(record, user, transaction);
       }
     }
@@ -538,10 +543,17 @@ async function submitExpenseLocked(ctx, transaction) {
     return;
   }
   if (record.status !== 'pending') ctx.throw(400, '当前状态不可提交报销');
-
+  if (!canManageExpenseDraft(user, record) || !(user.accessibleStoreIds || [])
+    .some(storeId => storeId === '*' || String(storeId) === String(record.store_id))) {
+    ctx.throw(403, '无权提交该报销单');
+  }
+  const invoiceType = expenseInvoice.requireType(ctx.request.body?.invoiceType || record.invoice_type);
   await record.update({
     status: 'processing',
-    submit_user: user.name
+    submit_user: user.name,
+    invoice_type: invoiceType,
+    has_invoice: invoiceType === '无发票' ? 0 : 1,
+    invoice_no: invoiceType === '无发票' ? '' : record.invoice_no
   }, {transaction});
 
   ctx.body = { code: 0, message: '报销申请已提交' };
@@ -868,13 +880,14 @@ async function createExpense(ctx) {
   const user = ctx.state.user;
   const {
     storeId, expenseTypeId, expenseItems, expenseParty, amount, paymentMethod,
-    hasInvoice, invoiceType, invoiceNo, expenseDate, attachmentUrls,
+    invoiceType, invoiceNo, expenseDate, attachmentUrls,
     relatedOrderNo, remark, accountingMonth, affectsStoreProfit = true, saveDraft = false, expenseId,
     attributionType, attributionMethod, allocationDetails, companyTargetType, companyTargetId, companyTargetName,
     rebateSupplierId, rebateSupplierName
   } = ctx.request.body;
   const { scheduleFields, validateSavedSchedule } = require('./expenseAmortization');
   const isDraft = Boolean(saveDraft);
+  const invoiceChoice = isDraft && !String(invoiceType || '').trim() ? '' : expenseInvoice.requireType(invoiceType);
   const targetStoreId = storeId || user.storeId;
   if (!targetStoreId) ctx.throw(400, '请选择门店');
   const allowed = user.accessibleStoreIds || [];
@@ -989,9 +1002,9 @@ async function createExpense(ctx) {
         expense_items_json: normalizedItems
       }),
       affects_store_profit: affectsStoreProfit ? 1 : 0,
-      has_invoice: hasInvoice ? 1 : 0,
-      invoice_type: hasInvoice ? String(invoiceType || '').trim() : '',
-      invoice_no: hasInvoice ? String(invoiceNo || '').trim() : '',
+      has_invoice: invoiceChoice && invoiceChoice !== '无发票' ? 1 : 0,
+      invoice_type: invoiceChoice,
+      invoice_no: invoiceChoice && invoiceChoice !== '无发票' ? String(invoiceNo || '').trim() : '',
       expense_date: expenseDate || new Date(),
       attachment_urls: JSON.stringify(files),
       status: isDraft ? (existingRecord?.status === 'rejected' ? 'rejected' : 'draft') : 'pending_approval',
@@ -1209,6 +1222,7 @@ async function getExpenseList(ctx) {
     row.setDataValue('distributor_name',dealers.find(d=>String(d.distributor_id)===String(row.distributor_id))?.name||'归属待核对');
     row.setDataValue('profit_deduction', require('./expenseProfitDeduction').display(row));
     row.setDataValue('expense_items', require('./expenseItems').display(row));
+    row.setDataValue('invoice_type_choice', expenseInvoice.normalize(row.invoice_type));
     const canManageRejected = canManageRejectedExpense(user, row);
     row.setDataValue('can_manage_rejected', canManageRejected);
     row.setDataValue('can_submit', canManageRejected || (row.status === 'draft' && canManageExpenseDraft(user, row)) || row.status === 'pending');
@@ -1365,9 +1379,15 @@ async function getExpenseDetail(ctx) {
   const roles = getUserRoles(user);
   const canViewAll = roles.some(role => ['finance', 'admin', 'boss'].includes(role));
   let assignedReviewer = false;
-  if (!isApplicant && !canViewAll && record.source_type === 'expense') {
-    const instance = await ApprovalFlowInstance.findOne({ where: { business_type: 'expense', business_id: record.expense_id, status: 'pending' } });
-    assignedReviewer = Boolean(instance && await ApprovalTask.findOne({ where: { instance_id: instance.instance_id, assignee_staff_id: staffId, status: 'pending' } }));
+  if (!isApplicant && !canViewAll && (record.source_type === 'expense' || canAccessDistributor(user, record.distributor_id))) {
+    const instance = await ApprovalFlowInstance.findOne({
+      where: { business_type: record.source_type === 'expense' ? 'expense' : 'purchase_expense',
+        business_id: record.expense_id, status: 'pending' }
+    });
+    assignedReviewer = Boolean(instance && await ApprovalTask.findOne({
+      where: { instance_id: instance.instance_id, assignee_staff_id: staffId, status: 'pending',
+        node_index: instance.current_node_index, round_no: instance.resubmit_count }
+    }));
   }
   if (!isApplicant && !canViewAll && !assignedReviewer) ctx.throw(403, '无权查看该报销申请');
   if (!(user.accessibleStoreIds || []).includes('*') && !(user.accessibleStoreIds || []).includes(record.store_id) && !canViewAll && !assignedReviewer) {
@@ -1388,6 +1408,7 @@ async function getExpenseDetail(ctx) {
     }
   }
   data.expense_items = require('./expenseItems').display(record);
+  data.invoice_type_choice = expenseInvoice.normalize(record.invoice_type);
   data.attribution_details = parseExpenseDetails(data.attribution_details_json);
   data.profit_deduction = require('./expenseProfitDeduction').display(record);
   if (record.payment_method === 'PERSONAL_ADVANCE') {
@@ -1432,6 +1453,42 @@ async function getExpenseDetail(ctx) {
     data.purchase_request = request ? request.toJSON() : null;
   }
   ctx.body = { code: 0, data };
+}
+
+async function updateExpenseInvoiceType(ctx) {
+  const user = ctx.state.user;
+  const { invoiceType, reason } = ctx.request.body || {};
+  const type = expenseInvoice.requireType(invoiceType);
+  const comment = String(reason || '').trim();
+  if (!comment || comment.length > 512) ctx.throw(400, '请填写修改原因，最多512字');
+  await sequelize.transaction(async transaction => {
+    const instance = await ApprovalFlowInstance.findOne({
+      where: { business_type: { [Op.in]: ['expense', 'purchase_expense'] }, business_id: ctx.params.id, status: 'pending' },
+      transaction, lock: transaction.LOCK.UPDATE
+    });
+    if (!instance) ctx.throw(409, '当前单据没有待处理的审批');
+    const task = await ApprovalTask.findOne({
+      where: { instance_id: instance.instance_id, assignee_staff_id: user.staffId || user.id,
+        node_index: instance.current_node_index, round_no: instance.resubmit_count, status: 'pending' },
+      transaction, lock: transaction.LOCK.UPDATE
+    });
+    if (!task) ctx.throw(403, '只有当前审批节点的审批人可以修改票种');
+    const record = await Expense.findByPk(ctx.params.id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!record || record.is_deleted || record.status !== 'pending_approval') ctx.throw(409, '单据状态已变化，请刷新');
+    if (!canAccessDistributor(user, record.distributor_id)) ctx.throw(403, '无权操作该经销商费用');
+    if (record.invoice_type === type) return;
+    const previousInvoiceType = record.invoice_type;
+    await record.update({
+      invoice_type: type, has_invoice: type === '无发票' ? 0 : 1,
+      invoice_no: type === '无发票' ? '' : record.invoice_no, update_time: new Date()
+    }, { transaction });
+    await recordBusinessAction({
+      businessType: 'expense', businessId: record.expense_id, businessNo: record.expense_no,
+      action: 'change_invoice_type', user, comment,
+      detail: { previousInvoiceType, invoiceType: type, instanceId: instance.instance_id }, transaction
+    });
+  });
+  ctx.body = { code: 0, message: '发票类型已更新', invoiceType: type };
 }
 
 async function updateExpenseAttribution(ctx) {
@@ -1607,6 +1664,7 @@ async function reviewExpense(ctx) {
 
   await sequelize.transaction(async transaction => {
     await record.reload({ transaction, lock: transaction.LOCK.UPDATE });
+    if (action === 'approved') expenseInvoice.requireType(record.invoice_type);
     if (!await require('../approval/businessRuntime').advance(ctx, 'purchase_expense', record, transaction, action, comment || '')) return;
     await record.update({
       status: action,
@@ -2274,6 +2332,7 @@ module.exports = {
   exportExpenseList,
   getExpenseDetail,
   updateExpenseAttribution,
+  updateExpenseInvoiceType,
   assertPurchaseExpenseReviewAllowed,
   reviewExpense,
   cancelExpense,
