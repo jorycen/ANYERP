@@ -309,7 +309,17 @@
         </el-descriptions>
 
         <el-table :data="settlementDetail.items || []" stripe border class="mt-20">
-          <el-table-column prop="request_no" label="采购单号" min-width="180" />
+          <el-table-column label="来源单号" min-width="180">
+            <template #default="{ row }">
+              <el-button v-if="row.expense_id || row.purchase_request_id" link type="primary"
+                :loading="sourceLoading && sourceRow === row" @click="openPaymentSource(row)">
+                {{ row.expense_id ? (row.source_no || row.request_no || '查看费用／报销') : (row.purchase_request_no || row.request_no || '查看采购单') }}
+              </el-button>
+              <span v-else>{{ row.source_no || row.request_no || '—' }}</span>
+              <el-button v-if="row.expense_id && row.purchase_request_id" link type="primary"
+                @click="openPaymentSource(row, true)">采购单 {{ row.purchase_request_no || '' }}</el-button>
+            </template>
+          </el-table-column>
           <el-table-column prop="amount" label="结算金额" width="130">
             <template #default="{ row }">¥{{ row.amount }}</template>
           </el-table-column>
@@ -566,6 +576,23 @@
     </el-dialog>
 
 
+    <el-dialog v-model="sourceVisible" :title="sourceIsExpense ? '费用／报销详情' : '采购单详情'" width="min(840px, 95vw)" append-to-body destroy-on-close>
+    <template v-if="sourceDetail">
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="单号">{{ sourceDetail.expense_no || sourceDetail.request_no }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ sourceDetail.display_status || sourceDetail.status || '—' }}</el-descriptions-item>
+        <el-descriptions-item :label="sourceIsExpense ? '报销类型' : '供应商'">{{ sourceDetail.expense_type || sourceDetail.Supplier?.name || sourceDetail.supplier_name || '—' }}</el-descriptions-item>
+        <el-descriptions-item :label="sourceIsExpense ? '申请人' : '申请门店'">{{ sourceIsExpense ? (sourceDetail.applicant_name || sourceDetail.create_user || '—') : (sourceDetail.store_name || sourceDetail.Store?.name || '—') }}</el-descriptions-item>
+        <el-descriptions-item label="金额">¥{{ formatAmount(sourceDetail.amount ?? sourceDetail.current_total_amount ?? sourceDetail.total_amount) }}</el-descriptions-item>
+        <el-descriptions-item label="备注">{{ sourceDetail.remark || sourceDetail.reason || '—' }}</el-descriptions-item>
+      </el-descriptions>
+      <el-table v-if="!sourceIsExpense" :data="sourceDetail.items || []" border>
+        <el-table-column prop="product_name" label="商品" min-width="180" />
+        <el-table-column prop="quantity" label="数量" />
+        <el-table-column prop="unit_price" label="单价" />
+      </el-table>
+    </template>
+  </el-dialog>
   </div>
 </template>
 
@@ -886,6 +913,32 @@ const loadPaymentBatches = async () => {
     ElMessage.error('加载付款批次失败')
   } finally {
     paymentBatchesLoading.value = false
+  }
+}
+
+const sourceVisible = ref(false)
+const sourceDetail = ref(null)
+const sourceIsExpense = ref(false)
+const sourceLoading = ref(false)
+const sourceRow = ref(null)
+
+async function openPaymentSource(row, purchaseOnly = false) {
+  if (sourceLoading.value) return
+  sourceRow.value = row
+  sourceLoading.value = true
+  try {
+    const isExpense = Boolean(row.expense_id && !purchaseOnly)
+    const result = isExpense
+      ? await api.getExpenseDetail(row.expense_id)
+      : await api.getPurchaseRequestDetail(row.purchase_request_id)
+    if (result.code !== 0 || !result.data) throw new Error(result.message || '加载来源单据失败')
+    sourceDetail.value = result.data
+    sourceIsExpense.value = isExpense
+    sourceVisible.value = true
+  } catch (error) {
+    ElMessage.error(error.response?.data?.message || error.message || '加载来源单据失败')
+  } finally {
+    sourceLoading.value = false
   }
 }
 
