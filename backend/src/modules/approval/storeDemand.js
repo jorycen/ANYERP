@@ -22,10 +22,8 @@ async function submit(ctx) {
   const flowCode = String(body.flowCode || '').trim();
   const requestedStoreId = String(body.storeId || '').trim();
   const description = String(body.description || '').trim();
-  const quantity = body.quantity == null || body.quantity === '' ? undefined : Number(body.quantity);
   const expectedDate = String(body.expectedDate || '').trim();
   if (!description || description.length > 500) ctx.throw(400, '请填写1至500字的需求说明');
-  if (quantity !== undefined && (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 999999)) ctx.throw(400, '请输入有效的需求数量');
   if (expectedDate && (!/^\d{4}-\d{2}-\d{2}$/.test(expectedDate)
     || Number.isNaN(Date.parse(expectedDate)) || new Date(expectedDate).toISOString().slice(0, 10) !== expectedDate)) ctx.throw(400, '期望到货日期无效');
   const user = ctx.state.user;
@@ -44,7 +42,7 @@ async function submit(ctx) {
     return startInstance({ flowId: flow.definition_id, businessType: 'store_demand', businessId: generateUUID(),
       subjectStaffId: staff.staff_id, storeId, distributorId: store.distributor_id,
       title: `${flow.name} · ${store.name}`, summary: description,
-      payload: { demandType: flow.name, storeName: store.name, description, quantity, expectedDate: expectedDate || undefined }
+      payload: { demandType: flow.name, storeName: store.name, description, expectedDate: expectedDate || undefined }
     }, user, transaction);
   });
   ctx.body = { instanceId: instance.instance_id, status: instance.status };
