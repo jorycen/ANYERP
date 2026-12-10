@@ -44,6 +44,7 @@ const {
   confirmSupplierRefund,
   getPaymentBatches,
   getPaidPaymentDetails,
+  exportPaidPaymentDetails,
   exportPaymentBatches,
   getPaymentBatchDetail,
   voidPaymentBatch,
@@ -190,6 +191,7 @@ router.post('/settlement/supplier-refund', registerSupplierRefund);
 router.post('/settlement-payment/supplier-refund', confirmSupplierRefund);
 router.get('/settlement-payment/batches', getPaymentBatches);
 router.get('/settlement-payment/paid-details', getPaidPaymentDetails);
+router.get('/settlement-payment/paid-details/export', exportPaidPaymentDetails);
 router.get('/settlement-payment/batches/export', exportPaymentBatches);
 router.get('/settlement-payment/batch/:id', getPaymentBatchDetail);
 router.post('/settlement-payment/batch/void', voidPaymentBatch);

@@ -250,6 +250,19 @@ function exportExcel(url, params, fallbackFileName) {
   })
 }
 
+function exportPaymentWorkbook(path, params, fileName) {
+  return exportApi.get(path, { params, responseType: 'blob' }).then(response => {
+    const url = window.URL.createObjectURL(response.data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = fileName
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.URL.revokeObjectURL(url)
+  })
+}
+
 export default {
   getProductCategoryProfit: params => api.get('/report/product-category-operations/profit', { params }),
   getServiceProviderPickup: params => api.get('/report/product-category-operations/pickup', { params }),
@@ -588,12 +601,8 @@ export default {
   getSettlementPaymentBatches: (params) => api.get('/finance/settlement-payment/batches', { params }),
   getPaidSettlementPaymentDetails: (params) => api.get('/finance/settlement-payment/paid-details', { params }),
   getExpenseFormOptions: () => api.get('/finance/expense/form-options'),
-  exportSettlementPaymentBatches: (params) => exportApi.get('/finance/settlement-payment/batches/export', { params, responseType: 'blob' }).then(response => {
-    const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
-    const link = document.createElement('a')
-    link.href = url; link.download = '付款批次.xlsx'
-    document.body.appendChild(link); link.click(); link.remove(); window.URL.revokeObjectURL(url)
-  }),
+  exportSettlementPaymentBatches: (params) => exportPaymentWorkbook('/finance/settlement-payment/batches/export', params, '付款批次.xlsx'),
+  exportPaidSettlementPaymentDetails: (params) => exportPaymentWorkbook('/finance/settlement-payment/paid-details/export', params, '已付款明细.xlsx'),
   getSettlementPaymentBatchDetail: (id) => api.get(`/finance/settlement-payment/batch/${id}`),
   voidSettlementPaymentBatch: (data) => api.post('/finance/settlement-payment/batch/void', data),
   confirmPayment: (data) => api.post('/finance/confirm-payment', data),

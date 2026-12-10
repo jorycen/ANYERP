@@ -5,6 +5,13 @@
         <span>付款管理</span>
       </template>
 
+      <el-form inline @submit.prevent="searchAllPayments">
+        <el-form-item label="全局关键词">
+          <el-input v-model.trim="paymentKeyword" clearable maxlength="100" placeholder="付款批次、结算单、来源单、收款方或备注"
+            style="width: min(360px, 70vw)" @clear="searchAllPayments" />
+        </el-form-item>
+        <el-form-item><el-button type="primary" native-type="submit">查询</el-button></el-form-item>
+      </el-form>
       <el-tabs v-model="paymentListView" @tab-change="onPaymentListChange">
         <el-tab-pane label="待付款清单" name="payable" />
         <el-tab-pane label="已付款清单" name="paid" />
@@ -154,7 +161,7 @@
         <el-date-picker v-model="paymentBatchDates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始时间" end-placeholder="结束时间" style="width: 260px" @change="searchPaymentBatches" />
         <el-button @click="searchPaymentBatches">查询</el-button>
         <el-button @click="resetPaymentBatchFilters">重置</el-button>
-        <el-button type="primary" :loading="paymentBatchExporting" @click="exportPaymentBatches">导出批次</el-button>
+        <el-button type="primary" :loading="paymentBatchExporting" :disabled="paymentBatchesLoading" @click="exportPaymentBatches">导出批次</el-button>
         </div>
       </div>
 
@@ -204,8 +211,12 @@
       </div>
       <div v-if="paymentListView === 'paidDetails'">
         <el-form inline @submit.prevent="searchPaidDetails">
-          <el-form-item label="关键词">
-            <el-input v-model="paidDetailFilters.keyword" clearable maxlength="100" placeholder="付款批次、结算单、来源单或收款方" style="width:260px" />
+          <el-form-item label="付款记录状态">
+            <el-select v-model="paidDetailFilters.recordStatus" style="width:125px">
+              <el-option label="已登记" value="active" />
+              <el-option label="已撤销" value="voided" />
+              <el-option label="全部状态" value="all" />
+            </el-select>
           </el-form-item>
           <el-form-item label="付款来源">
             <el-select v-model="paidDetailFilters.settlementType" clearable placeholder="全部来源" style="width:125px">
@@ -225,6 +236,7 @@
           <el-form-item>
             <el-button type="primary" native-type="submit">查询</el-button>
             <el-button @click="resetPaidDetails">重置</el-button>
+            <el-button :loading="paidDetailsExporting" :disabled="paidDetailLoading" @click="exportPaidDetails">导出已付明细</el-button>
           </el-form-item>
         </el-form>
         <el-table v-loading="paidDetailLoading" :data="paidDetailRows" row-key="payment_id" stripe border>
@@ -242,6 +254,10 @@
           <el-table-column label="本次实付" width="120" align="right">
             <template #default="{ row }">¥{{ formatAmount(row.amount) }}</template>
           </el-table-column>
+          <el-table-column prop="record_status_label" label="付款记录状态" width="125" />
+          <el-table-column prop="payment_status_label" label="结算付款状态" width="125" />
+          <el-table-column prop="attribution_store_names" label="归属门店" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="expense_types" label="报销类型" min-width="130" show-overflow-tooltip />
           <el-table-column prop="account_name" label="付款账户" min-width="150" show-overflow-tooltip />
           <el-table-column label="经销商" width="130">
             <template #default="{ row }">{{ distributorText(row) }}</template>
@@ -251,6 +267,8 @@
           </el-table-column>
           <el-table-column prop="create_user" label="操作人" width="105" />
           <el-table-column prop="remark" label="付款备注" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="settlement_remark" label="结算备注" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="expense_remarks" label="业务备注" min-width="150" show-overflow-tooltip />
         </el-table>
         <el-pagination
           v-model:current-page="paidDetailPage" v-model:page-size="paidDetailPageSize"
@@ -593,6 +611,12 @@ const paymentCandidateStatusFilter = ref('')
 const paymentCandidateSourceFilter = ref(props.initialSource || '')
 const paymentCandidateSummary = ref(null)
 const paymentListView = ref('payable')
+const paymentKeyword = ref('')
+const appliedPaymentKeyword = ref('')
+function searchAllPayments() {
+  appliedPaymentKeyword.value = paymentKeyword.value.trim()
+  onPaymentListChange(paymentListView.value)
+}
 const paymentCandidateDistributorFilter = ref('')
 const paymentCandidateTaxFilter = ref('')
 const paymentCandidateNoFilter = ref('')
@@ -607,7 +631,9 @@ const paymentBatchStatusFilter = ref('active')
 const paymentBatchFilters = reactive({ batchNo: '', supplierName: '', distributorId: '', settlementType: '' })
 const paymentBatchDates = ref([])
 const paymentBatchExporting = ref(false)
-const paymentBatchFilterParams = () => ({ ...paymentBatchFilters, status: paymentBatchStatusFilter.value,
+let loadedPaymentBatchFilters = {}
+let loadedPaymentCandidateFilters = {}
+const paymentBatchFilterParams = () => ({ ...paymentBatchFilters, keyword: appliedPaymentKeyword.value, status: paymentBatchStatusFilter.value,
   startDate: paymentBatchDates.value?.[0] || '', endDate: paymentBatchDates.value?.[1] || '' })
 const changePaymentSource = () => {
   paymentCandidateData.value = []
@@ -617,7 +643,7 @@ const changePaymentSource = () => {
   searchPaymentCandidates()
 }
 const paidDetailSourceLabels = { supplier: '采购', expense: '费用', reimbursement: '报销' }
-const paidDetailFilters = reactive({ keyword: '', settlementType: '', distributorId: '' })
+const paidDetailFilters = reactive({ recordStatus: 'active', settlementType: '', distributorId: '' })
 const paidDetailDates = ref([])
 const paidDetailPage = ref(1)
 const paidDetailPageSize = ref(20)
@@ -625,13 +651,21 @@ const paidDetailTotal = ref(0)
 const paidDetailRows = ref([])
 const paidDetailLoading = ref(false)
 let paidDetailRequest = 0
-let appliedPaidDetailFilters = {}
+let appliedPaidDetailFilters = { ...paidDetailFilters }
+const paidDetailsExporting = ref(false)
+const paidDetailParams = () => ({ ...appliedPaidDetailFilters, keyword: appliedPaymentKeyword.value })
+async function exportPaidDetails() {
+  paidDetailsExporting.value = true
+  try { await api.exportPaidSettlementPaymentDetails(paidDetailParams()) }
+  catch (error) { ElMessage.error(error.response?.data?.message || '导出已付款明细失败') }
+  finally { paidDetailsExporting.value = false }
+}
 async function loadPaidDetails() {
   const request = ++paidDetailRequest
   paidDetailLoading.value = true
   try {
     const res = await api.getPaidSettlementPaymentDetails({
-      ...appliedPaidDetailFilters, page: paidDetailPage.value, pageSize: paidDetailPageSize.value
+      ...paidDetailParams(), page: paidDetailPage.value, pageSize: paidDetailPageSize.value
     })
     if (request !== paidDetailRequest) return
     if (res.code !== 0) throw new Error(res.message)
@@ -652,11 +686,12 @@ function searchPaidDetails() {
   loadPaidDetails()
 }
 function resetPaidDetails() {
-  Object.assign(paidDetailFilters, { keyword: '', settlementType: '', distributorId: '' })
+  Object.assign(paidDetailFilters, { recordStatus: 'active', settlementType: '', distributorId: '' })
   paidDetailDates.value = []
   searchPaidDetails()
 }
 const onPaymentListChange = view => {
+  if (view === 'payable') searchPaymentCandidates()
   if (view === 'paid') searchPaymentBatches()
   if (view === 'paidDetails') searchPaidDetails()
 }
@@ -667,7 +702,7 @@ const resetPaymentBatchFilters = () => {
 }
 const exportPaymentBatches = async () => {
   paymentBatchExporting.value = true
-  try { await api.exportSettlementPaymentBatches(paymentBatchFilterParams()) }
+  try { await api.exportSettlementPaymentBatches(loadedPaymentBatchFilters) }
   catch (error) { ElMessage.error('导出付款批次失败') }
   finally { paymentBatchExporting.value = false }
 }
@@ -815,14 +850,10 @@ const loadPaymentCandidates = async () => {
   paymentCandidatesLoading.value = true
   paymentCandidateSummary.value = null
   try {
-    const params = { ...paymentCandidateQuery }
-    if (paymentCandidateSourceFilter.value) params.settlementType = paymentCandidateSourceFilter.value
-    if (paymentCandidateStatusFilter.value) params.paymentStatus = paymentCandidateStatusFilter.value
-    if (paymentCandidateDistributorFilter.value) params.distributorId = paymentCandidateDistributorFilter.value
-    if (paymentCandidateTaxFilter.value) params.taxStatus = paymentCandidateTaxFilter.value
-    if (paymentCandidateNoFilter.value.trim()) params.settlementNo = paymentCandidateNoFilter.value.trim()
-    const res = await api.getSettlementPaymentCandidates(params)
+    const filters = paymentCandidateFilterParams()
+    const res = await api.getSettlementPaymentCandidates({ ...paymentCandidateQuery, ...filters })
     if (res.code === 0) {
+      loadedPaymentCandidateFilters = filters
       paymentCandidateSummary.value = res.data?.summary || null
       paymentCandidateData.value = res.data?.list || []
       paymentCandidateTotal.value = res.data?.pagination?.total || res.data?.total || 0
@@ -837,10 +868,10 @@ const loadPaymentCandidates = async () => {
 const loadPaymentBatches = async () => {
   paymentBatchesLoading.value = true
   try {
-    const params = { ...paymentBatchQuery, ...paymentBatchFilterParams() }
-    if (paymentBatchStatusFilter.value) params.status = paymentBatchStatusFilter.value
-    const res = await api.getSettlementPaymentBatches(params)
+    const filters = paymentBatchFilterParams()
+    const res = await api.getSettlementPaymentBatches({ ...paymentBatchQuery, ...filters })
     if (res.code === 0) {
+      loadedPaymentBatchFilters = filters
       paymentBatchData.value = res.data?.list || []
       paymentBatchTotal.value = res.data?.pagination?.total || res.data?.total || 0
     }
@@ -1035,15 +1066,18 @@ const submitImmediatePayment = async () => {
   }
 }
 
+const paymentCandidateFilterParams = () => ({
+  keyword: appliedPaymentKeyword.value,
+  settlementType: paymentCandidateSourceFilter.value,
+  paymentStatus: paymentCandidateStatusFilter.value,
+  distributorId: paymentCandidateDistributorFilter.value,
+  taxStatus: paymentCandidateTaxFilter.value,
+  settlementNo: paymentCandidateNoFilter.value.trim()
+})
+
 const handleExportPayments = async () => {
   try {
-    const params = {}
-    if (paymentCandidateSourceFilter.value) params.settlementType = paymentCandidateSourceFilter.value
-    if (paymentCandidateStatusFilter.value) params.paymentStatus = paymentCandidateStatusFilter.value
-    if (paymentCandidateDistributorFilter.value) params.distributorId = paymentCandidateDistributorFilter.value
-    if (paymentCandidateTaxFilter.value) params.taxStatus = paymentCandidateTaxFilter.value
-    if (paymentCandidateNoFilter.value.trim()) params.settlementNo = paymentCandidateNoFilter.value.trim()
-    await api.exportSettlementPayments(params)
+    await api.exportSettlementPayments(loadedPaymentCandidateFilters)
   } catch (err) {
     ElMessage.error('导出付款清单失败')
   }
