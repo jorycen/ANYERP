@@ -204,7 +204,7 @@
     </section>
 
     <ProductCategoryOperations v-if="activeDimension === 'productLine'" />
-    <section v-if="dashboard.kpis && !['customerSource', 'productLine'].includes(activeDimension)" class="kpi-grid">
+    <section v-if="dashboard.kpis && !['customerSource', 'productLine', 'categoryDetail'].includes(activeDimension)" class="kpi-grid">
       <article v-for="card in kpiCards" :key="card.key" class="kpi-card">
         <div class="kpi-icon" :class="card.color">
           <el-icon><component :is="card.icon" /></el-icon>
@@ -279,6 +279,7 @@
       </div>
     </details>
 
+    <template v-if="activeDimension !== 'categoryDetail'">
     <section v-show="activeDimension === 'store'" class="store-analysis">
       <DashboardPanel title="门店销售额与经营毛利对比" class="store-comparison">
         <div ref="storeComparisonRef" class="large-chart"></div>
@@ -609,6 +610,7 @@
       </DashboardPanel>
     </section>
     </template>
+    </template>
     <el-dialog v-model="salesCategoriesVisible" :title="salesCategoriesTitle" width="min(640px, 92vw)">
       <el-empty v-if="!dashboard.salesQuantityDetails" description="分类销量暂不可用" />
       <el-empty v-else-if="!salesCategoryRows.length" description="当前筛选范围暂无分类销量" />
@@ -624,7 +626,7 @@
 
 <script setup>
 import ProductCategoryOperations from './ProductCategoryOperations.vue'
-import { isDistributorAccount } from '../utils/user'
+import { getRoleCodes, isDistributorAccount } from '../utils/user'
 import {
   computed,
   defineComponent,
@@ -759,6 +761,8 @@ const dimensionTabs = [
   { label: '门店', value: 'store', icon: Shop },
   { label: '员工', value: 'employee', icon: UserFilled },
   ...(isDistributorAccount() ? [{ label: '产品类目', value: 'productLine', icon: Coin }] : []),
+  ...(getRoleCodes().some(role => ['manager', 'store_manager', 'store_admin'].includes(role))
+    ? [{ label: '产品分类经营明细', value: 'categoryDetail', icon: DataAnalysis }] : []),
   { label: '产品', value: 'product', icon: Box },
   { label: '客户来源', value: 'customerSource', icon: DataAnalysis },
   { label: '自营仓', value: 'warehouse', icon: Box }
@@ -1133,7 +1137,7 @@ async function loadOverview() {
       employeeId: filters.employeeId || undefined,
       productLine: filters.productLine || undefined,
       granularity: filters.granularity,
-      overallMetrics: ['overall', 'store'].includes(activeDimension.value) ? '1' : undefined,
+      overallMetrics: ['overall', 'store', 'categoryDetail'].includes(activeDimension.value) ? '1' : undefined,
       storeSort: storeRankingSort.value,
       salesQuantitySort: salesQuantitySort.value?.prop,
       salesQuantityOrder: salesQuantitySort.value?.order,

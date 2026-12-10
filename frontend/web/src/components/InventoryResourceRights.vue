@@ -717,7 +717,8 @@ function onEducationFileChange(event){
   educationImportResult.value=null
 }
 async function submitEducationImport(){
-  if(!educationFile.value)return ElMessage.warning('请选择教育优惠表')
+  const file = educationFile.value
+  if(!file)return ElMessage.warning('请选择教育优惠表')
   educationImporting.value=true
   try{
     const res=await api.importEducationSubsidyPolicies(file)
