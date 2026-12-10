@@ -1377,7 +1377,14 @@
         </el-descriptions>
 
         <el-table :data="settlementDetail.items || []" stripe border class="mt-20">
-          <el-table-column prop="request_no" label="采购单号" min-width="180" />
+          <el-table-column label="采购单号" min-width="180">
+            <template #default="{ row }">
+              <el-button v-if="row.purchase_request_id" link type="primary" @click="openPurchaseRequestDetail({ request_id: row.purchase_request_id })">
+                {{ row.purchase_request_no || row.request_no || '-' }}
+              </el-button>
+              <span v-else>{{ row.request_no || '-' }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="amount" label="结算金额" width="130">
             <template #default="{ row }">¥{{ row.amount }}</template>
           </el-table-column>

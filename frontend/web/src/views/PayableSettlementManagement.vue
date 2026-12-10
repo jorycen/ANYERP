@@ -157,8 +157,8 @@
         <el-table :data="detail.items || []" stripe border class="detail-table">
           <el-table-column label="采购单号" width="180">
             <template #default="{ row }">
-              <el-button v-if="row.purchase_request_id || (row.source_type === 'purchase' && row.source_id)" link type="primary" @click="openSourceDetail({ source_type: row.source_type, source_id: row.source_id, purchase_request_id: row.purchase_request_id, source_no: row.source_no })">
-                {{ row.source_no || row.request_no || '-' }}
+              <el-button v-if="row.purchase_request_id || (row.source_type === 'purchase' && row.source_id)" link type="primary" @click="openSourceDetail(row)">
+                {{ row.purchase_request_no || row.request_no || row.source_no || '-' }}
               </el-button>
               <span v-else>{{ row.request_no || '-' }}</span>
             </template>

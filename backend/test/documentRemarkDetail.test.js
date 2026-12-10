@@ -77,3 +77,20 @@ test('保存未返回时切换单据，旧响应不得写入另一单详情', as
   await running;
   assert.equal(f.events.length, 0);
 });
+
+test('采购结算详情按原单号补齐历史采购关联，限定结算所属经销商', async t => {
+  const { Op } = require('sequelize');
+  const item = { request_no: 'PO-LEGACY' };
+  const row = { settlement_id: 'SET', distributor_id: 'D1', settlement_type: 'supplier',
+    status: 'confirmed', payment_status: 'unpaid', total_amount: 100, items: [item] };
+  t.mock.method(M.Settlement, 'findByPk', async () => row);
+  t.mock.method(M.Distributor, 'findAll', async () => [{ distributor_id: 'D1', name: '经销商一' }]);
+  const lookup = t.mock.method(M.PurchaseRequest, 'findAll', async () => [{ request_id: 'P1', request_no: 'PO-LEGACY' }]);
+  const request = ctx({ id: 'SET' });
+  await payable.getSettlementDetail(request);
+  assert.equal(request.body.data.items[0].purchase_request_id, 'P1');
+  const [query] = lookup.mock.calls[0].arguments;
+  assert.equal(query.where.distributor_id, 'D1');
+  assert.deepEqual(query.where.request_no[Op.in], ['PO-LEGACY']);
+  assert.equal(query.where.status[Op.ne], 'deleted');
+});

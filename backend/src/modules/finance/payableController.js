@@ -400,6 +400,7 @@ async function enrichSettlementMetadata(rows, transaction = null) {
       if (payable.request_id) {
         const request = requestMap.get(String(payable.request_id));
         setDataValue(item, 'purchase_request_id', String(payable.request_id));
+        setDataValue(item, 'purchase_request_no', request?.request_no || payable.request_no || item.request_no);
         setDataValue(item, 'purchase_request', request ? request.toJSON() : null);
       }
       if (['expense', 'reimbursement'].includes(payable.source_type)) {
@@ -409,6 +410,7 @@ async function enrichSettlementMetadata(rows, transaction = null) {
         if (expense?.source_type === 'purchase' && expense.source_id) {
           const request = requestMap.get(String(expense.source_id));
           setDataValue(item, 'purchase_request_id', String(expense.source_id));
+          setDataValue(item, 'purchase_request_no', request?.request_no || expense.source_no);
           setDataValue(item, 'purchase_request', request ? request.toJSON() : null);
         }
       }
@@ -1717,6 +1719,24 @@ async function getSettlementDetail(ctx) {
   }
   assertDistributorOperation(ctx, settlement.distributor_id);
   await enrichSettlementMetadata([settlement]);
+  if (settlement.settlement_type === 'supplier') {
+    const oldItems = (settlement.items || []).filter(item => {
+      const data = item.toJSON ? item.toJSON() : item;
+      return !data.purchase_request_id && data.request_no;
+    });
+    if (oldItems.length) {
+      const where = { request_no: { [Op.in]: [...new Set(oldItems.map(item => item.request_no))] },
+        status: { [Op.ne]: 'deleted' } };
+      if (settlement.distributor_id) where.distributor_id = settlement.distributor_id;
+      applyDistributorFilter(where, ctx.state.user);
+      const requests = await PurchaseRequest.findAll({ where, attributes: ['request_id', 'request_no'] });
+      const byNumber = new Map(requests.map(request => [request.request_no, request.request_id]));
+      oldItems.forEach(item => {
+        const id = byNumber.get(item.request_no);
+        if (id) setDataValue(item, 'purchase_request_id', id);
+      });
+    }
+  }
   await enrichSettlementApprovalProgress([settlement]);
 
   const data = normalizeSettlement(settlement);
