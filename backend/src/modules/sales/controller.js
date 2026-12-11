@@ -777,7 +777,7 @@ const ORDER_EXPORT_HEADERS = [
   '收款金额汇总', '门店二维码', '现金', '国补POS（电脑）', '国补POS（手机平板）', '国补OMO（电脑）', '国补OMO（手机平板）',
   '定金抵扣', '旧机回收抵扣', '商场优惠券', '智店通POS', '线上OMO平台', '对公转账',
   '对私转账', '龙湖POS（北城专用）', '其他收款方式2', '收款明细', '归档状态', '开票状态', '开票信息',
-  '开票金额', '国补状态', '国补人', '国补人ID', '商品名称', '商品编码', 'SN码', 'IMEI1',
+  '开票金额', '国补状态', '国补人', '国补人ID', '商品名称', '商品分类', '商品编码', 'SN码', 'IMEI1',
   'IMEI2', '数量', '单价', '小计', '商品采购运费', '商品应收金额', '商品收款金额', '辅助销售人比例分配',
   '辅助销售人金额分配', '补录教育优惠', '商品提货运费', '追加商品', '退货商品', '预留字段1',
   '补录信息', '备注', '创建日期', '订单状态', '归档/作废时间', '操作人'
@@ -1172,7 +1172,12 @@ function exportReturnText(returns) {
     .join('；');
 }
 
-function buildOrderExportRows(orders, paymentMethodMap = {}) {
+function exportProductCategory(product, categoryById) {
+  return categoryById.get(String(product?.category_id || ''))?.path ||
+    product?.category_path_legacy || product?.category || '';
+}
+
+function buildOrderExportRows(orders, paymentMethodMap = {}, categoryById = new Map()) {
   return orders.flatMap(order => {
     const data = order.toJSON();
     const itemsSource = getExportArray(data, ['OrderItems', 'orderItems', 'items', 'goods']);
@@ -1255,6 +1260,7 @@ function buildOrderExportRows(orders, paymentMethodMap = {}) {
         国补人: isMainProduct ? firstNonEmpty(data, ['subsidy_person', 'subsidyPerson'], '') : '',
         国补人ID: isMainProduct ? firstNonEmpty(data, ['subsidy_id', 'subsidyId'], '') : '',
         商品名称: firstNonEmpty(item, ['product_name', 'productName', 'name'], '') || firstNonEmpty(product, ['name', 'product_name', 'productName'], ''),
+        商品分类: exportProductCategory(product, categoryById),
         商品编码: manufacturerCode,
         SN码: firstNonEmpty(item, ['sn_code', 'snCode', 'serialNo'], ''),
         IMEI1: firstNonEmpty(item, ['imei1', 'imei_1'], ''),
@@ -1325,6 +1331,7 @@ function buildDepositExportRows(deposits, paymentMethodMap = {}) {
       国补人: '',
       国补人ID: '',
       商品名称: '',
+      商品分类: '',
       商品编码: '',
       SN码: '',
       IMEI1: '',
@@ -1453,6 +1460,8 @@ function buildSalesReturnSettlementExportRows(settlements, options = {}) {
         开票状态: data.red_invoice_status === 'not_required' ? '不开票' : '红字发票待处理',
         开票金额: data.red_invoice_status === 'not_required' ? 0 : userReceivable,
         商品名称: item.product_name || '销售退单负向结算',
+        商品分类: options.categoryByProductId?.get(String(item.product_id ||
+          (sourceOrder.OrderItems || []).find(source => String(source.item_id) === String(item.order_item_id))?.product_id || '')) || '',
         商品编码: resolveExportManufacturerCode(item, manufacturerCodeById),
         数量: negativeQuantity,
         单价: unitPrice,
@@ -1529,7 +1538,7 @@ async function exportOrders(ctx) {
   }
   const productInclude = {
     model: Product,
-    attributes: ['product_id', 'product_code', 'manufacturer_code', 'name', 'category', 'config', 'accessory_type'],
+    attributes: ['product_id', 'product_code', 'manufacturer_code', 'name', 'category', 'category_id', 'category_path_legacy', 'config', 'accessory_type'],
     ...(productCode ? { where: { product_code: { [Op.like]: `%${productCode}%` } }, required: true } : {})
   };
 
@@ -1623,21 +1632,36 @@ async function exportOrders(ctx) {
     const data = order.toJSON ? order.toJSON() : order;
     return [String(data.order_id), data];
   }));
+  for (const order of returnOrderById.values()) {
+    for (const item of order.OrderItems || []) {
+      if (item.product_id) returnProductIds.push(String(item.product_id));
+    }
+  }
   const returnProducts = returnProductIds.length
     ? await Product.findAll({
-      where: { product_id: { [Op.in]: returnProductIds } },
-      attributes: ['product_id', 'manufacturer_code'],
+      where: { product_id: { [Op.in]: [...new Set(returnProductIds)] } },
+      attributes: ['product_id', 'manufacturer_code', 'category_id', 'category_path_legacy', 'category'],
       raw: true
     })
     : [];
   const returnManufacturerCodeById = new Map(returnProducts.map(product => [String(product.product_id), product.manufacturer_code || '']));
+  const categories = await require('../../models').ProductCategory.findAll({
+    attributes: ['category_id', 'parent_id', 'name', 'level', 'sort_order', 'status'], raw: true
+  });
+  const { byId: categoryById } = require('../report/dashboardDataSource').buildFinanceCategoryIndex(
+    categories.map(row => ({ categoryId: row.category_id, parentId: row.parent_id,
+      name: row.name, level: row.level, sortOrder: row.sort_order, status: row.status }))
+  );
+  const categoryByProductId = new Map(returnProducts.map(product =>
+    [String(product.product_id), exportProductCategory(product, categoryById)]));
   const paymentMethodMap = Object.fromEntries(paymentMethods.map(method => [method.code, method.name]));
   const rows = [
-    ...buildOrderExportRows(orders, paymentMethodMap),
+    ...buildOrderExportRows(orders, paymentMethodMap, categoryById),
     ...buildDepositExportRows(deposits, paymentMethodMap),
     ...buildSalesReturnSettlementExportRows(returnSettlements, {
       manufacturerCodeById: returnManufacturerCodeById,
-      returnOrderById
+      returnOrderById,
+      categoryByProductId
     })
   ].sort((a, b) => new Date(b.下单时间 || 0).getTime() - new Date(a.下单时间 || 0).getTime());
   sendExcel(ctx, rows, ORDER_EXPORT_HEADERS, `销售订单导出_${getChinaDateString()}.xlsx`, '订单明细');
