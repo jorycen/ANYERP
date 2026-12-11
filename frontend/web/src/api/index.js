@@ -264,6 +264,7 @@ function exportPaymentWorkbook(path, params, fileName) {
 }
 
 export default {
+  saveServiceProviderTarget: data => api.put('/report/product-category-operations/targets', data),
   getProductCategoryProfit: params => api.get('/report/product-category-operations/profit', { params }),
   getServiceProviderPickup: params => api.get('/report/product-category-operations/pickup', { params }),
   getSecondaryQuoteVendors: () => api.get('/inventory/secondary-quotes/vendors'),

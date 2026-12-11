@@ -276,26 +276,25 @@ async function createNodeTasks(instance, config, nodeIndex, roundNo, transaction
     await completeBusinessApproval(instance, transaction, actor, completionComment);
     return;
   }
-  let assigneeIds = await resolveApprovers(node, instance, transaction);
   const requester = Number(instance.applicant_staff_id);
   const managerRules = node.approvers.filter(rule => rule.type === 'store_manager');
   const remainingRules = node.approvers.filter(rule => rule.type !== 'store_manager');
-  if ((config.skipApplicantStoreManager || roundNo > 0) && requester && managerRules.length && assigneeIds.includes(requester)) {
-    const store = await Store.findByPk(instance.store_id, { attributes: ['manager_staff_id'], transaction });
-    if (Number(store?.manager_staff_id) === requester) {
-      const retained = remainingRules.length ? await resolveApprovers({ ...node, approvers: remainingRules }, instance, transaction, { allowEmpty: true }) : [];
-      const filtered = assigneeIds.filter(id => id !== requester || retained.includes(id));
-      const managed = parseJson(instance.payload_json, {}).managedBusiness;
-      if (filtered.length !== assigneeIds.length && (filtered.length || config.nodes[nodeIndex + 1] || !managed)) {
-        await writeLog(instance.instance_id, null, 'skip_store_manager', actor || { staffId: requester },
-          '申请人是单据所属门店店长，跳过本人的店长审批', { nodeIndex, nodeName: node.name, staffId: requester }, transaction);
-        if (!filtered.length) {
-          return createNodeTasks(instance, config, nodeIndex + 1, roundNo, transaction, actor, completionComment);
-        }
-        assigneeIds = filtered;
+  const canSkipManager = managerRules.length && (config.skipApplicantStoreManager || roundNo > 0);
+  const managed = parseJson(instance.payload_json, {}).managedBusiness;
+  let activeNode = node;
+  if (canSkipManager && (remainingRules.length || config.nodes[nodeIndex + 1] || !managed)) {
+    const managerIds = await resolveApprovers({ ...node, approvers: managerRules }, instance, transaction, { allowEmpty: true });
+    if (!managerIds.length || managerIds.includes(requester)) {
+      await writeLog(instance.instance_id, null, 'skip_store_manager', actor || { staffId: requester },
+        managerIds.length ? '申请人是单据所属门店店长，跳过店长审批' : '单据所属门店无可用店长，跳过店长审批',
+        { nodeIndex, nodeName: node.name, staffId: requester }, transaction);
+      if (!remainingRules.length) {
+        return createNodeTasks(instance, config, nodeIndex + 1, roundNo, transaction, actor, completionComment);
       }
+      activeNode = { ...node, approvers: remainingRules };
     }
   }
+  const assigneeIds = await resolveApprovers(activeNode, instance, transaction);
   const rows = assigneeIds.map((staffId, index) => ({
     task_id: generateUUID(),
     instance_id: instance.instance_id,

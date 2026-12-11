@@ -332,15 +332,35 @@ function mapProductRows(rows, canViewProfit) {
   };
 }
 
-function buildProductCategoryTree(rows) {
+function buildProductCategoryTree(rows, inventoryReport, productLine) {
   const roots = [];
   const nodes = new Map();
 
-  (rows || []).forEach(row => {
+  const inventoryByPath = new Map();
+  const inventoryCategories = new Set();
+  const asOf = Date.parse(inventoryReport?.meta?.asOf);
+  for (const detail of inventoryReport?.details || []) {
+    if (productLine && detail.category !== productLine && !detail.category.startsWith(productLine + '/')) continue;
+    inventoryCategories.add(detail.category);
+    const parts = detail.category.split('/').map(part => part.trim()).filter(Boolean).slice(0, 4);
+    const age = detail.inboundTime ? Math.floor((asOf - Date.parse(detail.inboundTime)) / 86400000) : NaN;
+    parts.forEach((_, index) => {
+      const path = parts.slice(0, index + 1).join('/');
+      const totals = inventoryByPath.get(path) || { inventoryAmount: 0, inventoryOver30Amount: 0, inventoryOver45Amount: 0 };
+      if (detail.costAmount != null) {
+        totals.inventoryAmount += detail.costAmount;
+        if (age > 30) totals.inventoryOver30Amount += detail.costAmount;
+        if (age > 45) totals.inventoryOver45Amount += detail.costAmount;
+      }
+      inventoryByPath.set(path, totals);
+    });
+  }
+
+  [...(rows || []), ...Array.from(inventoryCategories, categoryPath => ({ categoryPath }))].forEach(row => {
     const rawPath = String(row.categoryPath || row.category_path || row.category || '').trim();
     const parts = (rawPath || '未分类').split('/').map(part => part.trim()).filter(Boolean).slice(0, 4);
     if (!parts.length) parts.push('未分类');
-    const salesAmount = roundMoney(row.salesAmount);
+    const salesAmount = roundMoney(row.salesAmount || 0);
     const quantity = Number(row.quantity || 0);
     let parent = null;
 
@@ -365,6 +385,10 @@ function buildProductCategoryTree(rows) {
     .sort((left, right) => right.salesAmount - left.salesAmount || right.quantity - left.quantity || left.name.localeCompare(right.name, 'zh-CN'))
     .map(node => ({
       ...node,
+      averageSalePrice: node.quantity > 0 ? roundMoney(node.salesAmount / node.quantity) : null,
+      inventoryAmount: inventoryReport ? roundMoney(inventoryByPath.get(node.path)?.inventoryAmount || 0) : null,
+      inventoryOver30Amount: inventoryReport ? roundMoney(inventoryByPath.get(node.path)?.inventoryOver30Amount || 0) : null,
+      inventoryOver45Amount: inventoryReport ? roundMoney(inventoryByPath.get(node.path)?.inventoryOver45Amount || 0) : null,
       quantity: Number(node.quantity.toFixed(2)),
       orderCount: Number(node.orderCount || 0),
       grossProfit: roundMoney(node.grossProfit),
@@ -689,6 +713,9 @@ class DashboardService {
     };
 
     const focusPaths = require('./focusCategorySales').configuredFocusCategories(focusCategoryRows).map(node => node.path);
+    const categoryInventory = query.categoryInventory === '1' && profitVisible
+      ? await require('./inventoryReport').load({}, user, { storeIds })
+      : null;
     const focusSourceRows = await require('./dashboardCategorySales').loadCategorySales(
       this.dataSource, employeeOrderRows, employeePerformance.details, categoryIndex, filters.productLine
     );
@@ -805,7 +832,8 @@ class DashboardService {
         quantity: Number(row.quantity || 0),
         grossProfit: profitVisible ? roundMoney(row.grossProfit) : null
       })),
-      productCategoryAnalysis: buildProductCategoryTree(focusSourceRows),
+      productCategoryAnalysis: buildProductCategoryTree(focusSourceRows, categoryInventory, filters.productLine),
+      productCategoryInventoryAsOf: categoryInventory?.meta?.asOf || null,
       productAnalysis,
       productQuantities,
       salesQuantityDetails,

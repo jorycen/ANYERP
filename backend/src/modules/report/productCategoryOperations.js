@@ -1,7 +1,6 @@
 const { QueryTypes, Op } = require('sequelize');
 const { sequelize, Product, ProductCategory, OrderItem } = require('../../models');
 const { resolveFilters, queryFinancialProfit } = require('./financialProfitController');
-const { summarize } = require('./companyProfitDetails');
 const { buildFinanceCategoryIndex, RealtimeSqlDashboardDataSource } = require('./dashboardDataSource');
 const { summarizeTrend } = require('./dashboardService');
 const { isProductWarehouse } = require('./profitAttribution');
@@ -92,7 +91,7 @@ async function eventAllocations(events, categoryByProduct) {
       index.get(key).push({ path: categoryByProduct.get(row.productId) || '', amount: cents(row.amount) });
     }
   }
-  return events.flatMap(event => {
+  const allocations = events.flatMap(event => {
     const detail = event.detailItems || [];
     const paths = [...new Set(detail.map(item => categoryByProduct.get(productByItem.get(String(item.itemId))) || ''))];
     const mapped = event.productId ? categoryByProduct.get(event.productId) : paths.length === 1 ? paths[0] : '';
@@ -103,6 +102,7 @@ async function eventAllocations(events, categoryByProduct) {
     const remainder = cents(value) - split.reduce((sum, row) => sum + row.amount, 0);
     return remainder ? [...split, { path: '', amount: remainder }] : split;
   });
+  return { allocations, settlementByEvent: index };
 }
 
 function distribution(allocations, path) {
@@ -154,16 +154,24 @@ async function profit(ctx) {
   }]));
   const periods = { current: { ...summarizeTrend(currentSales), ...productMetrics(current) },
     previous: { ...summarizeTrend(previousSales), ...productMetrics(previous) }, yoy: { ...summarizeTrend(yoySales), ...productMetrics(yoy) } };
-  const days = new Map();
-  for (const event of current.profitDetails) {
-    if (!days.has(event.businessDate)) days.set(event.businessDate, []);
-    days.get(event.businessDate).push(event);
-  }
-  ctx.body = { code: 0, data: { month: ranges.current.startDate.slice(0, 7), amounts, path,
-    kpis: buildProductKpis(periods, inventory?.inventoryAmount ?? null), marginExcluded: periods.current.excludedFromMargin,
-    yoy: comparison(amounts.current.amount, amounts.yoy.amount), mom: comparison(amounts.current.amount, amounts.previous.amount),
-    trend: [...days].sort(([a], [b]) => a.localeCompare(b)).map(([date, events]) => ({ date, amount: summarize(events).productGrossProfit })),
-    categories: distribution(await eventAllocations(current.profitDetails, categoryByProduct), path) } };
+  const month = ranges.current.startDate.slice(0, 7);
+  const quarter = `${month.slice(0, 4)}-Q${Math.ceil(Number(month.slice(-2)) / 3)}`;
+  const quarterPeriod = quarterRange(quarter, localDate());
+  const serviceTargets = await require('./serviceProviderTargets').achievement(ctx.state.user, storeIds, quarterPeriod, index, dataSource, pairs);
+  const transactions = current.profitDetails.filter(event => ['sale', 'return'].includes(event.entryType));
+  const { allocations, settlementByEvent } = await eventAllocations(current.profitDetails, categoryByProduct);
+  const ownSales = transactions.filter(event => isProductWarehouse(event.storeId));
+  const settlementEvents = transactions.filter(event => !isProductWarehouse(event.storeId));
+  const ownMargin = ownSales.some(row => row.productGrossProfit == null) ? null :
+    ownSales.reduce((sum, row) => sum + cents(row.productGrossProfit), 0) / 100;
+  const pricingMargin = settlementEvents.some(row => row.productGrossProfit == null || !settlementByEvent.has(row.eventKey)) ? null :
+    settlementEvents.reduce((sum, row) => sum +
+      settlementByEvent.get(row.eventKey).reduce((amount, line) => amount + line.amount, 0), 0) / 100;
+  ctx.body = { code: 0, data: { month, amounts, path,
+    kpis: buildProductKpis(periods, inventory?.inventoryAmount ?? null),
+    productMargins: { sales: ownMargin, pricing: pricingMargin, total: amounts.current.amount },
+    serviceTargets, taskQuarter: quarter,
+    categories: distribution(allocations, path) } };
 }
 
 module.exports = { profit, monthRanges, quarterRange, distribution, comparison, categoryIndex, groups, pairs, select, localDate, cents, productMetrics, buildProductKpis };

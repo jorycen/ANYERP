@@ -87,14 +87,15 @@ function actualCostDetails(detail, layers) {
    evidenceReason:detail.evidenceReason };
  });
 }
-async function load(query,user){
+async function load(query,user,{storeIds}={}){
  const actual = query.costView === 'actual';
  const dims=dimensions(query.dimensions);
  const authorized = await resolveReportStoreIds(user);
  if (query.storeId && !authorized.includes('*') && !authorized.includes(String(query.storeId))) {
   throw Object.assign(Error('无权访问该门店库存报表'), { status: 403 });
  }
- const scope = await excludeVirtualReportStores(query.storeId ? [String(query.storeId)] : authorized);
+ const visibleScope = await excludeVirtualReportStores(query.storeId ? [String(query.storeId)] : authorized);
+ const scope = storeIds ? visibleScope.filter(id => storeIds.includes(String(id))) : visibleScope;
  return M.sequelize.transaction({readOnly:true},async transaction=>{
   const where={store_id:{[Op.in]:scope}};
   if(query.regionId)where.region_id=query.regionId;

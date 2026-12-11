@@ -7,22 +7,40 @@
       <el-alert v-if="profitError" :title="profitError" type="error" :closable="false" />
       <template v-if="profit">
         <div class="profit-grid">
-          <div v-for="metric in metrics" :key="metric.key" class="profit-tile">
-            <span>{{ metric.label }}</span>
-            <strong>{{ metricValue(metric, profit.kpis[metric.key].value) }}</strong>
-            <small>同比 {{ comparisonText(metric, profit.kpis[metric.key].yoy) }}</small>
-            <small>环比 {{ comparisonText(metric, profit.kpis[metric.key].mom) }}</small>
-            <small v-if="metric.key === 'grossProfit' && profit.amounts.current.pendingCount">已核算金额 · {{ profit.amounts.current.pendingCount }} 条待核算</small>
-            <small v-if="metric.key === 'grossMargin' && profit.marginExcluded">{{ profit.marginExcluded }} 条销售或退货未纳入</small>
-            <small v-if="metric.key === 'inventoryAmount'">当前库存快照</small>
+          <div v-for="card in financialCards" :key="card.label" class="profit-tile">
+            <span>{{ card.label }}</span>
+            <strong>{{ card.value == null ? '待核算' : currency(card.value) }}</strong>
+          </div>
+          <div v-for="provider in providerCards" :key="provider.id" class="profit-tile">
+            <span>{{ provider.name }}任务达成 · {{ profit.taskQuarter }}</span>
+            <small v-if="!provider.report">无权限</small>
+            <small v-for="row in provider.report?.rows || []" :key="row.category">
+              {{ row.category }} {{ taskValue(row, row.actual) }} /
+              {{ row.target == null ? '未配置' : taskValue(row, row.target) }}
+              <b v-if="row.percentage != null">{{ row.percentage }}%</b>
+            </small>
           </div>
         </div>
         <p class="muted" v-if="profit.amounts.current.pendingCount || profit.amounts.previous.pendingCount || profit.amounts.yoy.pendingCount">
           毛利按已核算金额比较。待核算明细数：本期 {{ profit.amounts.current.pendingCount }}、去年同期 {{ profit.amounts.yoy.pendingCount }}、上月同期 {{ profit.amounts.previous.pendingCount }}。
         </p>
-        <h3>产品端毛利趋势</h3>
-        <div v-if="profit.trend.length" ref="trendElement" class="trend-chart"></div>
-        <el-empty v-else description="本期暂无产品端毛利明细" :image-size="55" />
+        <el-button v-if="profit.serviceTargets.length" @click="showTargets">服务商季度任务配置</el-button>
+        <el-dialog v-model="targetOpen" :title="`服务商季度任务配置 · ${profit.taskQuarter}`" width="min(700px, 95vw)">
+          <el-table :data="targetRows" size="small">
+            <el-table-column prop="supplier" label="服务商" />
+            <el-table-column prop="category" label="品类" />
+            <el-table-column label="目标" min-width="200">
+              <template #default="{ row }">
+                <el-input-number v-model="row.target" :min="0" :precision="row.unit === 'quantity' ? 0 : 2" />
+                {{ row.unit === 'quantity' ? '台' : '元' }}
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="80">
+              <template #default="{ row }"><el-button link type="primary" :disabled="!(row.target > 0)" :loading="row.saving" @click="saveTarget(row)">保存</el-button></template>
+            </el-table-column>
+          </el-table>
+          <el-alert v-if="targetError" :title="targetError" type="error" :closable="false" />
+        </el-dialog>
         <div class="section-heading category-heading">
           <h3>品类毛利分布</h3>
           <el-breadcrumb separator="/">
@@ -83,15 +101,9 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import * as echarts from 'echarts'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import api from '../api'
 
-const metrics = [
-  { key: 'salesAmount', label: '销售额' }, { key: 'grossProfit', label: '产品端毛利' },
-  { key: 'grossMargin', label: '产品端毛利率', unit: 'percent' }, { key: 'orderCount', label: '成交单量', unit: 'count' },
-  { key: 'averageOrderValue', label: '客单价' }, { key: 'inventoryAmount', label: '库存经营（自有库）' }
-]
 const month = ref('')
 const year = ref('')
 const quarter = ref(null)
@@ -101,7 +113,6 @@ const profitLoading = ref(false)
 const pickupLoading = ref(false)
 const profitError = ref('')
 const pickupError = ref('')
-const trendElement = ref(null)
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detailError = ref('')
@@ -110,23 +121,40 @@ const detail = ref({ lines: [], total: 0, page: 1 })
 const breadcrumbs = computed(() => (profit.value?.path || '').split('/').filter(Boolean).map((name, i, parts) => ({ name, path: parts.slice(0, i + 1).join('/') })))
 const maxAmount = computed(() => Math.max(1, ...(profit.value?.categories || []).map(row => Math.abs(row.knownAmount))))
 const currency = value => new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(value)
-function metricValue(metric, value) {
-  if (value == null) return metric.key === 'grossProfit' ? '待核算' : '—'
-  if (metric.unit === 'percent') return `${value}%`
-  if (metric.unit === 'count') return Number(value).toLocaleString('zh-CN')
-  return currency(value)
+const financialCards = computed(() => [
+  { label: '产品销售额', value: profit.value?.kpis.salesAmount.value },
+  { label: '产品销售毛利', value: profit.value?.productMargins.sales },
+  { label: '产品定价毛利', value: profit.value?.productMargins.pricing },
+  { label: '总毛利', value: profit.value?.productMargins.total }
+])
+const providerCards = computed(() => [
+  { id: 'DIST001', name: '佳华' }, { id: 'DIST002', name: '汇一' }
+].map(provider => ({ ...provider, report: profit.value?.serviceTargets.find(row => row.distributorId === provider.id) })))
+const targetOpen = ref(false)
+const targetRows = ref([])
+const targetError = ref('')
+const taskValue = (row, value) => row.unit === 'quantity' ? `${value} 台` : currency(value)
+function showTargets() {
+  targetRows.value = profit.value.serviceTargets.flatMap(provider => provider.rows.map(row => ({
+    ...row, distributorId: provider.distributorId, supplier: provider.supplier, quarter: provider.quarter
+  })))
+  targetError.value = ''
+  targetOpen.value = true
 }
-function comparisonText(metric, comparison) {
-  if (comparison.rate != null) return `${comparison.rate > 0 ? '+' : ''}${comparison.rate}%`
-  if (comparison.difference != null) {
-    const value = metric.unit === 'percent' ? `${comparison.difference} 个百分点` : metricValue(metric, comparison.difference)
-    return `${comparison.difference > 0 ? '+' : ''}${value}`
+async function saveTarget(row) {
+  row.saving = true
+  targetError.value = ''
+  try {
+    const { distributorId, quarter, category, target } = row
+    await readReport(api.saveServiceProviderTarget({ distributorId, quarter, category, target }))
+    await loadProfit(profit.value?.path || '')
+  } catch (error) {
+    targetError.value = error.response?.data?.message || error.message
+  } finally {
+    row.saving = false
   }
-  return profit.value.kpis[metric.key].reason || '暂无可比数据'
 }
 const barStyle = amount => ({ width: `${Math.abs(amount) / maxAmount.value * 50}%` })
-let chart
-let resize
 let detailParams
 let profitRequest = 0
 let pickupRequest = 0
@@ -138,12 +166,6 @@ async function readReport(request) {
   return result.data
 }
 
-function disposeChart() {
-  resize?.disconnect()
-  chart?.dispose()
-  chart = null
-}
-
 async function loadProfit(path = '') {
   const request = ++profitRequest
   profitLoading.value = true
@@ -153,18 +175,7 @@ async function loadProfit(path = '') {
     if (request !== profitRequest) return
     profit.value = report
     month.value = report.month
-    await nextTick()
-    if (request !== profitRequest) return
-    disposeChart()
-    if (trendElement.value) {
-      chart = echarts.init(trendElement.value)
-      chart.setOption({ tooltip: { trigger: 'axis' }, grid: { left: 64, right: 22, top: 25, bottom: 32 },
-        xAxis: { type: 'category', data: report.trend.map(row => row.date.slice(5)) }, yAxis: { type: 'value' },
-        series: [{ name: '产品端毛利', type: 'line', data: report.trend.map(row => row.amount), showSymbol: true }] })
-      resize = new ResizeObserver(() => chart?.resize())
-      resize.observe(trendElement.value)
-    }
-  } catch (error) { if (request === profitRequest) { profitError.value = error.response?.data?.message || error.message; profit.value = null; disposeChart() } }
+  } catch (error) { if (request === profitRequest) { profitError.value = error.response?.data?.message || error.message; profit.value = null } }
   finally { if (request === profitRequest) profitLoading.value = false }
 }
 
@@ -204,7 +215,7 @@ async function loadDetails(page) {
 }
 
 onMounted(() => { loadProfit(); loadPickup() })
-onBeforeUnmount(() => { profitRequest++; pickupRequest++; detailRequest++; disposeChart() })
+onBeforeUnmount(() => { profitRequest++; pickupRequest++; detailRequest++ })
 </script>
 
 <style scoped>
@@ -216,7 +227,6 @@ onBeforeUnmount(() => { profitRequest++; pickupRequest++; detailRequest++; dispo
 .profit-tile { display: grid; gap: 6px; padding: 14px; background: #eef4f9; border-radius: 9px; }
 .profit-tile strong { font-size: 23px; }
 .profit-tile small, .muted { color: #53647a; }
-.trend-chart { width: 100%; height: 210px; }
 .provider + .provider { margin-top: 20px; }
 .bar-axis { height: 14px; position: relative; background: linear-gradient(90deg, transparent 49.7%, #a5b4c4 50%, transparent 50.3%); }
 .bar { position: absolute; left: 50%; top: 2px; height: 10px; border-radius: 2px; background: #1b78a6; }
