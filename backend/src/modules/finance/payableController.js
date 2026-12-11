@@ -2370,6 +2370,7 @@ async function getPaymentCandidates(ctx) {
 }
 
 async function exportPaymentCandidates(ctx) {
+  const importTemplate = ctx.query.importTemplate === '1';
   const where = buildPaymentCandidateWhere(ctx.query, ctx.state.user, paymentSearchTerm(ctx));
   const rows = await Settlement.findAll({
     where,
@@ -2393,8 +2394,8 @@ async function exportPaymentCandidates(ctx) {
     结算金额: Number(row.total_amount || 0),
     已付金额: Number(row.paid_amount || 0),
     剩余应付金额: getRemainingAmount(row),
-    本次付款金额: getRemainingAmount(row),
-    付款时间: moment().format('YYYY-MM-DD'),
+    本次付款金额: importTemplate ? '' : getRemainingAmount(row),
+    付款时间: importTemplate ? '' : moment().format('YYYY-MM-DD'),
     备注: '',
     归属门店: row.attribution_store_names,
     报销类型: row.payment_expense_types,
@@ -2427,7 +2428,7 @@ async function exportPaymentCandidates(ctx) {
     操作说明: '请在付款管理确认退款到账，不通过付款导入扣款'
   })), { header: ['业务类型','结算单号','供应商','结算金额','已到账金额','剩余退款负金额','归属门店','结算备注'] }), '供应商退款待到账');
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
-  const fileName = encodeURIComponent(`应付实际付款_${moment().format('YYYYMMDD_HHmmss')}.xlsx`);
+  const fileName = encodeURIComponent(`${importTemplate ? '付款结果导入模板' : '应付实际付款'}_${moment().format('YYYYMMDD_HHmmss')}.xlsx`);
 
   ctx.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   ctx.set('Content-Disposition', `attachment; filename*=UTF-8''${fileName}`);

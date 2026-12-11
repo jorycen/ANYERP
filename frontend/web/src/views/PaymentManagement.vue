@@ -68,14 +68,7 @@
           <el-button type="warning" :disabled="selectedPaymentCandidates.length === 0" @click="openBatchPayment">
             批量付款（已选 {{ selectedPaymentCandidates.length }}）
           </el-button>
-          <el-upload
-            :auto-upload="false"
-            :show-file-list="false"
-            accept=".xlsx,.xls"
-            :on-change="handlePaymentImportFile"
-          >
-            <el-button type="success">导入付款结果</el-button>
-          </el-upload>
+          <el-button type="success" @click="openPaymentImport">导入付款结果</el-button>
         </div>
       </div>
 
@@ -452,7 +445,29 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="paymentImportPreviewVisible" title="付款导入确认" width="860px">
+    <el-dialog v-model="paymentImportPreviewVisible" title="导入付款结果" width="min(860px, 95vw)"
+      :close-on-click-modal="!paymentImportBusy" :close-on-press-escape="!paymentImportBusy" :show-close="!paymentImportBusy">
+      <el-form label-width="90px">
+        <el-form-item label="付款账户">
+          <el-select v-model="paymentImportAccountId" placeholder="选择付款账户" filterable
+            :disabled="paymentImportBusy" @change="clearPaymentImportFile">
+            <el-option v-for="acc in settlementAccounts" :key="acc.account_id"
+              :label="formatSettlementAccountOption(acc)" :value="acc.account_id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <div class="payment-import-tools">
+        <el-button type="primary" plain :loading="paymentTemplateLoading" @click="downloadPaymentTemplate">下载导入模板</el-button>
+        <span>模板按当前查询范围生成。核对结算单号，填写本次付款金额，可填写付款时间和备注，并保留导入标识。</span>
+      </div>
+      <el-upload ref="paymentImportUpload" drag :auto-upload="false" :show-file-list="false"
+        :disabled="paymentImportBusy" accept=".xlsx,.xls" :on-change="handlePaymentImportFile">
+        <el-icon class="el-icon--upload"><Upload /></el-icon>
+        <div class="el-upload__text">将 Excel 文件拖到此处，或 <em>点击上传</em></div>
+      </el-upload>
+      <el-tag v-if="paymentImportFileName" class="payment-import-file" :closable="!paymentImportBusy"
+        @close="clearPaymentImportFile">{{ paymentImportFileName }}</el-tag>
+      <div v-if="paymentImportValidating" class="payment-import-file">正在校验付款结果…</div>
       <div v-if="paymentImportErrors.length > 0">
         <el-alert title="导入校验失败，整批未处理" type="error" show-icon :closable="false" />
         <el-table :data="paymentImportErrors" stripe border class="mt-20">
@@ -461,7 +476,7 @@
           <el-table-column prop="message" label="错误原因" min-width="260" />
         </el-table>
       </div>
-      <div v-else>
+      <div v-else-if="paymentImportRows.length">
         <el-alert
           :title="`本次将从账户「${selectedPaymentAccountName}」扣款，付款 ${paymentImportPreview.totalCount || 0} 笔，合计 ¥${paymentImportPreview.totalAmount || 0}`"
           type="warning"
@@ -499,9 +514,10 @@
         </el-table>
       </div>
       <template #footer>
-        <el-button @click="paymentImportPreviewVisible = false">关闭</el-button>
+        <el-button :disabled="paymentImportBusy" @click="paymentImportPreviewVisible = false">关闭</el-button>
         <el-button
-          v-if="paymentImportErrors.length === 0"
+          v-if="paymentImportRows.length && paymentImportErrors.length === 0"
+          :disabled="paymentImportValidating"
           type="primary"
           :loading="paymentImportCommitting"
           @click="commitPaymentImport"
@@ -599,6 +615,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Upload } from '@element-plus/icons-vue'
 import * as XLSX from 'xlsx'
 import api from '../api'
 import ExpenseInvoiceDialog from '../components/ExpenseInvoiceDialog.vue'
@@ -748,6 +765,12 @@ const paymentImportRows = ref([])
 const paymentImportRawRows = ref([])
 const paymentImportErrors = ref([])
 const paymentImportCommitting = ref(false)
+const paymentImportValidating = ref(false)
+const paymentTemplateLoading = ref(false)
+const paymentImportUpload = ref(null)
+const paymentImportFileName = ref('')
+const paymentImportAccountId = ref('')
+const paymentImportBusy = computed(() => paymentImportValidating.value || paymentImportCommitting.value)
 const paymentBatchDetailVisible = ref(false)
 const paymentBatchDetail = ref(null)
 const immediatePaymentVisible = ref(false)
@@ -764,7 +787,7 @@ const paymentCandidateQuery = reactive({ page: 1, pageSize: 20 })
 const paymentBatchQuery = reactive({ page: 1, pageSize: 20 })
 
 const selectedPaymentAccountName = computed(() => {
-  const account = settlementAccounts.value.find(acc => acc.account_id === paymentAccountId.value)
+  const account = settlementAccounts.value.find(acc => acc.account_id === paymentImportAccountId.value)
   return account ? formatSettlementAccountOption(account) : '-'
 })
 
@@ -1158,14 +1181,44 @@ const handleExportPayments = async () => {
   }
 }
 
+const clearPaymentImportFile = () => {
+  paymentImportUpload.value?.clearFiles()
+  paymentImportFileName.value = ''
+  paymentImportPreview.value = {}
+  paymentImportRows.value = []
+  paymentImportRawRows.value = []
+  paymentImportErrors.value = []
+}
+
+const openPaymentImport = () => {
+  clearPaymentImportFile()
+  paymentImportAccountId.value = paymentAccountId.value
+  paymentImportPreviewVisible.value = true
+}
+
+const downloadPaymentTemplate = async () => {
+  paymentTemplateLoading.value = true
+  try {
+    await api.exportSettlementPayments({ ...loadedPaymentCandidateFilters, importTemplate: 1 })
+  } catch (err) {
+    ElMessage.error(err.response?.data?.message || '下载付款结果导入模板失败')
+  } finally {
+    paymentTemplateLoading.value = false
+  }
+}
+
 const handlePaymentImportFile = async (file) => {
-  if (!paymentAccountId.value) {
+  if (paymentImportBusy.value) return
+  clearPaymentImportFile()
+  if (!paymentImportAccountId.value) {
     ElMessage.warning('请先选择付款账户')
     return
   }
 
   const rawFile = file.raw
   if (!rawFile) return
+  paymentImportFileName.value = rawFile.name
+  paymentImportValidating.value = true
 
   try {
     const buffer = await rawFile.arrayBuffer()
@@ -1180,21 +1233,23 @@ const handlePaymentImportFile = async (file) => {
 
     paymentImportRawRows.value = rows
     const res = await api.validateSettlementPaymentImport({
-      accountId: paymentAccountId.value,
+      accountId: paymentImportAccountId.value,
       rows
     })
 
     paymentImportPreview.value = res.data || {}
     paymentImportRows.value = res.data?.list || []
     paymentImportErrors.value = res.data?.errors || []
-    paymentImportPreviewVisible.value = true
   } catch (err) {
     ElMessage.error(err.response?.data?.message || '解析导入文件失败')
+  } finally {
+    paymentImportValidating.value = false
   }
 }
 
 const commitPaymentImport = async () => {
-  if (!paymentAccountId.value) {
+  if (paymentImportBusy.value || !paymentImportRows.value.length || paymentImportErrors.value.length) return
+  if (!paymentImportAccountId.value) {
     ElMessage.warning('请先选择付款账户')
     return
   }
@@ -1202,17 +1257,14 @@ const commitPaymentImport = async () => {
   paymentImportCommitting.value = true
   try {
     const res = await api.commitSettlementPaymentImport({
-      accountId: paymentAccountId.value,
+      accountId: paymentImportAccountId.value,
       rows: paymentImportRawRows.value
     })
 
     if (res.code === 0) {
       ElMessage.success(res.message || '付款导入成功')
       paymentImportPreviewVisible.value = false
-      paymentImportPreview.value = {}
-      paymentImportRows.value = []
-      paymentImportRawRows.value = []
-      paymentImportErrors.value = []
+      clearPaymentImportFile()
       loadPaymentCandidates()
       loadPaymentBatches()
       loadSettlementAccounts()
@@ -1241,6 +1293,18 @@ const openPaymentBatchDetail = async (row) => {
 </script>
 
 <style scoped>
+.payment-import-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.payment-import-file {
+  margin: 10px 0;
+}
+
 .section-header {
   display: flex;
   align-items: center;
