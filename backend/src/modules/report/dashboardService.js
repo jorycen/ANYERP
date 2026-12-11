@@ -238,7 +238,9 @@ function buildEmployeePerformance(orderRows, adjustmentRows, selectedEmployeeId,
       const baseProfitShare = baseProfitShares[index];
       const participantGrossProfitShare = roundMoney(baseProfitShare + participantAdjustment);
       const rank = rankMap.get(participant.key);
-      rank.salesAmount += salesShare;
+      const participantSales = index === participantCount - 1
+        ? roundMoney(toNumber(order.sales_amount) - salesShare * (participantCount - 1)) : salesShare;
+      rank.salesAmount += participantSales;
       rank.baseGrossProfit += baseProfitShare;
       rank.approvedAdjustment += participantAdjustment;
       rank.grossProfit += participantGrossProfitShare;
@@ -261,7 +263,7 @@ function buildEmployeePerformance(orderRows, adjustmentRows, selectedEmployeeId,
         role: order.participant_role || participant.role,
         participantCount,
         orderSalesAmount: roundMoney(order.sales_amount),
-        allocatedSalesAmount: salesShare,
+        allocatedSalesAmount: participantSales,
         orderBaseGrossProfit: canViewProfit ? roundMoney(order.base_gross_profit) : null,
         allocatedBaseGrossProfit: canViewProfit ? baseProfitShare : null,
         allocatedAdjustment: canViewProfit ? participantAdjustment : null,
@@ -592,6 +594,7 @@ class DashboardService {
     const { storeIds } = filters;
     const profitVisible = canViewProfit(user);
     filters.storeAssessment = profitVisible && !selfOnly && !filters.employeeId && !filters.productLine;
+    const breakdownFilters = filters.productLine ? { ...filters, allocateCustomerSourceCategory: true } : filters;
     if (leaderboardOnly && (!profitVisible || !user.staffId)) {
       const error = new Error('当前账号无权查看毛利榜单');
       error.status = 403;
@@ -628,7 +631,6 @@ class DashboardService {
       storeProductTypeQuantities,
       productRows,
       productLineRows,
-      productCategoryRows,
       employeeOrderRows,
       salesQuantityDetails,
       approvedAdjustments,
@@ -642,12 +644,11 @@ class DashboardService {
       recordDatabaseStage('productQuantities', () => this.dataSource.getStoreProductTypeQuantities(filters, ranges.current)),
       this.dataSource.getProductRows(filters, ranges.current),
       this.dataSource.getProductLineRows(filters, ranges.current),
-      this.dataSource.getProductCategoryRows(filters, ranges.current),
-      this.dataSource.getEmployeeOrderRows(filters, ranges.current),
+      this.dataSource.getEmployeeOrderRows(breakdownFilters, ranges.current),
       query.includeSalesQuantities === '1'
         ? this.salesQuantityDetails(user, query, filters, ranges.current)
         : null,
-      this.dataSource.getApprovedAdjustments(filters, ranges.current),
+      this.dataSource.getApprovedAdjustments(breakdownFilters, ranges.current),
       recordDatabaseStage('inventory', () => this.dataSource.getInventory({ ...filters, includeStoreAmounts: query.overallMetrics === '1', allRootCategories: true }))
     ]);
 
@@ -659,8 +660,9 @@ class DashboardService {
     const employeePerformance = buildEmployeePerformance(
       employeeOrderRows,
       approvedAdjustments,
-      query.employeeId,
-      profitVisible
+      filters.employeeId,
+      profitVisible,
+      { allDetails: true }
     );
     let companyWideGrossProfitRank = null;
     let companyWideGrossProfitTotal = null;
@@ -687,14 +689,15 @@ class DashboardService {
     };
 
     const focusPaths = require('./focusCategorySales').configuredFocusCategories(focusCategoryRows).map(node => node.path);
-    const focusSourceRows = productRows.map(row => ({ ...row,
-      categoryPath: categoryIndex.byId.get(String(row.categoryId || ''))?.path || row.categoryPath
-    }));
+    const focusSourceRows = await require('./dashboardCategorySales').loadCategorySales(
+      this.dataSource, employeeOrderRows, employeePerformance.details, categoryIndex, filters.productLine
+    );
     productAnalysis.focusCategories=require('./focusCategorySales').aggregateFocusCategories(focusSourceRows,focusPaths,profitVisible)
       .sort((a,b)=>b.salesAmount-a.salesAmount || a.categoryPath.localeCompare(b.categoryPath,'zh-CN'));
     const maxFocusSales = Math.max(0, ...productAnalysis.focusCategories.map(row => row.salesAmount));
     productAnalysis.focusCategories.forEach(row => { row.barWidth = maxFocusSales > 0 ? `${Math.max(0, row.salesAmount / maxFocusSales * 100).toFixed(2)}%` : '0%'; });
     productAnalysis.focusCategoryMode='category';
+    productAnalysis.quantityLabel = filters.employeeId ? '分摊销量' : '净销量';
     const previousStoreMap = new Map((previousStoreRanking || []).map(row => [String(row.storeId), row]));
     let overallRows = null, taskProgress = null;
     if (query.overallMetrics === '1') {
@@ -795,14 +798,14 @@ class DashboardService {
         periodCompare: comparisonRate(row.salesAmount, previousStoreMap.get(String(row.storeId))?.salesAmount)
       })),
       employeeRanking: require('../finance/expenseProfitDeduction').attachMonthly(employeePerformance.ranking,monthlyDeductions,!filters.productLine),
-      employeePerformanceDetails: employeePerformance.details,
+      employeePerformanceDetails: employeePerformance.details.slice(0, 100),
       productLineAnalysis: productLineRows.map(row => ({
         productLine: row.productLine,
         salesAmount: roundMoney(row.salesAmount),
         quantity: Number(row.quantity || 0),
         grossProfit: profitVisible ? roundMoney(row.grossProfit) : null
       })),
-      productCategoryAnalysis: buildProductCategoryTree(productCategoryRows),
+      productCategoryAnalysis: buildProductCategoryTree(focusSourceRows),
       productAnalysis,
       productQuantities,
       salesQuantityDetails,

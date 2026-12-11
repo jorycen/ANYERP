@@ -4097,9 +4097,13 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
         : (product.gross_profit_cost_mode === 'COMPANY_PRICE' ? 'COMPANY_PRICE' : 'PURCHASE_PRICE');
       const expectedPricingFlag = receiptCostMode === 'COMPANY_PRICE' ? 1 : 0;
       // 采购申请决定计价方式；入库只继承，不能通过入库请求改写采购事实。
-      const recoveryFoundationReceipt = String(inbound.source_type).toUpperCase() === 'SALES_COMPONENT_RECOVERY'
-        ? require('./conversionTax').splitReceipt(item.productId, Number(dbItem.unit_price || 0), `recovery:${inbound.source_no}`) : null;
-      const purchaseFoundationReceipt = recoveryFoundationReceipt || (isPurchaseInbound && purchaseRequest ? {
+      const receiptSource = String(inbound.source_type).toUpperCase();
+      const nonPurchaseFoundationReceipt = receiptSource === 'GIFT' ? {
+        productId: item.productId, unitCost: dbItem.unit_price, zeroCostConfirmed: true, invoiceType: '收据',
+        source: `gift:${inbound.source_no}`, reason: '获赠审批确认后按未税入库'
+      } : receiptSource === 'SALES_COMPONENT_RECOVERY'
+        ? require('./conversionTax').splitReceipt(item.productId, dbItem.unit_price, `recovery:${inbound.source_no}`) : null;
+      const purchaseFoundationReceipt = nonPurchaseFoundationReceipt || (isPurchaseInbound && purchaseRequest ? {
         productId: item.productId, purchaseId: purchaseRequest.request_id,
         purchaseNo: purchaseRequest.request_no, receiptItemId: dbItem.item_id,
         invoiceType: purchaseRequest.invoice_type, unitCost: dbItem.unit_price,

@@ -567,7 +567,7 @@
         <div class="panel-note">由商品分类管理统一设置，包含下级分类；重叠分类独立展示。</div>
         <ProductTable v-if="dashboard.productAnalysis.focusCategoryMode === 'category'"
           :rows="dashboard.productAnalysis.focusCategories || []" value-key="salesAmount"
-          value-label="销售额" variant="focus" :can-view-profit="dashboard.meta.canViewProfit" />
+          value-label="销售额" variant="focus" :quantity-label="dashboard.productAnalysis.quantityLabel" :can-view-profit="dashboard.meta.canViewProfit" />
         <el-alert v-else title="分类统计接口尚未升级，请部署后台后查看" type="info" :closable="false" />
       </DashboardPanel>
     </section>
@@ -694,6 +694,7 @@ const ProductTable = defineComponent({
     valueKey: { type: String, required: true },
     valueLabel: { type: String, required: true },
     valueType: { type: String, default: 'currency' },
+    quantityLabel: { type: String, default: '销量' },
     variant: { type: String, default: 'sales' },
     canViewProfit: { type: Boolean, default: false }
   },
@@ -714,7 +715,7 @@ const ProductTable = defineComponent({
         h('div', { class: 'product-table-head' }, [
           h('span', '排名'),
           h('span', props.variant === 'focus' ? '重点分类' : '产品名称'),
-          ...(showQuantity ? [h('span', '销量')] : []),
+          ...(showQuantity ? [h('span', props.quantityLabel)] : []),
           h('span', props.valueLabel),
           ...(showGrossProfit ? [h('span', props.variant === 'focus' ? '销售端毛利' : '毛利额')] : [])
         ]),

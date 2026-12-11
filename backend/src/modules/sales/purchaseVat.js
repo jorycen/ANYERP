@@ -20,8 +20,14 @@ function isService(line) {
 function taxError(message, pendingItems = []) {
   return Object.assign(new Error(message), { status: 409, code: 'ORDER_PURCHASE_TAX_PENDING', pendingItems });
 }
+function usesCompanyPriceWithoutPurchaseTax(line) {
+  return line.isNonSnProduct === true && !line.snCode && line.isCompanyPriced === true && !line.salesCostPolicy;
+}
 function calculateVat(lines, invoiceAmount, invoiceStatus) {
   if (String(invoiceStatus).trim() === '不开票' || Number(invoiceAmount) === 0) return { taxableAmount: 0, amount: 0 };
+  // Company settlement pricing is deducted in gross profit. Only the
+  // remaining lines participate in the legacy purchase-based VAT deduction.
+  lines = lines.filter(line => !usesCompanyPriceWithoutPurchaseTax(line));
   const bases = lines.map(x => x.purchaseTaxBasis);
   const pending = lines.filter(x => !x.purchaseTaxBasis || ![VERSION,LEGACY_VERSION].includes(x.purchaseTaxBasis.version) || x.purchaseTaxBasis.status !== 'confirmed');
   if (pending.length) {
@@ -213,4 +219,4 @@ async function attachPurchaseTaxBasis(order, lines, transaction, originIndex = n
   if(originIndex)return resolveDocumentTaxBasis(order,lines,transaction,originIndex);
   return require('../inventory/foundation').applySalesTaxBasis(order,lines,transaction);
 }
-module.exports = { VERSION, LEGACY_VERSION, normalizeInvoiceType, isService, confirmedZeroServiceTaxBasis, calculateVat, attachPurchaseTaxBasis, resolveDocumentTaxBasis };
+module.exports = { VERSION, LEGACY_VERSION, normalizeInvoiceType, isService, confirmedZeroServiceTaxBasis, usesCompanyPriceWithoutPurchaseTax, calculateVat, attachPurchaseTaxBasis, resolveDocumentTaxBasis };

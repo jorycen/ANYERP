@@ -1,10 +1,12 @@
+const { costAmount } = require('../../utils/costKnowledge');
+
 const TAXED = '专票13%';
 const UNTAXED = '收据';
 const MIXED = '混合票税';
 const money = amount => Math.round((amount + Number.EPSILON) * 100) / 100;
 
 function splitReceipt(productId, unitCost, source) {
-  return { productId, unitCost, zeroCostConfirmed: Number(unitCost) === 0, invoiceType: UNTAXED,
+  return { productId, unitCost, zeroCostConfirmed: costAmount(unitCost) === 0, invoiceType: UNTAXED,
     source, reason: '拆分或拆机回收按未税入库' };
 }
 
@@ -27,7 +29,7 @@ function deductibleCost(layers) {
 
 function assemblyReceipt(productId, unitCost, totalTargetCost, components, source) {
   const deductible = deductibleCost(components);
-  const base = { productId, unitCost, zeroCostConfirmed: Number(unitCost) === 0, source, components };
+  const base = { productId, unitCost, zeroCostConfirmed: costAmount(unitCost) === 0, source, components };
   if (deductible === null || deductible > totalTargetCost) {
     return { ...base, invoiceType: null, reason: '组装组件的票税或成本依据待核实' };
   }

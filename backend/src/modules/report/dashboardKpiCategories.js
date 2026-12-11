@@ -110,4 +110,4 @@ async function load(dataSource, { events, adjustments, categoryRows, totals, inv
   return summarize({ events, adjustments, linesById, index: buildFinanceCategoryIndex(categoryRows), totals, inventory, filters, profitVisible });
 }
 
-module.exports = { load, summarize };
+module.exports = { load, summarize, split };

@@ -268,11 +268,10 @@ function normalizeParticipants(order) {
   add(order.create_staff_id, order.create_user, 'primary');
   safeJsonArray(order.auxiliary_sales_list).forEach(item => {
     if (!item || typeof item !== 'object') return;
-    add(
-      item.staffId ?? item.staff_id ?? item.id,
-      item.name ?? item.staffName ?? item.staff_name ?? item.selected,
-      'auxiliary', item
-    );
+    const staffId = item.staffId ?? item.staff_id ?? item.id;
+    const name = item.name ?? item.staffName ?? item.staff_name ?? item.selected;
+    if (!staffId && ['', '无'].includes(String(name || '').trim())) return;
+    add(staffId, name, 'auxiliary', item);
   });
   return participants;
 }

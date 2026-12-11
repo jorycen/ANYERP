@@ -632,7 +632,7 @@ async function buildProductPricingDetails(orderId, transaction) {
   const products = productIds.length
     ? await Product.findAll({
         where: { product_id: productIds },
-        attributes: ['product_id', 'name', 'category', 'category_id', 'category_path_legacy', 'brand', 'accessory_type', 'gross_profit_cost_mode'],
+        attributes: ['product_id', 'name', 'category', 'category_id', 'category_path_legacy', 'brand', 'accessory_type', 'gross_profit_cost_mode', 'need_sn'],
         transaction,
         raw: true
       })
@@ -732,6 +732,7 @@ async function buildProductPricingDetails(orderId, transaction) {
       accessoryType: product.accessory_type || '',
       pnCode: row.pn_code || '',
       snCode: row.sn_code || '',
+      isNonSnProduct: product.need_sn != null && Number(product.need_sn) === 0,
       quantity,
       unitPricing: effectivePricing.unitPricing,
       pricingAmount: effectivePricing.unitPricing === null ? null : roundMoney(effectivePricing.unitPricing * quantity),

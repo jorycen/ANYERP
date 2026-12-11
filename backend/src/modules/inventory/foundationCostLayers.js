@@ -4,7 +4,7 @@ function combineUnitCost(layers) {
   let total = 0;
   let quantity = 0;
   for (const layer of layers) {
-    if (layer.unitCost === null) return null;
+    if (layer.unitCost === null || (layer.unitCost === 0 && layer.estimated)) return null;
     total += layer.unitCost * layer.quantity;
     quantity += layer.quantity;
   }
@@ -30,7 +30,7 @@ function changeLayers(basis, previousQuantity, quantity, receipt) {
       return layers.concat(receipt.costLayers.map(layer => ({ ...layer })));
     }
     const raw = costAmount(receipt?.unitCost);
-    const unitCost = raw > 0 || (raw === 0 && receipt?.zeroCostConfirmed === true) ? raw : null;
+    const unitCost = raw > 0 || (raw === 0 && receipt?.zeroCostConfirmed === true && !receipt.costEstimated) ? raw : null;
     const last = layers[layers.length - 1];
     const invoiceType = receipt?.invoiceType || null;
     const estimated = Boolean(receipt?.costEstimated);

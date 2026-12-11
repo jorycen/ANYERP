@@ -1091,10 +1091,12 @@ async function fillMissingDailySettlementAccounts(details, transaction) {
   }
 }
 
+function hasExpenseDraftManagementRole(user) {
+  return getUserRoles(user).some(role => ['boss', 'admin', 'manager', 'store_manager'].includes(role));
+}
+
 function canManageExpenseDraft(user, record) {
-  const roles = getUserRoles(user);
-  const privileged = roles.some(role => ['boss', 'admin', 'manager', 'store_manager'].includes(role));
-  return privileged
+  return hasExpenseDraftManagementRole(user)
     || String(user?.staffId || user?.id || '') === String(record.applicant_staff_id || '')
     || String(user?.name || '') === String(record.applicant_name || record.create_user || '');
 }
@@ -1212,6 +1214,20 @@ async function getExpenseList(ctx) {
       idColumn: 'Expense.expense_id'
     })
   };
+  if (ctx.query.reimbursementOnly === '1') {
+    // The list already applies the user's store and distributor scope.
+    const owner = hasExpenseDraftManagementRole(user) ? 'TRUE' : `(
+      BINARY COALESCE(CAST(Expense.applicant_staff_id AS CHAR), '') = ${sequelize.escape(String(user.staffId || user.id || ''))}
+      OR BINARY COALESCE(NULLIF(Expense.applicant_name, ''), Expense.create_user, '') = ${sequelize.escape(String(user.name || ''))}
+    )`;
+    const editable = sequelize.literal(`CASE WHEN ${owner} AND (
+      Expense.status = 'draft' OR (
+        Expense.source_type = 'expense' AND Expense.status IN ('withdrawn', 'rejected')
+      )
+    ) THEN 1 ELSE 0 END`);
+    expenseQuery.attributes = { include: [[editable, 'can_edit_reimbursement']] };
+    expenseQuery.order.unshift([editable, 'DESC']);
+  }
   const result = exportMode
     ? { count: 0, rows: await Expense.findAll(expenseQuery) }
     : await Expense.findAndCountAll({ ...expenseQuery, ...paginate({}, { page, pageSize }) });

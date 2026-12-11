@@ -138,7 +138,7 @@ function buildChinaDateRange(startDate, endDate) {
 /**
  * 销售订单列表
  */
-async function auxiliaryStaff(ctx) {
+async function auxiliaryStaff(ctx, staffIds) {
   const user = ctx.state.user || {};
   const distributorId = user.distributorId;
   const allowedDistributorIds = require('../../utils/distributorScope').accessibleDistributorIds(user);
@@ -175,6 +175,7 @@ async function auxiliaryStaff(ctx) {
 
   const rows = await Staff.findAll({
     where: { ...accountTypeWhere('business'),
+      ...(Array.isArray(staffIds) ? { staff_id: { [Op.in]: staffIds } } : {}),
       ...(!globalScope ? { [Op.or]: ownershipConditions } : {}),
       is_deleted: 0,
       status: 1
@@ -2206,6 +2207,27 @@ function normalizeAuxiliarySalesList(value) {
   }, []);
 }
 
+async function validateAuxiliarySales(ctx, list) {
+  if (!list?.length) return list;
+  const people = list.filter(person => person.staffId || !['', '无'].includes(person.name));
+  if (people.some(person => !/^[1-9]\d*$/.test(String(person.staffId || '')))) {
+    ctx.throw(400, '辅助销售必须选择有效员工');
+  }
+  if (!people.length) return people;
+  const options = { state: ctx.state, throw: ctx.throw.bind(ctx) };
+  await auxiliaryStaff(options, people.map(person => person.staffId));
+  const byId = new Map(options.body.data.map(person => [String(person.staffId), person]));
+  for (const person of people) {
+    const employee = byId.get(String(person.staffId));
+    if (!employee) {
+      ctx.throw(400, '辅助销售员工已停用或不在可选范围');
+    }
+    person.name = employee.name;
+    person.selected = employee.name;
+  }
+  return people;
+}
+
 function normalizeOrderExtendedFields(source = {}) {
   const fieldAliases = {
     customer_source_detail: ['customer_source_detail', 'customerSourceDetail'],
@@ -2646,6 +2668,9 @@ async function createSalesRecord(ctx, creation) {
   const actualStoreId = existingOrder?.store_id || storeId || user.storeId || '';
   if (!actualStoreId) ctx.throw(400, '请选择门店');
   await assertOrderStoreVisible(actualStoreId, user, '无权操作该门店订单');
+  if (extendedOrderFields.auxiliary_sales_list) {
+    extendedOrderFields.auxiliary_sales_list = await validateAuxiliarySales(ctx, extendedOrderFields.auxiliary_sales_list);
+  }
 
   const normalizedItems = items.map(item => applyOrderItemDefaults(normalizeOrderItemInput(item)));
   const selectedEducationSubsidy = await resolveOrderEducationSubsidyAmounts(normalizedItems);
@@ -3230,8 +3255,35 @@ async function detail(ctx) {
   const foundationRows = await require('../inventory/foundation').salesBasis(order,
     (result.OrderItems || items).map(item => ({ itemId: item.item_id, productId:item.product_id, snId:item.sn_id, snCode:item.sn_code })), null);
   const foundationByItem = new Map(foundationRows.map(line => [String(line.itemId), line.inventoryFoundation]));
-  result.OrderItems = (result.OrderItems || items).map(item => {
+  const detailItems = result.OrderItems || items;
+  const detailProductIds = [...new Set(detailItems.map(item => item.product_id).filter(Boolean))];
+  const detailProducts = detailProductIds.length ? await Product.findAll({
+    where: { product_id: detailProductIds },
+    attributes: ['product_id', 'category_id', 'category_path_legacy', 'need_sn', 'gross_profit_cost_mode'],
+    raw: true
+  }) : [];
+  const detailCategories = detailProducts.some(product => product.category_id)
+    ? await require('../../models').ProductCategory.findAll({ attributes: ['category_id', 'parent_id', 'name'], raw: true })
+    : [];
+  const detailProductById = new Map(detailProducts.map(product => [String(product.product_id), product]));
+  const detailCategoryById = new Map(detailCategories.map(category => [String(category.category_id), category]));
+  const { salesCostPolicy, hasZeroPurchaseCost } = require('./serviceCostPolicy');
+  const { usesCompanyPriceWithoutPurchaseTax } = require('./purchaseVat');
+  result.OrderItems = detailItems.map(item => {
     const basis = { ...foundationByItem.get(String(item.item_id)) };
+    const product = detailProductById.get(String(item.product_id));
+    const policy = salesCostPolicy(item.pn_code, product, detailCategoryById);
+    const purchaseTaxDisplay = {
+      salesCostPolicy: policy,
+      isNonSnProduct: product?.need_sn != null && Number(product.need_sn) === 0,
+      snCode: item.sn_code,
+      isCompanyPriced: (basis.basisId ? basis.costMode : product?.gross_profit_cost_mode) === 'COMPANY_PRICE'
+    };
+    if (hasZeroPurchaseCost(purchaseTaxDisplay)) {
+      basis.invoiceTypeLabel = '不适用（零采购成本服务）';
+    } else if (basis.status === 'pending' && !order.archive_time && usesCompanyPriceWithoutPurchaseTax(purchaseTaxDisplay)) {
+      basis.invoiceTypeLabel = '采购票税待核实（不影响归档）';
+    }
     if (!canSeeCost(ctx.state.user)) { delete basis.purchaseCost; delete basis.companyPrice; delete basis.source; }
     return { ...item, inventory_foundation: basis };
   });
@@ -3612,6 +3664,10 @@ async function update(ctx) {
 
   const nextStatus = data.order_status || data.status;
   const previousStatus = order.order_status;
+  if (data.auxiliary_sales_list || (isArchiveStatus(nextStatus) && !isArchiveStatus(previousStatus))) {
+    const people = data.auxiliary_sales_list || normalizeAuxiliarySalesList(order.auxiliary_sales_list);
+    data.auxiliary_sales_list = await validateAuxiliarySales(ctx, people);
+  }
   const originalStoreId = order.store_id;
   if (isCancelStatus(nextStatus) && !isCancelStatus(previousStatus) && !isVoidableSalesOrder(previousStatus)) {
     if (String(previousStatus || '').trim() === 'draft') ctx.throw(400, '当前订单是草稿，请通过删除草稿处理');

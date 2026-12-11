@@ -53,3 +53,26 @@ test('人工计价方式覆盖不被SN同步覆盖',async t=>{
   await I.captureSn({sn_id:'S',sn_code:'SN',product_id:'P',store_id:'A',status:'in_stock',inbound_price:2000,gross_profit_use_standard_price:1},{transaction:tx,previousSn:{status:'in_stock',inbound_price:2000,gross_profit_use_standard_price:0}});
   a.equal(basis.cost_mode,'PURCHASE_PRICE');a.equal(basis.revision,3);
 });
+
+test('入库基础档案将明确零成本记为未税，并保留缺失成本', async t => {
+  I.enable();
+  const created = [];
+  t.mock.method(M.SnLog, 'findAll', async () => []);
+  t.mock.method(M.InventoryFoundation, 'findByPk', async () => null);
+  t.mock.method(M.InventoryFoundation, 'create', async value => { created.push(value); return value; });
+  t.mock.method(M.InventoryFoundationRef, 'findByPk', async () => null);
+  t.mock.method(M.InventoryFoundationRef, 'create', async () => {});
+  t.mock.method(M.Product, 'findByPk', async () => ({name: '配件', need_sn: 0}));
+  t.mock.method(M.ProductPrice, 'findOne', async () => null);
+  const receipt = {productId: 'P', unitCost: '0.00', zeroCostConfirmed: true, invoiceType: '专票13%'};
+  const sn = {sn_id: 'S', product_id: 'P', store_id: 'A', status: 'in_stock'};
+  await I.captureSn({...sn, inbound_price: '0.00'}, {transaction: tx, foundationReceipt: receipt});
+  await I.captureSn({...sn, inbound_price: null}, {transaction: tx, foundationReceipt: {...receipt, unitCost: null}});
+  const inventory = {inventory_id: 1, product_id: 'P', store_id: 'A', normal_qty: 1};
+  await I.captureInventory(inventory, {transaction: tx, foundationReceipt: receipt});
+  await I.captureInventory(inventory, {transaction: tx, foundationReceipt: {...receipt, costEstimated: true}});
+  a.deepEqual(created.map(row => row.purchase_cost), [0, null, 0, null]);
+  a.equal(created[0].invoice_type, '收据');
+  a.equal(created[0].source_data.purchaseBasis.receipt.originalInvoiceType, '专票13%');
+  a.equal(created[2].invoice_type, '收据');
+});

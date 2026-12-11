@@ -15,7 +15,7 @@ function consensus(productId, facts, source) {
     fact.source.costLayers.every(layer => layer.unitCost === fact.purchaseCost);
   const hasUniformCost = facts.length > 0 && facts.every(f => f?.purchaseCost != null && f.status !== 'conflict' && uniform(f)) && prices.size === 1;
   return { productId, unitCost: hasUniformCost ? facts[0].purchaseCost : null,
-    zeroCostConfirmed: hasUniformCost && facts[0].purchaseCost === 0,
+    zeroCostConfirmed: Boolean(confirmed && hasUniformCost && facts[0].purchaseCost === 0 && facts.every(fact => !fact.costEstimated && !fact.source?.movement?.costEstimated)),
     costEstimated: hasUniformCost && facts.some(f => f.costEstimated),
     invoiceType: confirmed ? facts[0].invoiceType : null,
     deductibleUnitCost: facts.length === 1 ? facts[0]?.deductibleUnitCost : undefined,
