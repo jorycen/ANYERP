@@ -394,7 +394,7 @@
           <div class="filter-bar">
             <el-select v-model="expenseQuery.distributorId" clearable filterable placeholder="经销商" style="width:180px"><el-option v-for="item in distributorOptions" :key="item.distributor_id" :label="item.name" :value="item.distributor_id" /></el-select>
             <el-input v-model="expenseQuery.creator" clearable placeholder="制单人" style="width:140px" />
-            <el-input v-if="!expenseView" v-model="expenseQuery.keyword" clearable maxlength="100"
+            <el-input v-model="expenseQuery.keyword" clearable maxlength="100"
               placeholder="搜索单号、制单人、金额、收款账号、备注" style="width:300px"
               @keyup.enter="searchExpenseFilters" @clear="searchExpenseFilters" />
             <el-select v-if="!expenseView" v-model="expenseQuery.status" clearable placeholder="全部状态"
@@ -454,7 +454,13 @@
                 <span v-else>—</span>
               </template>
             </el-table-column>
-            <el-table-column v-if="expenseView !== 'reimbursement-query'" label="操作" width="380">
+            <el-table-column v-if="expenseView === 'reimbursement-query'" label="操作" width="140">
+              <template #default="{ row }">
+                <el-button v-if="row.can_edit_reimbursement" link type="primary" @click="handleEditExpense(row)">编辑</el-button>
+                <el-button v-if="row.can_edit_reimbursement && (row.status === 'draft' || row.can_manage_rejected)" link type="success" @click="handleSubmitExpenseDraft(row)">提交</el-button>
+              </template>
+            </el-table-column>
+            <el-table-column v-else label="操作" width="380">
               <template #default="{ row }">
                 <el-button v-if="row.status === 'draft'" link type="primary" @click="handleEditExpense(row)">编辑</el-button>
                 <el-button v-if="row.can_edit_withdrawn || row.can_manage_rejected" link type="primary" @click="handleEditExpense(row)">编辑</el-button>
@@ -2223,7 +2229,7 @@ const handleExportProductSettlement = () => runListExport('product-settlement', 
 const expenseViewParams = () => ({
   ...(expenseView.value ? { reimbursementOnly: '1' } : { expenseOnly: '1' }),
   ...(expenseView.value === 'application' ? { scope: 'my', status: 'draft,withdrawn,pending,rejected,cancelled' } : {}),
-  ...(expenseView.value === 'reimbursement-query' ? { keyword: '', status: '' } : {})
+  ...(expenseView.value === 'reimbursement-query' ? { status: '' } : {})
 })
 watch(expenseView, () => {
   expenseData.value = []
