@@ -19,20 +19,29 @@ function define(name, fields, indexes = []) {
   );
 }
 const Config = define('CONFIG', { data: json, version: num });
-const Goods = define('GOODS', {
-  title: D.STRING(255),
-  category: str,
-  online: D.BOOLEAN,
-  rank: num,
-  featured: D.BOOLEAN,
-  info: json,
-  version: num,
-});
+const Goods = define(
+  'GOODS',
+  {
+    code: str,
+    child: str,
+    title: D.STRING(255),
+    category: str,
+    online: D.BOOLEAN,
+    rank: num,
+    featured: D.BOOLEAN,
+    info: json,
+    version: num,
+  },
+  [unique('code')],
+);
 const Sku = define(
   'SKU',
   {
     goods: str,
     product: str,
+    pn: str,
+    image: D.TEXT,
+    note: D.STRING(500),
     label: D.STRING(180),
     stock: num,
     held: { type: num, defaultValue: 0 },
@@ -89,9 +98,36 @@ const Credit = define(
   },
   [unique('sale'), unique('activePhone'), { fields: ['owner', 'month'] }],
 );
-const tables = [Config, Goods, Sku, Orders, Basket, Address, Contact, Qr, Link, Visit, Credit];
+const ImportLog = define(
+  'IMPORT_LOG',
+  {
+    actor: str,
+    mode: str,
+    batch: str,
+    code: str,
+    fingerprint: str,
+    detail: json,
+  },
+  [unique('batch', 'code'), { fields: ['created'] }],
+);
+const tables = [ImportLog, Config, Goods, Sku, Orders, Basket, Address, Contact, Qr, Link, Visit, Credit];
 async function migrate() {
-  for (const model of tables) await model.sync();
+  const qi = sequelize.getQueryInterface();
+  for (const model of tables) {
+    if (model === Goods || model === Sku) {
+      const table = model.getTableName();
+      if (await qi.tableExists(table)) {
+        const cols = await qi.describeTable(table);
+        for (const key of model === Goods ? ['code', 'child'] : ['pn', 'image', 'note']) {
+          if (!cols[key])
+            await qi.addColumn(table, key, { type: model.rawAttributes[key].type, allowNull: true });
+        }
+      }
+    }
+    await model.sync();
+  }
+  // 原商品用原 ID 作为稳定编码，旧 SKU 不自动猜测 PN。
+  await Goods.update({ code: sequelize.fn('upper', sequelize.col('id')) }, { where: { code: null } });
   await Config.findOrCreate({
     where: { id: 'main' },
     defaults: {
@@ -126,6 +162,7 @@ module.exports = {
   Link,
   Visit,
   Credit,
+  ImportLog,
   migrate,
   config,
 };

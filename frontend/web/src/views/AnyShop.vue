@@ -26,7 +26,7 @@
         <el-input
           clearable
           v-model="q"
-          :placeholder="tab === 'orders' ? '完整手机号或订单号' : '搜索商品标题'"
+          :placeholder="tab === 'orders' ? '完整手机号或订单号' : '标题 / 编码 / PN'"
           @keyup.enter="search"
           @clear="search"
         />
@@ -36,19 +36,44 @@
             :key="s"
             :value="s"
         /></el-select>
+        <el-cascader
+          v-if="tab === 'goods'"
+          clearable
+          placeholder="全部分类"
+          :options="options"
+          :props="categoryProps"
+          v-model="filter"
+          @change="search"
+        />
         <el-button @click="search">查询</el-button
         ><el-button v-if="tab === 'goods'" type="primary" @click="edit()">添加商城商品</el-button>
       </div>
-      <el-table v-if="tab === 'goods'" :data="rows" empty-text="暂无商品，请先维护分类，再从 ERP 添加商品">
+      <ShopBatch v-if="tab === 'goods'" :cfg="cfg" :selection="selected" @done="load" />
+      <el-table
+        @selection-change="selected = $event"
+        v-if="tab === 'goods'"
+        :data="rows"
+        empty-text="暂无商品，请先维护分类，再从 ERP 添加商品"
+      >
+        <el-table-column type="selection" width="45" /><el-table-column
+          prop="code"
+          label="主商品编码"
+          min-width="130"
+        />
         <el-table-column label="主图" width="90"
           ><template #default="{ row }"
             ><el-image :src="row.cover" fit="contain" style="width: 62px; height: 62px" /></template
         ></el-table-column>
-        <el-table-column prop="title" label="商城标题" /><el-table-column prop="category" label="分类" />
+        <el-table-column prop="title" label="商城标题" /><el-table-column label="分类"
+          ><template #default="{ row }">{{
+            [row.category, row.child].filter(Boolean).join(' / ')
+          }}</template></el-table-column
+        >
         <el-table-column label="规格 / 售价 / 可售 / 预占" min-width="240"
           ><template #default="{ row }"
             ><div v-for="s in row.skus" :key="s.id">
-              {{ s.label }} · {{ row.ask ? '咨询价格' : '¥' + s.price }} · {{ s.available }} / {{ s.held }}
+              {{ s.pn }} · {{ s.label }} · {{ row.ask ? '咨询价格' : '¥' + s.price }} · {{ s.available }} /
+              {{ s.held }}
             </div></template
           ></el-table-column
         >
@@ -60,9 +85,7 @@
         <el-table-column label="操作"
           ><template #default="{ row }"
             ><el-button link type="primary" @click="edit(row)">编辑</el-button
-            ><el-button link @click="submit('goods', { ...row, online: !row.online })">{{
-              row.online ? '下架' : '上架'
-            }}</el-button></template
+            ><el-button link @click="toggle(row)">{{ row.online ? '下架' : '上架' }}</el-button></template
           ></el-table-column
         >
       </el-table>
@@ -73,7 +96,7 @@
               下单会员 {{ row.buyer }}　收货档案 {{ row.recipient }}　推荐人 {{ row.source || '—' }}
               <p>{{ row.delivery.type }} · {{ row.delivery.address }}　备注 {{ row.remark || '无' }}</p>
               <p v-for="l in row.lines" :key="l.sku">
-                {{ l.title }}　{{ l.label }}　¥{{ l.price }} × {{ l.qty }}
+                {{ l.title }}　{{ l.label }}　{{ l.pn }}　¥{{ l.price }} × {{ l.qty }}
               </p>
               <p v-for="h in row.history" :key="h.time">
                 {{ time(h.time) }}　{{ h.actor }}　{{ h.state }}　{{ h.note }}
@@ -126,10 +149,8 @@
         <p>同一客户仅奖励一次，全额退货恢复资格。员工仅记推广业绩。</p>
       </template>
       <template v-if="tab === 'labels'"
-        ><el-form-item
-          v-for="(label, k) in { categories: '商城分类', tags: '自定义标签' }"
-          :key="k"
-          :label="label"
+        ><el-form-item label="商城分类"><ShopCategories v-if="cfg.tree" :tree="cfg.tree" /></el-form-item
+        ><el-form-item v-for="(label, k) in { tags: '自定义标签' }" :key="k" :label="label"
           ><el-select
             multiple
             filterable
@@ -182,14 +203,25 @@
         ><el-button type="primary" @click="submit('config', cfg)">保存设置</el-button></el-form-item
       ></el-form
     >
-    <el-dialog v-model="dialog" title="编辑商城商品" width="min(950px,96vw)" destroy-on-close>
+    <el-dialog v-model="dialog" title="编辑商城商品" width="min(1280px,96vw)" destroy-on-close>
       <el-form label-width="100px">
+        <el-form-item label="主商品编码"
+          ><el-input v-model="item.code" :disabled="!!item.id" placeholder="留空自动生成，保存后不可更改"
+        /></el-form-item>
         <el-form-item label="标题"><el-input v-model="item.title" /></el-form-item>
         <el-form-item label="核心卖点"><el-input v-model="item.intro" /></el-form-item>
         <el-form-item label="分类"
-          ><el-select v-model="item.category"
-            ><el-option v-for="v in cfg.categories" :key="v" :value="v" /></el-select
-        ></el-form-item>
+          ><el-cascader
+            v-model="categoryPath"
+            :options="options"
+            :props="categoryProps"
+            @change="
+              (v) => {
+                item.category = v[0];
+                item.child = v[1] || '';
+              }
+            "
+        /></el-form-item>
         <el-form-item label="标签"
           ><el-select multiple v-model="item.tags"
             ><el-option v-for="v in cfg.tags" :key="v" :value="v" /></el-select
@@ -201,24 +233,49 @@
             v-model="item.rank"
             :min="0"
         /></el-form-item>
-        <el-form-item label="关联ERP"
-          ><el-select
-            remote
-            filterable
-            clearable
-            :model-value="null"
-            :remote-method="find"
-            placeholder="输入商品编码或名称添加规格"
-            @change="add"
-            ><el-option
-              v-for="p in products"
-              :key="p.product_id"
-              :label="p.product_code + ' · ' + p.name"
-              :value="p.product_id" /></el-select
-        ></el-form-item>
-        <el-table :data="item.skus"
-          ><el-table-column prop="code" label="ERP 编码" /><el-table-column
-            v-for="(label, k) in { label: '规格名称', price: '售价', original: '划线价', stock: '总库存' }"
+        <el-form-item label="关联 ERP">
+          <el-input
+            style="max-width: 360px"
+            v-model="pn"
+            placeholder="输入 ERP 商品 PN"
+            @keyup.enter.prevent="addPn()"
+            ><template #append><el-button @click="addPn()">添加配置</el-button></template></el-input
+          ></el-form-item
+        >
+        <el-table :data="item.skus">
+          <el-table-column label="PN / ERP 商品" min-width="206"
+            ><template #default="{ row }">
+              <b v-if="row.pn">{{ row.pn }}</b><el-input v-else placeholder="补录 PN" v-model="row.pendingPn"
+                ><template #append><el-button @click="addPn(row)">绑定</el-button></template></el-input
+              >
+              <div>{{ row.code }} {{ row.erpName }} {{ row.model }}</div></template
+            ></el-table-column
+          >
+          <el-table-column label="配置图" width="100"
+            ><template #default="{ row }">
+              <el-image
+                v-if="row.image"
+                :src="previews[row.image]"
+                fit="contain"
+                style="width: 50px; height: 50px"
+              />
+              <el-upload
+                :auto-upload="false"
+                :show-file-list="false"
+                :on-change="(f) => upload(f, 'variant', row)"
+                ><el-button link type="primary">上传</el-button></el-upload
+              >
+              <el-button link v-if="row.image" @click="row.image = ''">清除</el-button></template
+            ></el-table-column
+          >
+          <el-table-column
+            v-for="(label, k) in {
+              label: '配置名称',
+              note: '配置说明',
+              price: '售价',
+              original: '划线价',
+              stock: '总库存',
+            }"
             :key="k"
             :label="label"
             :min-width="k === 'label' ? 160 : 95"
@@ -268,6 +325,8 @@
 import { ref, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import ShopBatch from './ShopBatch.vue';
+import ShopCategories from './ShopCategories.vue';
 import api, { customerOpsRequest as request } from '../api';
 const route = useRoute(),
   referrals = computed(() => route.meta.referrals);
@@ -284,8 +343,15 @@ const busy = ref(false),
   item = ref({}),
   cfg = ref({}),
   stats = ref({}),
-  products = ref([]),
+  pn = ref(''),
+  filter = ref([]),
+  categoryPath = ref([]),
+  selected = ref([]),
   previews = ref({});
+const categoryProps = { checkStrictly: true, value: 'name', label: 'name' };
+const options = computed(() =>
+  (cfg.value.tree || []).map((r) => ({ ...r, children: r.children.length ? r.children : undefined })),
+);
 const q = ref(''),
   state = ref(''),
   rows = ref([]),
@@ -305,6 +371,8 @@ async function load() {
       table.value
         ? get(referrals.value ? 'referrals' : tab.value, {
             kind: tab.value,
+            category: filter.value?.[0],
+            child: filter.value?.[1],
             page: page.value,
             q: q.value,
             state: state.value,
@@ -327,6 +395,8 @@ function search() {
   load();
 }
 function reset() {
+  filter.value = [];
+  selected.value = [];
   q.value = '';
   state.value = '';
   rows.value = [];
@@ -354,29 +424,44 @@ async function submit(p, data) {
     busy.value = false;
   }
 }
-async function change(r, s) {
-  const res = await ElMessageBox.prompt('跟进备注（选填）', '更新为' + s).catch(() => null);
-  if (res) await submit('state', { id: r.id, state: s, note: res.value || '' });
-}
-async function find(q) {
+async function toggle({ id, code, version, online }) {
   try {
-    products.value = q ? (await api.searchProduct({ keyword: q, page: 1, pageSize: 40 })).data.list : [];
+    const { rows } = await request('post', '/shop/publish', {
+      targets: [{ id, code, version, online: !online }],
+    });
+    if (rows[0].error) throw Error(rows[0].error);
+    ElMessage.success(online ? '已下架' : '已上架');
+    await load();
   } catch (e) {
     ElMessage.error(e.message);
   }
 }
-function add(id) {
-  const p = products.value.find((v) => v.product_id === id);
-  if (p)
-    item.value.skus.push({
-      product: id,
-      code: p.product_code,
-      label: p.name,
-      price: '',
-      original: '',
-      stock: 0,
-      held: 0,
-    });
+async function change(r, s) {
+  const res = await ElMessageBox.prompt('跟进备注（选填）', '更新为' + s).catch(() => null);
+  if (res) await submit('state', { id: r.id, state: s, note: res.value || '' });
+}
+async function addPn(row) {
+  try {
+    const { match: p } = await get('pn', { pn: row ? row.pendingPn : pn.value });
+    if (row && row.product !== p.product) throw Error('该 PN 与原 ERP 商品不一致');
+    if (item.value.skus.some((s) => s !== row && s.product === p.product)) throw Error('该 ERP 商品已添加');
+    const meta = { product: p.product, pn: p.pn, code: p.code, erpName: p.name, model: p.model };
+    if (row) Object.assign(row, meta);
+    else
+      item.value.skus.push({
+        ...meta,
+        label: p.name,
+        note: '',
+        image: '',
+        price: '',
+        original: '',
+        stock: 0,
+        held: 0,
+      });
+    pn.value = '';
+  } catch (e) {
+    ElMessage.error(e.message);
+  }
 }
 function edit(row) {
   item.value = row
@@ -384,13 +469,14 @@ function edit(row) {
     : { title: '', intro: '', description: '', tags: [], rank: 0, images: [], detail: [], skus: [] };
   if (row) Object.assign(previews.value, row.previews);
   dialog.value = true;
-  find('');
+  pn.value = '';
+  categoryPath.value = [row?.category, row?.child].filter(Boolean);
 }
 function remove(k, i) {
   cfg.value[k].splice(i, 1);
   cfg.value.bannerUrls.splice(i, 1);
 }
-async function upload(file, k) {
+async function upload(file, k, sku) {
   busy.value = true;
   try {
     const { fileId, url } = (await api.uploadFile(file.raw, 'shop')).data;
@@ -402,7 +488,8 @@ async function upload(file, k) {
       cfg.value.banners.push(fileId);
       cfg.value.bannerUrls.push(url);
     } else {
-      item.value[k].push(fileId);
+      if (sku) sku.image = fileId;
+      else item.value[k].push(fileId);
       previews.value[fileId] = url;
     }
   } catch (e) {

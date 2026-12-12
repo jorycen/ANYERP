@@ -1,3 +1,9 @@
+## 2026-12-12 AnyShop 批量商品、二级分类与 PN 配置
+
+- 商城管理增加 Excel 模板、商品导出、ZIP 配图、分模式预览和提交、错误表、批量上下架与操作记录。新增商品编码、二级分类与配置图片、说明、PN 字段，启动时兼容补列。
+- 复用商城配置、商品、购物车和订单服务。管理接口以 /api/v1/customer-ops/shop 为前缀，扩展 config、goods，新增 GET pn、export、import/history 和 POST import/preview、import/commit、publish。顾客端 /api/v1/customer/shop/home 增加 categoryTree，catalog 支持 category、child，详情增加配置图与说明。
+- 增加导入及工作簿回归测试。AnyShop 小程序分类导航、配置切图仅在本地维护。
+
 ## 2026-12-12 AnyShop 商城与会员推荐
 
 - 新增独立商城、Web 商品和订单管理、员工企业微信码与会员邀请，复用 ERP 销售归档和退货节点处理推荐积分。商城无在线支付，会员中心无商城反向入口。

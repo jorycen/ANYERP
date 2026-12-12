@@ -1,3 +1,6 @@
+const B = require('./batch');
+const T = require('./categories');
+const P = require('./pn');
 const { Op, Config, Goods, Orders, Link, Visit, Credit, Address, Basket, Qr, config } = require('./models');
 const { Member } = require('../customerOps/models');
 const { Staff, Store } = require('../../models');
@@ -39,7 +42,8 @@ function open(customer, limit) {
       const cfg = await config();
       const v = q.visit && (await Visit.findByPk(text(q.visit)));
       return {
-        categories: cfg.categories,
+        categories: T.tree(cfg, true).map((r) => r.name),
+        categoryTree: T.tree(cfg, true),
         banners: await Promise.all(cfg.banners.map(url)),
         notice: cfg.notice,
         stores: await stores(cfg.stores),
@@ -197,6 +201,7 @@ function admin(staff) {
       const row = await Config.findByPk('main');
       return {
         ...row.data,
+        tree: T.tree(row.data),
         version: row.version,
         options: await stores(),
         qrUrl: await url(row.data.qr),
@@ -216,6 +221,41 @@ function admin(staff) {
       confirmed: await Orders.count({ where: { state: '已确认' } }),
       completed: await Orders.count({ where: { state: '已完成' } }),
     })),
+  );
+  staff.get(
+    '/shop/pn',
+    get(async (q) => ({ match: P.resolve(await P.lookup([text(q.pn)]), q.pn) })),
+  );
+  const actor = (ctx) => text(String(ctx.state.user.staffId || ''));
+  staff.post(
+    '/shop/import/preview',
+    ok((b, m, ctx) => B.preview(b, actor(ctx))),
+  );
+  staff.post(
+    '/shop/import/commit',
+    ok(async (b, m, ctx) => {
+      const rows = [];
+      for (const input of C.list(b.entries, 20)) {
+        try {
+          rows.push(await B.record(input, actor(ctx)));
+        } catch (e) {
+          rows.push({ error: e.status ? e.message : '保存失败，请重试或检查导入记录' });
+        }
+      }
+      return { rows };
+    }),
+  );
+  staff.post(
+    '/shop/publish',
+    ok((b, m, ctx) => B.publish(b, actor(ctx))),
+  );
+  staff.get(
+    '/shop/import/history',
+    get((q) => B.history(q)),
+  );
+  staff.get(
+    '/shop/export',
+    get(() => B.exportGoods()),
   );
   staff.get(
     '/shop/goods',

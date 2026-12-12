@@ -1,4 +1,6 @@
-const { Goods, Sku, Op, Config, config } = require('./models');
+const T = require('./categories');
+const P = require('./pn');
+const { id, Goods, Sku, Op, Config, config } = require('./models');
 const { Product, Store } = require('../../models');
 const { fail } = require('../customerOps/security');
 const V = require('../customerOps/service');
@@ -46,19 +48,15 @@ async function saveConfig(b, t) {
     (await Store.count({ where: { store_id: stores, ...active }, transaction: t })) === stores.length,
     '请检查自提门店',
   );
-  const categories = names(b.categories),
-    tags = names(b.tags);
-  for (const item of await Goods.findAll({ transaction: t })) {
-    check(
-      categories.includes(item.category) && item.info.tags.every((v) => tags.includes(v)),
-      '请先移除商品正在使用的分类或标签',
-    );
-  }
+  const tags = names(b.tags);
+  const tree = await T.update(row.data, b, tags, t);
+  const categories = tree.map((r) => r.name);
   await row.update(
     {
       version: row.version + 1,
       data: {
         categories,
+        tree,
         tags,
         stores,
         qr: image(b.qr),
@@ -74,14 +72,32 @@ async function saveConfig(b, t) {
   );
   return { saved: true };
 }
-async function save(b, t) {
-  const cfg = await config(t, true);
+function productCode(raw) {
+  const code = text(raw, 64).toUpperCase();
+  check(/^[A-Z0-9_-]+$/.test(code), '主商品编码只支持字母、数字、短横线和下划线');
+  return code;
+}
+async function save(b, t, preview = false, cache = null) {
+  const cfg = cache?.cfg || (await config(t, true));
   const tags = names(b.tags);
+  const lock = t ? V.lock(t) : {};
+  const item = b.id ? (cache ? cache.items.get(b.id) : await Goods.findByPk(b.id, lock)) : null;
+  check(!b.id || (item && item.version === b.version), '商品已变更，请刷新');
+  const code = item?.code || productCode(b.code || 'SP' + id().slice(0, 14));
+  if (!item)
+    check(
+      !(cache ? cache.codes.has(code) : await Goods.findOne({ where: { code }, ...lock })),
+      '主商品编码已存在：' + code,
+    );
+  const child = b.child === undefined ? item?.child || null : b.child || null;
   check(
-    cfg.categories.includes(b.category) && tags.every((v) => cfg.tags.includes(v)),
-    '请选择有效分类和标签',
+    T.allows(cfg, b.category, child, !!b.online) && tags.every((v) => cfg.tags.includes(v)),
+    '请选择有效且启用的分类和标签',
   );
+  const slot = (x) => (preview && typeof x === 'string' && x.startsWith('local:') ? x : image(x));
   const fields = {
+    code,
+    child,
     title: text(b.title, 180),
     category: b.category,
     online: b.online === true,
@@ -90,65 +106,93 @@ async function save(b, t) {
     info: {
       tags,
       ask: b.ask === true,
-      images: list(b.images, 9).map(image),
-      detail: list(b.detail, 20).map(image),
+      images: list(b.images, 9).map(slot),
+      detail: list(b.detail, 20).map(slot),
       intro: text(b.intro, 250, true),
       description: text(b.description, 8000, true),
     },
   };
   check(!fields.online || fields.info.images[0], '请先上传主图');
-  const item = b.id
-    ? await Goods.findByPk(b.id, V.lock(t))
-    : await Goods.create({ ...fields, version: 0 }, { transaction: t });
-  check(item && item.version === (b.version || 0), '商品已变更，请刷新');
-  const old = await Sku.findAll({ where: { goods: item.id }, ...V.lock(t) });
+  const old = !item
+    ? []
+    : cache
+      ? cache.byGoods.get(item.id) || []
+      : await Sku.findAll({ where: { goods: item.id }, ...lock });
   const rows = list(b.skus, 100);
-  check(rows.length && new Set(rows.map((s) => s.product)).size === rows.length, '请选择不重复的 ERP 商品');
-  check(
-    (await Product.count({
-      where: { product_id: rows.map((s) => text(s.product)), ...active },
-      transaction: t,
-    })) === rows.length,
-    'ERP 商品已失效',
-  );
-  for (const s of old)
-    if (!rows.some((v) => v.id === s.id)) {
-      check(!s.held, '有预占库存的规格不能删除');
-      await s.destroy({ transaction: t });
-    }
+  check(rows.length, '请至少添加一种配置');
+  const pns =
+    cache?.pns ||
+    (await P.lookup(
+      rows.map((s) => s.pn || old.find((v) => v.id === s.id)?.pn),
+      t,
+    ));
+  const updated = [],
+    used = new Set();
   for (const s of rows) {
     const prev = old.find((v) => v.id === s.id);
-    check(!s.id || (prev && prev.product === s.product), '原规格不能更换 ERP 商品');
+    check(!s.id || prev, '原配置不存在');
+    const pn = s.pn || prev?.pn;
+    const match = pn ? P.resolve(pns, pn) : null;
+    check(match || (prev && !prev.pn), '新配置必须通过 PN 关联 ERP 商品');
+    const product = match?.product || prev.product;
+    check(
+      (!s.product || s.product === product) && (!prev || prev.product === product),
+      'PN 与原配置 ERP 商品不一致',
+    );
+    if (!match)
+      check(
+        await Product.count({ where: { ...active, product_id: product }, transaction: t }),
+        '原 ERP 商品已失效',
+      );
+    check(!used.has(product), '同一 ERP 商品不能重复关联：' + pn);
+    used.add(product);
+    if (!prev) {
+      const taken = cache ? cache.bound.get(product) : await Sku.findOne({ where: { product }, ...lock });
+      if (taken) {
+        const owner = cache ? cache.items.get(taken.goods) : await Goods.findByPk(taken.goods, lock);
+        check(
+          false,
+          'ERP 商品已关联 ' + (owner?.title || taken.goods) + '（' + (owner?.code || taken.goods) + '）',
+        );
+      }
+    }
     const stock = int(s.stock),
       value = price(s.price || 0),
       original = price(s.original || 0);
     check(stock >= (prev?.held || 0), '库存不得低于预占数量');
     check(fields.info.ask || value > 0, '公开售价须大于零');
     check(!original || original >= value, '划线价不得低于售价');
-    const data = {
-      goods: item.id,
-      product: s.product,
-      label: text(s.label, 180),
-      stock,
-      price: value,
-      original,
-    };
-    if (prev) await prev.update(data, { transaction: t });
-    else {
-      check(
-        !(await Sku.findOne({ where: { product: s.product }, transaction: t })),
-        'ERP 商品已关联其他规格',
-      );
-      await Sku.create(data, { transaction: t });
-    }
+    updated.push({
+      prev,
+      data: {
+        product,
+        pn: match?.pn || null,
+        image: slot(s.image ?? prev?.image),
+        note: text(s.note ?? prev?.note ?? '', 500, true),
+        label: text(s.label, 180),
+        stock,
+        price: value,
+        original,
+      },
+    });
   }
-  await item.update({ ...fields, version: item.version + 1 }, { transaction: t });
-  return { id: item.id };
+  const removed = old.filter((s) => !updated.some((v) => v.prev === s));
+  check(!removed.some((s) => s.held), '有预占库存的规格不能删除');
+  if (preview) return { code };
+  const goods = item || (await Goods.create({ ...fields, version: 0 }, { transaction: t }));
+  for (const s of removed) await s.destroy({ transaction: t });
+  for (const { prev, data } of updated) {
+    if (prev) await prev.update(data, { transaction: t });
+    else await Sku.create({ ...data, goods: goods.id }, { transaction: t });
+  }
+  await goods.update({ ...fields, version: goods.version + 1 }, { transaction: t });
+  return { id: goods.id, goodsCode: code };
 }
 function spec(s, ask = false) {
   return {
     id: s.id,
     label: s.label,
+    note: s.note || '',
     price: ask ? null : money(s.price),
     original: !ask && s.original ? money(s.original) : null,
     available: s.stock - s.held,
@@ -163,6 +207,7 @@ async function present(g, skus, admin, detail) {
     id: g.id,
     title: g.title,
     category: g.category,
+    child: g.child || '',
     featured: g.featured,
     rank: g.rank,
     ...info,
@@ -173,14 +218,25 @@ async function present(g, skus, admin, detail) {
   if (detail || admin) {
     result.images = admin ? images : await Promise.all(images.map(url));
     result.detail = admin ? pics : await Promise.all(pics.map(url));
-    result.skus = rows.map((s) =>
-      admin ? { ...spec(s), product: s.product, stock: s.stock, held: s.held } : spec(s, info.ask),
+    result.skus = await Promise.all(
+      rows.map(async (s) =>
+        admin
+          ? {
+              ...spec(s),
+              product: s.product,
+              pn: s.pn || '',
+              image: s.image || '',
+              stock: s.stock,
+              held: s.held,
+            }
+          : { ...spec(s, info.ask), image: await url(s.image) },
+      ),
     );
   }
   if (admin) {
-    const files = [...images, ...pics];
+    const files = [...images, ...pics, ...rows.map((s) => s.image).filter(Boolean)];
     const previews = Object.fromEntries(await Promise.all(files.map(async (f) => [f, await url(f)])));
-    Object.assign(result, { version: g.version, online: g.online, previews });
+    Object.assign(result, { code: g.code, version: g.version, online: g.online, previews });
   }
   return result;
 }
@@ -190,8 +246,14 @@ function page(q) {
 async function catalog(q, admin = false) {
   const where = admin ? {} : { online: true };
   if (q.id) where.id = text(q.id);
-  if (q.q) where.title = { [Op.like]: '%' + text(q.q) + '%' };
-  if (q.category) where.category = text(q.category);
+  if (q.q) {
+    const like = { [Op.like]: '%' + text(q.q) + '%' };
+    if (admin) {
+      const matches = await Sku.findAll({ where: { pn: like }, attributes: ['goods'] });
+      where[Op.and] = { [Op.or]: [{ title: like }, { code: like }, { id: matches.map((r) => r.goods) }] };
+    } else where.title = like;
+  }
+  if (!admin || q.category || q.child) where[Op.or] = T.filter(await config(), q, admin);
   const { rows, count } = await Goods.findAndCountAll({
     where,
     ...page(q),
@@ -212,11 +274,32 @@ async function catalog(q, admin = false) {
   if (admin) {
     const products = await Product.findAll({
       where: { product_id: skus.map((s) => s.product) },
-      attributes: ['product_id', 'product_code'],
+      attributes: ['product_id', 'product_code', 'name', 'config'],
     });
-    const codes = new Map(products.map((p) => [p.product_id, p.product_code]));
-    for (const g of data) for (const s of g.skus) s.code = codes.get(s.product);
+    const codes = new Map(products.map((p) => [p.product_id, p]));
+    for (const g of data)
+      for (const s of g.skus) {
+        const p = codes.get(s.product);
+        s.code = p?.product_code;
+        s.erpName = p?.name;
+        s.model = p?.config;
+      }
   }
   return { list: data, total: count };
 }
-module.exports = { check, text, int, money, list, active, image, url, saveConfig, save, spec, page, catalog };
+module.exports = {
+  productCode,
+  check,
+  text,
+  int,
+  money,
+  list,
+  active,
+  image,
+  url,
+  saveConfig,
+  save,
+  spec,
+  page,
+  catalog,
+};

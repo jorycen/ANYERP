@@ -56,7 +56,8 @@ const active = { status: 1, is_deleted: 0 };
 const fields = { name: D.STRING, status: D.INTEGER, is_deleted: D.INTEGER };
 const db = {
   sequelize,
-  Product: table('product', { product_id: { ...pk }, product_code: D.STRING, ...fields }),
+  Product: table('product', { product_id: { ...pk }, product_code: D.STRING, config: D.STRING, ...fields }),
+  ProductPn: table('pn', { pn_id: { ...pk }, product_id: D.STRING, pn_code: D.STRING, ...fields }),
   Store: table('store', { store_id: { ...pk }, address: D.STRING, distributor_id: D.STRING, ...fields }),
   Staff: table('staff', { staff_id: { ...pk }, phone: D.STRING, store_id: D.STRING, ...fields }),
   OrderItem: table('items', {
@@ -101,8 +102,8 @@ const goods = {
   description: '',
   tags: ['新品'],
   skus: [
-    { product: 'p1', label: '16GB', price: '10.10', stock: 3 },
-    { product: 'p2', label: '32GB', price: '20', stock: 1 },
+    { product: 'p1', pn: 'PNp1', label: '16GB', price: '10.10', stock: 3 },
+    { product: 'p2', pn: 'PNp2', label: '32GB', price: '20', stock: 1 },
   ],
 };
 const save = (b) => tx((t) => C.save(b, t));
@@ -121,6 +122,9 @@ test.before(async () => {
     await model.sync();
   await A.migrate();
   await db.Product.bulkCreate(['p1', 'p2'].map((product_id) => ({ product_id, ...active })));
+  await db.ProductPn.bulkCreate(
+    ['p1', 'p2'].map((p) => ({ pn_id: p, product_id: p, pn_code: 'PN' + p, ...active })),
+  );
   await db.Store.create({ store_id: 's', name: '自提点', distributor_id: 'd', ...active });
   buyer = await M.Member.create({ phone, phone_verified_at: new Date() });
   owner = await M.Member.create({ phone: '13800000002', phone_verified_at: new Date() });
@@ -513,4 +517,176 @@ test('idempotent startup migration preserves published settings and orders', asy
   await A.migrate();
   assert.equal(await A.Orders.count(), before);
   assert.equal((await A.config()).cap, 33);
+});
+
+const preview = (body) => http('/shop/import/preview', boss, body);
+const commit = async (row, files = {}) =>
+  (
+    await http('/shop/import/commit', boss, {
+      entries: [{ plan: row.plan, signature: row.signature, files }],
+    })
+  ).rows[0];
+const firstGood = async (body) => {
+  const { rows } = await preview(body);
+  assert.equal(rows[0].error, undefined);
+  return rows[0];
+};
+const getAA = async () => (await http('/shop/goods?q=PN3', boss)).list[0];
+const publish = async (item, online = true) =>
+  (
+    await http('/shop/publish', boss, {
+      targets: [{ id: item.id, version: item.version, code: item.code, online }],
+    })
+  ).rows[0];
+test('two levels, partial validation, actor-bound plans and idempotent commits', async () => {
+  const cfg = await http('/shop/config', boss);
+  cfg.tree[0].children.push({ name: '小新', enabled: true });
+  await http('/shop/config', boss, cfg);
+  for (const n of [3, 4, 5, 6, 7]) {
+    await db.Product.create({
+      product_id: 'p' + n,
+      product_code: 'c' + n,
+      name: '商品' + n,
+      config: 'i5',
+      ...active,
+    });
+    await db.ProductPn.create({ pn_id: 'pn' + n, product_id: 'p' + n, pn_code: 'PN' + n, ...active });
+  }
+  assert.equal((await http('/shop/pn?pn=pn3', boss)).match.product, 'p3');
+  await assert.rejects(http('/shop/export', { roles: ['staff'] }), { status: 403 });
+  const { rows, summary } = await preview({
+    mode: 'create',
+    masters: [
+      { code: 'AA', title: '测试', category: '电脑', child: '小新' },
+      { code: 'BB', title: '异常', category: '电脑' },
+    ],
+    variants: [
+      { code: 'AA', pn: 'pn3', label: '16G', price: '199', stock: '3', row: 2, note: '黑色' },
+      { code: 'AA', pn: 'PN4', label: '32G', price: '299', stock: '1', row: 3 },
+      { code: 'BB', pn: 'NONE', row: 4 },
+    ],
+    paths: ['AA/主图01.jpg', 'AA/PN3.jpg'],
+  });
+  const row = rows[0];
+  assert.equal(row.error, undefined);
+  assert.equal(summary.invalid, 1);
+  assert.match(rows[1].error, /PN/);
+  assert.match((await commit({ ...row, signature: 'bad' })).error, /预览/);
+  assert.match((await commit(row)).error, /上传/);
+  const files = { 'AA/主图01.jpg': 'cloud://cover', 'AA/PN3.jpg': 'cloud://variant' };
+  const result = await commit(row, files);
+  assert.ok(result.id, result.error);
+  assert.equal((await commit(row, files)).replayed, true);
+  assert.equal((await http('/shop/catalog?id=' + result.id)).total, 0);
+  const g = await getAA();
+  assert.equal(g.code, 'AA');
+  assert.equal(g.skus.length, 2);
+  assert.equal((await publish(g)).ok, true);
+  const pub = (await http('/shop/catalog?id=' + g.id + '&category=电脑&child=小新')).list[0];
+  assert.equal(pub.skus[0].note, '黑色');
+  assert.match(pub.skus[0].image, /variant/);
+  assert.equal(pub.skus[0].pn, undefined);
+  assert.equal((await http('/shop/catalog?child=其他')).total, 0);
+});
+test('price only, concurrent stock, configuration add, image replacement and audit', async () => {
+  const price = await firstGood({ mode: 'price', variants: [{ pn: 'PN3', price: '200.01', stock: '80' }] });
+  const stale = await firstGood({ mode: 'stock', variants: [{ pn: 'PN3', stock: '10' }] });
+  assert.ok((await commit(price)).id);
+  assert.match((await commit(stale)).error, /变化/);
+  const s = (await getAA()).skus.find((v) => v.pn === 'PN3');
+  assert.equal(s.stock, 3);
+  assert.equal(s.price, '200.01');
+  await A.Sku.update({ held: 1 }, { where: { id: s.id } });
+  assert.match(
+    (await preview({ mode: 'stock', variants: [{ pn: 'PN3', stock: '0' }] })).rows[0].error,
+    /预占/,
+  );
+  await A.Sku.update({ held: 0 }, { where: { id: s.id } });
+  const append = await firstGood({
+    mode: 'append',
+    variants: [{ code: 'AA', pn: 'PN5', stock: '1', price: '499' }],
+  });
+  assert.ok((await commit(append)).id);
+  const img = await firstGood({ mode: 'images', paths: ['AA/详情01.png'] });
+  assert.ok((await commit(img, { 'AA/详情01.png': 'cloud://detail' })).id);
+  const g = await getAA();
+  assert.equal(g.skus.length, 3);
+  assert.deepEqual(g.images, ['cloud://cover']);
+  assert.deepEqual(g.detail, ['cloud://detail']);
+  const log = (await http('/shop/import/history', boss)).list.find((r) => r.mode === 'price');
+  const { entry } = await http('/shop/import/history?id=' + log.id, boss);
+  assert.equal(entry.detail.before.skus.find((r) => r.pn === 'PN3').price, '199.00');
+  assert.equal((await http('/shop/export', boss)).list.find((r) => r.code === 'AA').skus.length, 3);
+});
+test('draft auto code, duplicate bindings, rename, hide, block deletion', async () => {
+  const body = {
+    mode: 'create',
+    masters: [{ group: 'X', title: '新品', category: '电脑' }],
+    variants: [{ group: 'X', pn: 'PN6', price: 23, stock: 2 }],
+  };
+  const draft = await firstGood(body);
+  assert.ok(draft.missing);
+  assert.ok((await commit(draft)).id);
+  assert.match((await publish((await http('/shop/goods?q=PN6', boss)).list[0])).error, /主图/);
+  assert.match(
+    (await preview({ ...body, variants: [...body.variants, ...body.variants] })).rows[0].error,
+    /重复/,
+  );
+  assert.match(
+    (await preview({ mode: 'append', variants: [{ code: 'AA', pn: 'PN6', stock: 2, price: 23 }] })).rows[0]
+      .error,
+    /已关联/,
+  );
+  const cfg = await http('/shop/config', boss);
+  Object.assign(cfg.tree[0].children[0], { name: '轻薄本', enabled: false });
+  await http('/shop/config', boss, cfg);
+  const g = await getAA();
+  assert.equal(g.child, '轻薄本');
+  assert.equal((await http('/shop/catalog?id=' + g.id)).total, 0);
+  const next = await http('/shop/config', boss);
+  next.tree[0].children = [];
+  await assert.rejects(http('/shop/config', boss, next), /正在使用/);
+  assert.ok((await publish(g, false)).ok);
+});
+
+test('invalid image slots, ambiguous groups, stale settings, operator mismatch and disabled PN', async () => {
+  const image = async (paths) => (await preview({ mode: 'images', paths })).rows[0].error;
+  assert.match(await image(['AA/主图01.jpg', 'AA/主图1.png']), /重复/);
+  assert.match(await image(['AA/详情04.webp']), /连续/);
+  assert.match(await image(['AA/PN6.jpg']), /没有对应/);
+  const ambiguous = await preview({
+    mode: 'create',
+    masters: [
+      { code: 'A', group: 'Z' },
+      { code: 'B', group: 'Z' },
+    ],
+  });
+  assert.equal(ambiguous.summary.invalid, 2);
+  const body = { mode: 'info', masters: [{ code: 'AA', intro: '更新卖点' }] };
+  const row = await firstGood(body);
+  const other = await http('/shop/import/commit', { ...boss, staffId: '42' }, { entries: [row] });
+  assert.match(other.rows[0].error, /预览/);
+  const cfg = await http('/shop/config', boss);
+  await http('/shop/config', boss, cfg);
+  assert.match((await commit(row)).error, /设置/);
+  const info = await firstGood(body);
+  assert.ok((await commit(info)).id);
+  assert.equal((await getAA()).intro, '更新卖点');
+  const stock = await firstGood({ mode: 'stock', variants: [{ pn: 'PN3', stock: '9' }] });
+  assert.ok((await commit(stock)).id);
+  assert.equal((await getAA()).skus.find((s) => s.pn === 'PN3').stock, 9);
+  await db.ProductPn.update({ status: 0 }, { where: { pn_code: 'PN7' } });
+  await assert.rejects(http('/shop/pn?pn=PN7', boss), /PN/);
+});
+test('legacy product retains ID and configuration without inferred PN on repeated migrations', async () => {
+  const prev = await getAA();
+  await A.Goods.update({ code: null }, { where: { id: prev.id } });
+  await A.Sku.update({ pn: null }, { where: { goods: prev.id } });
+  await A.migrate();
+  await A.migrate();
+  const row = (await http('/shop/goods?id=' + prev.id, boss)).list[0];
+  assert.equal(row.code, prev.id.toUpperCase());
+  assert.ok(row.skus.every((s) => !s.pn));
+  assert.equal(row.skus.length, prev.skus.length);
+  assert.ok((await http('/shop/goods', boss, row)).id);
 });

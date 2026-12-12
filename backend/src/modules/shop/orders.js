@@ -1,3 +1,4 @@
+const T = require('./categories');
 const { Op, Goods, Sku, Orders, Basket, Visit, config } = require('./models');
 const { Store } = require('../../models');
 const V = require('../customerOps/service');
@@ -84,7 +85,13 @@ async function cart(member, b) {
     if (!row)
       check((await Basket.count({ where: { member }, transaction: t })) < 50, '购物车最多可添加50种规格');
     const count = int(qty + (b.add && row ? row.qty : 0), 1, 99);
-    check(g?.online && !g.info.ask && count <= s.stock - s.held, '商品已下架、仅询价或库存不足');
+    check(
+      g?.online &&
+        T.allows(await config(t), g.category, g.child, true) &&
+        !g.info.ask &&
+        count <= s.stock - s.held,
+      '商品已下架、仅询价或库存不足',
+    );
     if (row) await row.update({ qty: count }, { transaction: t });
     else await Basket.create({ ...where, qty: count }, { transaction: t });
     return { saved: true };
@@ -96,12 +103,18 @@ async function quote(input, t) {
     .sort((a, b) => String(a.sku).localeCompare(String(b.sku)));
   check(new Set(items.map((i) => i.sku)).size === items.length, '请合并相同规格');
   const lines = [];
+  const cfg = await config(t);
   let total = 0;
   for (const item of items) {
     const qty = int(item.qty, 1, 99);
     const s = await Sku.findByPk(text(item.sku), t ? V.lock(t) : {});
     const g = s && (await Goods.findByPk(s.goods, t ? V.lock(t) : {}));
-    const valid = !!(g?.online && !g.info.ask && s.stock - s.held >= qty);
+    const valid = !!(
+      g?.online &&
+      T.allows(cfg, g.category, g.child, true) &&
+      !g.info.ask &&
+      s.stock - s.held >= qty
+    );
     if (t) {
       check(valid, '库存不足或商品已变更');
       check(money(s.price) === item.price, '商品价格已改变，请重新确认');
@@ -116,7 +129,9 @@ async function quote(input, t) {
       qty,
       valid,
       price: valid ? money(s.price) : null,
-      ...(t ? { product: s.product } : { cover: await url(g?.info.images[0]) }),
+      ...(t
+        ? { product: s.product, pn: s.pn || '', note: s.note || '' }
+        : { cover: await url(s?.image || g?.info.images[0]) }),
     });
   }
   return {
@@ -204,7 +219,7 @@ async function orders(q, buyer) {
         name,
         phone,
         created,
-        lines,
+        lines: buyer ? lines.map(({ product, pn, ...line }) => line) : lines,
         delivery,
         remark,
         state,
