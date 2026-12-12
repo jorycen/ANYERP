@@ -174,6 +174,10 @@ function initializeDatabaseInBackground(retryDelayMs = Number(process.env.DB_STA
       // Add missing approval definitions only; never rewrite existing flows or documents.
       await require('./modules/approval/catalog').seedApprovalFlowCatalog();
       await ensureDatabaseReady('post-migration database activation', { force: true });
+      if (process.env.CUSTOMER_OPS_ENABLED === 'true') {
+        await require('./modules/shop/models').migrate();
+        require('./modules/shop/orders').schedule();
+      }
       schemaInitializationReady = true;
       try {
         await recoverExecutingBatchApplications();

@@ -447,6 +447,9 @@
         <el-form-item label="手机号" required>
           <el-input v-model="userForm.phone" placeholder="请输入手机号" />
         </el-form-item>
+        <el-form-item v-if="userForm.staffId && canEditShopQr" label="企业微信码">
+          <StaffShopQr :key="userForm.staffId" :staff="String(userForm.staffId)" />
+        </el-form-item>
         <el-form-item v-if="!userForm.staffId" label="初始密码" required>
           <el-input v-model="userForm.password" type="password" placeholder="请输入初始密码" />
         </el-form-item>
@@ -947,6 +950,9 @@ import { ref, reactive, computed, onMounted, nextTick, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
+import StaffShopQr from '../components/StaffShopQr.vue'
+const shopUser = JSON.parse(localStorage.getItem('userInfo') || '{}')
+const canEditShopQr = (shopUser.roles?.length ? shopUser.roles : String(shopUser.roleCode||'').split(',')).some(r=>['admin','boss'].includes(r))
 import { saveDraft, loadDraft, clearDraft, cloneDraft } from '../utils/draft'
 import { getUserInfo } from '../utils/user'
 

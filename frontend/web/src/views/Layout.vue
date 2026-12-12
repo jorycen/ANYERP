@@ -190,6 +190,8 @@ const pageTitles = {
   '/sales/subsidy-photos': '国补照片',
   '/inventory/summary': '库存汇总',
   '/inventory/sn-inventory': 'SN库存清单',
+  '/shop': '商城管理',
+  '/customer-ops/referrals': '推荐管理',
   '/inventory/batch-maintenance': '批量维护',
   '/inventory/inbound': '入库单管理',
   '/inventory/sn-trace': 'SN追踪',
@@ -281,6 +283,14 @@ async function refreshUserMenus() {
     ? getManagerMirrorMenus()
     : buildMenuTree(menus)
   ensureCareCreditMenu(userInfo, menuTree.value)
+  const roles = userInfo.roles?.length ? userInfo.roles : String(userInfo.roleCode || '').split(',')
+  if (!isSalesQueryOnly(userInfo) && roles.some(r=>['boss','admin'].includes(r))) {
+    menuTree.value.push({ menuCode:'anyshop', name:'商城管理', path:'/shop', icon:'Goods' })
+    const refMenu = { menuCode:'shop-referrals', name:'推荐管理', path:'/customer-ops/referrals' }
+    const group = menuTree.value.find(item=>item.children?.some(child=>child.path?.startsWith('/customer-ops/')))
+    if (group) group.children.push(refMenu)
+    else menuTree.value.push({ menuCode:'shop-members', name:'会员中心', children:[refMenu] })
+  }
 }
 
 onMounted(() => {

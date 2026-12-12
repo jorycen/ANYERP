@@ -25,6 +25,8 @@ const routes = [
     path: '/',
     component: () => import('../views/Layout.vue'),
     children: [
+      { path: 'shop', name: 'AnyShop', component: () => import('../views/AnyShop.vue'), meta: { roles: ['admin','boss'] } },
+      { path: 'customer-ops/referrals', name: 'ShopReferrals', component: () => import('../views/AnyShop.vue'), meta: { roles: ['admin','boss'], referrals:true } },
       { path: 'customer-ops/members', name: 'CustomerOps-members',
         component: () => import('../views/CustomerOperations.vue'), meta: { roles: ['admin', 'boss'], tab: 'members' } },
       { path: 'customer-ops/points', name: 'CustomerOps-points',

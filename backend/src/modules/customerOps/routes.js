@@ -28,13 +28,26 @@ async function limit(ctx, next) {
   await next();
 }
 staff.use(limit);
+const shop = require('../shop/routes');
+shop.open(customer, limit);
 customer.post('/auth/wechat', limit, async ctx => {
-  const identity = await W.login(ctx.request.body.code);
+  const identity = await W.login(ctx.request.body.code, ctx.request.body.shop === true);
   const identity_hash = S.hash(`${identity.appid}:${identity.openid}`);
   const member = await V.transaction(async transaction => {
     const found = await M.Identity.findOne({ where: { identity_hash }, transaction });
-    if (found) return M.Member.findByPk(found.member_id, { transaction });
-    const row = await M.Member.create({}, { transaction });
+    if (found) {
+      if (identity.unionid && !found.unionid) {
+        const conflict = await M.Identity.findOne({where:{unionid:identity.unionid,member_id:{[Op.ne]:found.member_id}},transaction});
+        if (conflict) S.fail(409,'跨端身份冲突，请联系门店核验');
+        await found.update({unionid:identity.unionid},{transaction});
+      }
+      return M.Member.findByPk(found.member_id, { transaction });
+    }
+    // Only a WeChat-issued, byte-exact UnionID can link login identities across apps.
+    const matches = identity.unionid ? (await M.Identity.findAll({where:{unionid:identity.unionid},transaction}))
+      .filter(r=>r.unionid===identity.unionid) : [];
+    if (new Set(matches.map(r=>r.member_id)).size>1) S.fail(409,'跨端身份冲突，请联系门店核验');
+    const row = matches.length ? await M.Member.findByPk(matches[0].member_id,{transaction}) : await M.Member.create({}, { transaction });
     await M.Identity.create({ ...identity, identity_hash, member_id: row.id }, { transaction });
     return row;
   });
@@ -43,12 +56,14 @@ customer.post('/auth/wechat', limit, async ctx => {
 });
 customer.use(S.customerAuth);
 customer.use(limit);
+shop.privateRoutes(customer);
 customer.post('/member/phone', async ctx => {
-  const phone = V.phoneInput(await W.phone(ctx.request.body.code));
+  const phone = V.phoneInput(await W.phone(ctx.request.body.code, ctx.request.body.shop === true));
   await V.transaction(async transaction => {
     const member = await M.Member.findByPk(ctx.state.member.id, V.lock(transaction));
     if (member.phone && member.phone !== phone) S.fail(409, '授权号码与已登记号码不一致，请联系门店核验');
     await member.update({ phone, phone_verified_at: new Date() }, { transaction });
+    await require('../shop/referral').contact(phone, transaction);
   });
   ctx.body = { saved: true, verified: true, phoneAuthorized: true };
 });
@@ -415,4 +430,5 @@ staff.post('/claims/:id/approve', async ctx => {
     return { approved: true };
   });
 });
+shop.admin(staff);
 module.exports = { customer, staff };

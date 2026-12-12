@@ -46,7 +46,7 @@ async function post(account, delta, fields, t) {
   await M.Ledger.create({ ...fields, account_id: account.id, member_id: account.member_id,
     distributor_id: account.distributor_id, delta: String(delta), before: String(before), after: String(after) }, { transaction: t });
   const changes = { balance: String(after) };
-  if (['earn', 'order_adjust', 'activity'].includes(fields.type)) changes.earned = String(BigInt(account.earned) + delta);
+  if (['earn', 'order_adjust', 'activity', 'referral'].includes(fields.type)) changes.earned = String(BigInt(account.earned) + delta);
   if (fields.type === 'return') changes.reversed = String(BigInt(account.reversed) - delta);
   if (fields.type === 'exchange') changes.spent = String(BigInt(account.spent) - delta);
   await account.update(changes, { transaction: t });
@@ -70,8 +70,10 @@ async function snapshotOrder(order, t) {
   if (!items.length) S.fail(409, '订单没有可计分商品');
   const snapshot = math.makeSnapshot(order, items, rules[0]);
   const nonce = crypto.randomBytes(16).toString('hex');
-  return M.Claim.create({ order_id: order.order_id, store_id: order.store_id, distributor_id: store.distributor_id,
+  const claim = await M.Claim.create({ order_id: order.order_id, store_id: order.store_id, distributor_id: store.distributor_id,
     snapshot, nonce, token_hash: S.hash(S.token('claim', nonce)), expires_at: new Date(Date.now() + 90 * 86400000) }, { transaction: t });
+  await require('../shop/referral').settle(order, claim, await returned(order.order_id,t), t);
+  return claim;
 }
 async function claimCode(orderId, user) {
   S.enabled();
@@ -181,6 +183,7 @@ async function claimByPhone(member, input) {
 // Submission awards must follow later price/item corrections and cancellation.
 // Call only inside the sales transaction after locking and saving the order.
 async function reconcileOrder(order, t) {
+  if (order.is_deleted || ['cancelled','canceled','voided','已取消','作废','已作废','draft'].includes(order.order_status)) await require('../shop/referral').reverse(order,null,{},t);
   let binding;
   try { binding = await M.Binding.findOne({ where: { order_id: order.order_id }, ...lock(t) }); }
   catch (error) {
@@ -298,6 +301,7 @@ async function redeem(code, storeId, user, confirm, expectedId, evidence = {}) {
 }
 // Must run in the caller's return-completion transaction, including legacy inbound.
 async function reverseReturn(order, request, t) {
+  await require('../shop/referral').reverse(order,request,await returned(order.order_id,t,request.return_id),t);
   let binding;
   try { binding = await M.Binding.findOne({ where: { order_id: order.order_id }, ...lock(t) }); }
   catch (error) {

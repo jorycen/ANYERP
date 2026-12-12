@@ -17,6 +17,8 @@ function fixture(member) {
   const module = {exports:{}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/modules/customerOps/routes.js'),'utf8'), {
     module, require(name) {
+      if(name==='../shop/routes')return {open(){},privateRoutes(){},admin(){}};
+      if(name==='../shop/referral')return {contact:async()=>{}};
       if(name==='koa-router')return Router;
       if(name==='./models')return M;
       if(name==='./service')return V;

@@ -107,7 +107,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api, { customerOpsRequest as request } from '../api'
 const route=useRoute(), router=useRouter(), tab=computed(()=>route.meta.tab)
-const titles={members:'会员管理',points:'积分管理',rewards:'积分商品',exchanges:'兑换核销'}, types={earn:'购机获得',exchange:'兑换扣减',return:'退货冲回',adjustment:'后台调整',activity:'活动赠送',order_adjust:'订单积分调整'}, states={pending:'待使用',redeemed:'已核销',expired:'已失效'}
+const titles={members:'会员管理',points:'积分管理',rewards:'积分商品',exchanges:'兑换核销'}, types={referral:'推荐奖励',earn:'购机获得',exchange:'兑换扣减',return:'退货冲回',adjustment:'后台调整',activity:'活动赠送',order_adjust:'订单积分调整'}, states={pending:'待使用',redeemed:'已核销',expired:'已失效'}
 const rewardTypes={service:'服务',gift:'实物礼品',product:'实物礼品',coupon:'优惠券'}
 const exchangeMode=ref('points')
 const options=ref({distributors:[],stores:[],canChooseAllRewardStores:false}), dealer=ref(''), rows=ref([]), page=ref(1), total=ref(0), error=ref(''), loading=ref(false), saving=ref(false), memberFilter=ref(''), redemptions=ref([])

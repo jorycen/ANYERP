@@ -1,0 +1,516 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { Sequelize, DataTypes: D } = require('sequelize');
+const { DatabaseSync } = require('node:sqlite');
+// Isolated in-memory SQL driver. Never import the configured ERP connection.
+class Database {
+  constructor(filename, mode, cb) {
+    assert.equal(filename, ':memory:');
+    this.filename = filename;
+    this.db = new DatabaseSync(filename);
+    queueMicrotask(() => cb());
+  }
+  serialize(fn) {
+    fn();
+  }
+  run(sql, params = [], cb) {
+    this.exec('run', sql, params, cb);
+  }
+  all(sql, params = [], cb) {
+    this.exec('all', sql, params, cb);
+  }
+  exec(method, sql, params, cb) {
+    if (typeof params === 'function') {
+      cb = params;
+      params = [];
+    }
+    try {
+      for (const key of Object.keys(params))
+        if (typeof params[key] === 'boolean') params[key] = Number(params[key]);
+      const data = this.db.prepare(sql)[method](...(Array.isArray(params) ? params : [params]));
+      cb?.call({ changes: data.changes, lastID: data.lastInsertRowid }, null, data);
+    } catch (e) {
+      if (cb) cb(e);
+      else throw e;
+    }
+  }
+  close(fn) {
+    this.db.close();
+    fn?.();
+  }
+}
+const sequelize = new Sequelize({
+  dialect: 'sqlite',
+  storage: ':memory:',
+  dialectModule: { Database },
+  logging: false,
+});
+function isolate(path, exports) {
+  const filename = require.resolve(path);
+  require.cache[filename] = { filename, loaded: true, exports };
+}
+isolate('../src/config/database', { sequelize, Sequelize });
+const table = (name, fields) => sequelize.define(name, fields, { timestamps: false });
+const pk = { type: D.STRING, primaryKey: true };
+const active = { status: 1, is_deleted: 0 };
+const fields = { name: D.STRING, status: D.INTEGER, is_deleted: D.INTEGER };
+const db = {
+  sequelize,
+  Product: table('product', { product_id: { ...pk }, product_code: D.STRING, ...fields }),
+  Store: table('store', { store_id: { ...pk }, address: D.STRING, distributor_id: D.STRING, ...fields }),
+  Staff: table('staff', { staff_id: { ...pk }, phone: D.STRING, store_id: D.STRING, ...fields }),
+  OrderItem: table('items', {
+    item_id: { ...pk },
+    order_id: D.STRING,
+    quantity: D.INTEGER,
+    sale_price: D.STRING,
+    product_id: D.STRING,
+  }),
+  SalesReturnRequest: table('refund', { return_id: { ...pk }, order_id: D.STRING, status: D.STRING }),
+  SalesReturnRequestItem: table('refundline', {
+    return_id: D.STRING,
+    order_item_id: D.STRING,
+    quantity: D.INTEGER,
+  }),
+};
+isolate('../src/models', db);
+isolate('../src/utils/cloudStorage', {
+  getSignedCloudFileUrl: async (v) => ({ url: 'https://test/' + v }),
+  validateCloudFileId() {},
+});
+process.env.CUSTOMER_OPS_ENABLED = 'true';
+process.env.CUSTOMER_TOKEN_SECRET = 'test-only-not-used-for-real-requests'.repeat(2);
+const M = require('../src/modules/customerOps/models'),
+  V = require('../src/modules/customerOps/service');
+const A = require('../src/modules/shop/models'),
+  C = require('../src/modules/shop/catalog'),
+  O = require('../src/modules/shop/orders'),
+  R = require('../src/modules/shop/referral');
+const tx = V.transaction;
+let buyer, owner, sku, gid;
+const phone = '13800000001';
+const form = { name: '验收用户', phone, address: '测试地址', consent: true, lines: [] };
+const goods = {
+  title: '测试电脑',
+  category: '电脑',
+  online: true,
+  rank: 1,
+  images: ['cloud://test'],
+  detail: [],
+  intro: '',
+  description: '',
+  tags: ['新品'],
+  skus: [
+    { product: 'p1', label: '16GB', price: '10.10', stock: 3 },
+    { product: 'p2', label: '32GB', price: '20', stock: 1 },
+  ],
+};
+const save = (b) => tx((t) => C.save(b, t));
+const create = (key, b = {}) => O.create(buyer, { ...form, ...b }, 'shop-request-0000' + key);
+test.before(async () => {
+  for (const model of [
+    ...Object.values(db).slice(1),
+    M.Member,
+    M.Identity,
+    M.Ledger,
+    M.Rule,
+    M.Account,
+    M.Claim,
+    M.Binding,
+  ])
+    await model.sync();
+  await A.migrate();
+  await db.Product.bulkCreate(['p1', 'p2'].map((product_id) => ({ product_id, ...active })));
+  await db.Store.create({ store_id: 's', name: '自提点', distributor_id: 'd', ...active });
+  buyer = await M.Member.create({ phone, phone_verified_at: new Date() });
+  owner = await M.Member.create({ phone: '13800000002', phone_verified_at: new Date() });
+  await tx((t) => C.saveConfig({ ...awaitConfig, version: 1 }, t));
+  gid = (await save(goods)).id;
+  sku = (await A.Sku.findOne({ where: { product: 'p1' } })).id;
+  form.lines = [{ sku, price: '10.10', qty: 2 }];
+});
+const awaitConfig = {
+  categories: ['电脑'],
+  tags: ['新品'],
+  stores: ['s'],
+  notice: '测试',
+  rate: 100,
+  days: 30,
+  minutes: 60,
+  cap: 0,
+  banners: [],
+};
+test.after(() => sequelize.close());
+test('catalog keeps ERP IDs private and supports multiple configurations', async () => {
+  const g = (await C.catalog({ id: gid })).list[0];
+  assert.equal(g.skus.length, 2);
+  assert.equal(g.skus[0].product, undefined);
+  assert.equal(g.skus[0].price, '10.10');
+  assert.equal((await C.catalog({ q: '无此商品' })).total, 0);
+});
+test('server quote, cart, idempotency, order visibility, reservation and cancellation', async () => {
+  await O.cart(buyer.id, { sku, qty: 2 });
+  const q = await O.quote(form.lines);
+  assert.equal(q.total, '20.20');
+  const a = await create(1, { cart: true });
+  assert.equal((await create(1)).id, a.id);
+  assert.equal(await A.Basket.count(), 0);
+  assert.equal((await A.Sku.findByPk(sku)).held, 2);
+  assert.equal((await O.orders({}, owner.id)).total, 0);
+  assert.equal((await O.orders({}, buyer.id)).list[0].total, '20.20');
+  await assert.rejects(create(2), /库存/);
+  await O.change(a.id, '已取消', 'admin');
+  assert.equal((await A.Sku.findByPk(sku)).held, 0);
+});
+test('reject stale price, invalid pickup, unconsented profile and forged stock', async () => {
+  await assert.rejects(create(3, { lines: [{ sku, qty: 1, price: '0' }] }), /价格/);
+  await assert.rejects(create(4, { store: 'x' }), /自提/);
+  await assert.rejects(create(5, { consent: false }), /确认/);
+  await assert.rejects(create(6, { lines: [{ sku, qty: -1 }] }));
+});
+test('timeout releases stock, confirmation stops timer, completion consumes stock', async () => {
+  const a = await create(7);
+  await A.Orders.update({ expires: new Date(0) }, { where: { id: a.id } });
+  await O.sweep();
+  await O.sweep();
+  assert.equal((await A.Orders.findByPk(a.id)).state, '已超时');
+  const b = await create(8, { store: 's', phone: '13800000003' });
+  const recipient = await M.Member.findByPk((await A.Orders.findByPk(b.id)).recipient);
+  assert.equal(recipient.phone_verified_at, null);
+  assert.notEqual(recipient.id, buyer.id);
+  await O.change(b.id, '已确认', 'admin');
+  assert.equal((await A.Orders.findByPk(b.id)).expires, null);
+  await O.change(b.id, '已完成', 'admin');
+  const s = await A.Sku.findByPk(sku);
+  assert.deepEqual([s.stock, s.held], [1, 0]);
+  await assert.rejects(O.change(b.id, '已取消', 'admin'));
+});
+test('consult-only hides prices and blocks ordering and cart', async () => {
+  const item = (await C.catalog({ id: gid }, true)).list[0];
+  await save({ ...item, ask: true });
+  assert.equal((await C.catalog({ id: gid })).list[0].skus[0].price, null);
+  await assert.rejects(O.cart(buyer.id, { sku, qty: 1 }));
+  await assert.rejects(create(9, { lines: [{ sku, price: '10.10', qty: 1 }] }));
+});
+test('last click across channels, self-referral protection and expiry', async () => {
+  const first = await A.Link.create({ owner: owner.id, goods: gid, channel: 'shop' });
+  const last = await A.Link.create({ owner: owner.id, goods: '', channel: 'member' });
+  const a = await R.click(first.id, 'shop', gid),
+    b = await R.click(last.id, 'member');
+  await a.update({ at: Date.now() - 500 });
+  await assert.rejects(
+    tx((t) => R.accept(owner, b.id, t)),
+    /自己/,
+  );
+  await tx((t) => R.accept(buyer, b.id, t));
+  await tx((t) => R.accept(buyer, a.id, t));
+  assert.equal((await R.last(phone, new Date())).id, b.id);
+  assert.equal(await R.last(phone, new Date(Date.now() + 31 * 86400000)), null);
+});
+const order = (id) => ({ order_id: id, customer_phone: phone, store_id: 's', archive_time: new Date() });
+async function sell(id) {
+  await db.OrderItem.create({
+    order_id: id,
+    item_id: id,
+    quantity: 2,
+    sale_price: '10.00',
+    product_id: 'p1',
+  });
+  return tx((t) => V.snapshotOrder(order(id), t));
+}
+test('ERP archive rewards once without requiring a buyer claim', async () => {
+  await M.Rule.create({
+    distributor_id: 'd',
+    effective_at: new Date(0),
+    product_ids: [],
+    numerator: '1',
+    denominator: '10',
+  });
+  await sell('a');
+  await sell('b');
+  await tx((t) => V.snapshotOrder(order('a'), t));
+  assert.equal(await A.Credit.count(), 1);
+  assert.equal(Number((await M.Account.findOne()).balance), 200);
+});
+test('partial return, duplicate callback, full reversal and restored eligibility', async () => {
+  for (const id of ['r1', 'r2']) {
+    const req = await db.SalesReturnRequest.create({ return_id: id, order_id: 'a', status: 'completed' });
+    await db.SalesReturnRequestItem.create({ return_id: id, order_item_id: 'a', quantity: 1 });
+    for (let i = 0; i < 2; i++) await tx((t) => V.reverseReturn(order('a'), req, t));
+    assert.equal(Number((await M.Account.findOne()).balance), id === 'r1' ? 100 : 0);
+    assert.equal(await A.Credit.count({ where: { activePhone: phone } }), id === 'r1' ? 1 : 0);
+  }
+  await sell('c');
+  assert.equal(Number((await M.Account.findOne()).balance), 200);
+});
+test('employee attribution never credits points', async () => {
+  await db.Staff.create({ staff_id: 'staff1', phone: owner.phone, ...active });
+  await sell('d');
+  assert.equal((await A.Credit.findOne({ where: { sale: 'd' } })).staff, 'staff1');
+  assert.equal(Number((await M.Account.findOne()).balance), 200);
+});
+test('round down, monthly cap and Shanghai day boundary', () => {
+  assert.equal(R.reward(3, 50, 0, 0), 1n);
+  assert.equal(R.reward(100, 100, 60, 54), 6n);
+  assert.equal(R.monthOf(new Date('2026-11-30T16:00:00Z')), '2026-12');
+});
+// Exercise the same Koa routes and response envelope as the clients, with
+// independent staff/customer sessions. WeChat transport is replaced at the edge.
+const Koa = require('koa'),
+  Router = require('koa-router');
+const S = require('../src/modules/customerOps/security');
+const W = require('../src/modules/customerOps/wechat');
+const { customer, staff } = require('../src/modules/customerOps/routes');
+const { responseFormatter } = require('../src/middleware/responseFormatter');
+const app = new Koa(),
+  root = new Router({ prefix: '/api/v1' });
+root.use('/customer-ops', staff.routes());
+app.use(responseFormatter);
+app.use(customer.routes());
+app.use(root.routes());
+const run = require('koa-compose')(app.middleware);
+async function http(path, who, body, headers = {}) {
+  const user = typeof who === 'object' ? who : undefined;
+  const url = '/api/v1/' + (user ? 'customer-ops' : 'customer') + path;
+  const req = {
+    method: body ? 'POST' : 'GET',
+    url,
+    headers: { ...headers, authorization: user ? '' : 'Bearer ' + (who || '') },
+    socket: { remoteAddress: '127.0.0.1' },
+  };
+  const res = new (require('node:http').ServerResponse)(req);
+  const ctx = app.createContext(req, res);
+  ctx.request.body = body || {};
+  if (user) ctx.state.user = user;
+  await run(ctx);
+  assert.equal(ctx.status, 200);
+  assert.equal(ctx.body.code, 0);
+  return JSON.parse(JSON.stringify(ctx.body.data));
+}
+const boss = { staffId: '1', roles: ['boss'] };
+test('Koa public catalog, customer isolation, staff roles and admin scope', async () => {
+  const p = await http('/shop/catalog');
+  assert.equal(p.list[0].price, '咨询价格');
+  assert.equal(p.list[0].skus, undefined);
+  await assert.rejects(http('/shop/orders'), { status: 401 });
+  await assert.rejects(http('/shop/orders', { roles: ['staff'] }), { status: 403 });
+  await assert.rejects(http('/shop/orders', { roles: ['admin'], accessibleStoreIds: [] }), { status: 403 });
+  const admin = await http('/shop/orders', boss);
+  assert.equal(admin.total, 3);
+  const own = await http('/shop/orders', S.sign(buyer));
+  assert.equal(own.total, admin.total);
+  assert.equal(own.list[0].total, admin.list[0].total);
+  assert.equal(own.list[0].history, undefined);
+  assert.equal((await http('/shop/orders', S.sign(owner))).total, 0);
+  assert.equal((await http('/shop/overview', boss)).completed, 1);
+});
+test('two distinct app identities reuse an exact UnionID, never a recipient phone', async () => {
+  W.login = async (code, shop) => ({
+    appid: shop ? 'shop' : 'member',
+    openid: code,
+    unionid: code === 'other' ? null : 'UnionA',
+  });
+  const shop = await http('/auth/wechat', '', { code: 'one', shop: true });
+  const member = await http('/auth/wechat', '', { code: 'two' });
+  const other = await http('/auth/wechat', '', { code: 'other' });
+  assert.equal(shop.memberId, member.memberId);
+  assert.notEqual(shop.memberId, other.memberId);
+  W.phone = async () => phone;
+  await http('/member/phone', shop.token, { code: 'verified', shop: true });
+  assert.equal((await http('/member/profile', member.token)).phoneAuthorized, true);
+  assert.equal((await http('/member/profile', other.token)).phoneAuthorized, false);
+});
+test('signed-in member invite, employee QR, staff promotion and masked history', async () => {
+  const token = S.sign(owner);
+  const share = await http('/shop/share?goods=' + gid, token);
+  await http('/shop/qr', boss, { staff: 'staff1', image: 'cloud://staff-qr' });
+  const { visit } = await http('/shop/visit', '', { link: share.key, goods: gid });
+  const home = await http('/shop/home?visit=' + visit);
+  assert.match(home.qr, /staff-qr/);
+  const info = await http('/shop/referrals', token);
+  assert.equal(info.earned, '200');
+  assert.equal(info.staff, true);
+  assert.ok(info.list.every((i) => i.buyer.includes('****') && !i.sale && !i.phone));
+  const promotions = await http('/shop/referrals?kind=staff', boss);
+  assert.equal(promotions.total, 1);
+  await db.Staff.update({ status: 0 }, { where: { staff_id: 'staff1' } });
+  assert.equal((await http('/shop/home?visit=' + visit)).qr, '');
+});
+test('admin configuration version check and optimistic product edits', async () => {
+  const cfg = await http('/shop/config', boss);
+  await http('/shop/config', boss, { ...cfg, minutes: 90 });
+  await assert.rejects(http('/shop/config', boss, cfg), /设置已更新/);
+  const g = (await http('/shop/goods', boss)).list[0];
+  await http('/shop/goods', boss, { ...g, online: false });
+  await assert.rejects(http('/shop/goods', boss, g), /商品已变更/);
+  assert.equal((await http('/shop/catalog')).total, 0);
+});
+test('multi-SKU failure rolls back every hold and never creates an order', async () => {
+  const g = (await http('/shop/goods', boss)).list[0];
+  await http('/shop/goods', boss, { ...g, ask: false, online: true });
+  const lines = g.skus
+    .map((s) => ({ sku: s.id, price: s.price, qty: 1 }))
+    .sort((a, b) => a.sku.localeCompare(b.sku));
+  lines[1].price = '0.01';
+  await assert.rejects(create('multi', { lines }), /价格/);
+  assert.equal(await A.Sku.sum('held'), 0);
+  assert.equal(await A.Orders.count(), 3);
+});
+test('buyer and referral ledgers reverse together, repeated full return is harmless', async () => {
+  const claim = await M.Claim.findOne({ where: { order_id: 'c' } });
+  await tx(async (t) => {
+    const account = await V.account(buyer.id, 'd', t);
+    await V.post(account, 200n, { type: 'earn', business_key: 'earn:c', order_id: 'c' }, t);
+    await M.Binding.create(
+      {
+        member_id: buyer.id,
+        account_id: account.id,
+        order_id: 'c',
+        snapshot: claim.snapshot,
+        awarded: '200',
+      },
+      { transaction: t },
+    );
+  });
+  const req = await db.SalesReturnRequest.create({ return_id: 'r3', order_id: 'c', status: 'completed' });
+  await db.SalesReturnRequestItem.create({ return_id: 'r3', order_item_id: 'c', quantity: 2 });
+  for (let i = 0; i < 2; i++) await tx((t) => V.reverseReturn(order('c'), req, t));
+  for (const m of [owner, buyer]) assert.equal((await http('/member/points', S.sign(m))).balance, '0');
+  assert.equal(await A.Credit.count({ where: { activePhone: phone } }), 0);
+});
+test('last accepted link wins between two different members, cap is persisted', async () => {
+  const newer = await M.Member.create({});
+  const invite = await http('/shop/referrals', S.sign(newer));
+  const { visit } = await http('/shop/visit', '', { link: invite.key });
+  await http('/shop/accept', S.sign(buyer), { visit });
+  const cfg = await http('/shop/config', boss);
+  await http('/shop/config', boss, { ...cfg, cap: 33 });
+  await sell('e');
+  assert.equal((await http('/member/points', S.sign(newer))).balance, '33');
+  assert.equal((await http('/member/points', S.sign(owner))).balance, '0');
+});
+// Optional local integration with the independent client projects.
+const fs = require('node:fs'),
+  path = require('node:path');
+const workspace = path.resolve(__dirname, '../../..');
+test(
+  'mini clients through Koa: browse, share, login, cart, checkout, orders, member invitation',
+  {
+    skip: !['AnyShop', 'member'].every((p) => fs.existsSync(path.join(workspace, p, 'app.json'))),
+  },
+  async () => {
+    const session = new Map(),
+      appState = {},
+      toasts = [];
+    let instance;
+    global.Page = (p) => {
+      instance = p;
+      p.setData = (patch) => Object.assign(p.data, patch);
+    };
+    global.getApp = () => appState;
+    global.wx = {
+      hideShareMenu() {},
+      showShareMenu() {},
+      navigateTo() {},
+      login({ success }) {
+        success({ code: 'test-cross-client' });
+      },
+      showToast({ title }) {
+        toasts.push(title);
+      },
+      getStorageSync: (k) => session.get(k),
+      setStorageSync: (k, v) => session.set(k, v),
+      removeStorageSync: (k) => session.delete(k),
+      async request(o) {
+        try {
+          const p = new URL(o.url).pathname.split('/api/v1/customer')[1];
+          const body = o.method === 'POST' ? o.data : undefined;
+          const data = await http(
+            p + (!body && o.data ? '?' + new URLSearchParams(o.data) : ''),
+            o.header.Authorization.slice(7),
+            body,
+            { 'idempotency-key': o.header['Idempotency-Key'] },
+          );
+          o.success({ statusCode: 200, data: { code: 0, data } });
+        } catch (e) {
+          o.success({ statusCode: e.status || 500, data: { message: e.message } });
+        }
+      },
+    };
+    W.login = async (code, shop) => ({
+      appid: shop ? 'shop' : 'member',
+      openid: code,
+      unionid: 'client-test-union',
+    });
+    const load = (p, project = 'AnyShop') => {
+      require(path.join(workspace, project, 'pages', p, 'index.js'));
+      return instance;
+    };
+    try {
+      const goods = load('goods');
+      await goods.onLoad({ id: gid });
+      assert.equal(goods.data.g.title, '测试电脑');
+      assert.equal(session.size, 0);
+      await goods.prepare();
+      assert.ok(goods.onShareAppMessage().path.includes('&link='));
+      await goods.add();
+      assert.ok(toasts.includes('已加入购物车'), JSON.stringify(toasts));
+      const cart = load('cart');
+      await cart.load();
+      assert.equal(cart.data.quote.total, '10.10');
+      cart.buy();
+      const checkout = load('checkout');
+      await checkout.onLoad();
+      assert.equal(checkout.data.quote.total, '10.10');
+      checkout.setData({ name: '客户', phone: '13800000008', address: '测试地址', consent: true });
+      await checkout.submit();
+      assert.equal(checkout.data.result?.state, '待联系', JSON.stringify(toasts));
+      const orders = load('orders');
+      await orders.load(1);
+      const admin = await http('/shop/orders?q=' + checkout.data.result.id, boss);
+      assert.equal(admin.list[0].total, orders.data.rows[0].total);
+      assert.equal(admin.list[0].phone, orders.data.rows[0].phone);
+      const member = load('invite', 'member');
+      await member.onLoad({});
+      assert.ok(member.onShareAppMessage().path.startsWith('/pages/invite/index?link='));
+      assert.equal(member.data.info.memberId, admin.list[0].buyer);
+    } finally {
+      delete global.Page;
+      delete global.getApp;
+      delete global.wx;
+    }
+  },
+);
+test('address ownership, express and pickup address isolation', async () => {
+  const address = await http('/shop/address', S.sign(buyer), { phone, name: '用户', address: '配送地址' });
+  await http('/shop/address', S.sign(owner), { remove: address.id });
+  assert.equal((await http('/shop/addresses', S.sign(owner))).length, 0);
+  assert.equal((await http('/shop/addresses', S.sign(buyer))).length, 1);
+  await http('/shop/address', S.sign(buyer), { remove: address.id });
+  assert.equal((await http('/shop/addresses', S.sign(buyer))).length, 0);
+});
+test('anonymous click can identify order source but does not authorize phone or award points', async () => {
+  const sender = await M.Member.create({});
+  const visitor = await M.Member.create({});
+  const before = await A.Credit.count();
+  const key = (await http('/shop/share?goods=' + gid, S.sign(sender))).key;
+  const { visit } = await http('/shop/visit', '', { link: key, goods: gid });
+  await assert.rejects(http('/shop/accept', S.sign(visitor), { visit }), { status: 409 });
+  const s = await A.Sku.findOne({ where: { product: 'p2' } });
+  const result = await O.create(
+    visitor,
+    { ...form, visit, lines: [{ sku: s.id, qty: 1, price: '20.00' }] },
+    'click-test-123456789',
+  );
+  const row = await A.Orders.findByPk(result.id);
+  assert.equal(row.source, sender.id);
+  assert.equal((await A.Visit.findByPk(visit)).accepted, null);
+  assert.equal(await A.Credit.count(), before);
+  await O.change(result.id, '已取消', 'admin');
+});
+test('idempotent startup migration preserves published settings and orders', async () => {
+  const before = await A.Orders.count();
+  await A.migrate();
+  assert.equal(await A.Orders.count(), before);
+  assert.equal((await A.config()).cap, 33);
+});
