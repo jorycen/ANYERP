@@ -4,6 +4,12 @@ const { sequelize } = require('../config/database');
 const isSpecialWarehouse = type => ['display_qty', 'rental_demo_qty'].includes(type);
 const fail = message => { throw Object.assign(new Error(message), { status: 409 }); };
 
+// 普通入库、批量入库和库存周期记录共用同一份可再次入库状态。
+const REUSABLE_INBOUND_SN_STATUSES = new Set(['out_stock', 'sold', 'returned']);
+function isReusableInboundSnStatus(status) {
+  return REUSABLE_INBOUND_SN_STATUSES.has(String(status || '').trim());
+}
+
 // A completed outbound followed by a new inbound starts a new stock cycle.
 // Historical evidence remains intact; prices/editable labels cannot reset it.
 function evaluateEvidence(sn, location, entries = [], purchases = []) {
@@ -100,7 +106,7 @@ function assertPurchaseReentrySource({ sn, inbound, inboundItem, purchaseRequest
 }
 
 async function recordSnReentry(sn, previousStatus, {transaction, actor, document, foundationReceipt} = {}) {
-  if (!['out_stock', 'sold', 'returned'].includes(previousStatus)) return;
+  if (!isReusableInboundSnStatus(previousStatus)) return;
   if (!transaction) throw new Error('SN重新入库记录必须与入库使用同一事务');
   await require('../models').SnLog.create({
     log_id:require('crypto').randomBytes(16).toString('hex'),sn_id:sn.sn_id,sn_code:sn.sn_code,
@@ -115,4 +121,4 @@ async function recordSnReentry(sn, previousStatus, {transaction, actor, document
     }),create_user:String(actor||'system')
   },{transaction, foundationReceipt});
 }
-module.exports = { isSpecialWarehouse, evaluateEvidence, inspectSnEligibility, assertSnEligible, assertPurchaseReentrySource, recordSnReentry };
+module.exports = { isSpecialWarehouse, evaluateEvidence, inspectSnEligibility, assertSnEligible, assertPurchaseReentrySource, isReusableInboundSnStatus, recordSnReentry };

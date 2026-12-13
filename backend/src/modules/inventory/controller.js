@@ -4,7 +4,7 @@ const { requireInboundPn } = require('../../utils/inboundPn');
 const productSearch = require('../../utils/productSearch');
 const receiptProgress = require('./receiptProgress');
 const {supplierReturnEligibility}=require('./supplierReturnEligibility');
-const { assertSnEligible, assertPurchaseReentrySource, isSpecialWarehouse, recordSnReentry } = require('../../utils/snEligibility');
+const { assertSnEligible, assertPurchaseReentrySource, isSpecialWarehouse, isReusableInboundSnStatus, recordSnReentry } = require('../../utils/snEligibility');
 const { normalizeSnCode } = require('../../utils/snCode');
 /**
  * 库房管理控制器
@@ -55,12 +55,6 @@ const {
   inventoryByProduct
 } = require('./supplierInventory');
 
-// A completed purchase return removes the SN from stock. A later purchase may
-// receive the same physical SN again, reusing its identity and history.
-const REUSABLE_INBOUND_SN_STATUSES = new Set(['out_stock', 'sold', 'returned']);
-function isReusableInboundSnStatus(status) {
-  return REUSABLE_INBOUND_SN_STATUSES.has(String(status || '').trim());
-}
 const TRANSFER_SHIPPING_PHOTO_DIR = path.resolve(__dirname, '../../../uploads/transfer-shipping-photos');
 const TRANSFER_SHIPPING_PHOTO_ROUTE = '/api/v1/inventory/transfer/shipping-photos';
 const TRANSFER_PHOTO_EXTENSIONS = {

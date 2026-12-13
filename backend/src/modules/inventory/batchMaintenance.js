@@ -1,6 +1,6 @@
 const { findInboundSnByIdentity } = require('../../utils/snIdentity');
 const { requireInboundPn } = require('../../utils/inboundPn');
-const { assertSnEligible, recordSnReentry } = require('../../utils/snEligibility');
+const { assertSnEligible, isReusableInboundSnStatus, recordSnReentry } = require('../../utils/snEligibility');
 const { normalizeSnCode } = require('../../utils/snCode');
 const XLSX = require('xlsx');
 const { Op } = require('sequelize');
@@ -29,12 +29,7 @@ const VALID_INVENTORY_TYPES = new Set([
   'rental_demo_qty'
 ]);
 const OPERATION_LABELS = { INBOUND: '批量入库', OUTBOUND: '批量出库', ADJUST: '数量调整', COST_MODE: 'SN计价方式调整' };
-const REUSABLE_INBOUND_SN_STATUSES = new Set(['out_stock', 'sold', 'returned']);
 const scheduledExecutionIds = new Set();
-
-function isReusableInboundSnStatus(status) {
-  return REUSABLE_INBOUND_SN_STATUSES.has(String(status || '').trim());
-}
 
 function roles(user) {
   return getUserRoles(user);
@@ -425,7 +420,7 @@ async function validateRows(ctx, rows, options, transaction) {
             && String(existing.product_id || '') !== String(product.product_id || '')) {
             rowErrors.push(`SN的 PN 已关联其他商品（原PN：${existing.pn_code || '-'}），不能按当前商品重复创建`);
           }
-          if (existing ) {
+          if (existing && !isReusableInboundSnStatus(existing.status)) {
             rowErrors.push(`SN当前状态为${existing.status || '未知'}，不允许重复入库`);
           }
         }
@@ -674,7 +669,7 @@ async function createSnInbound(item, application, transaction) {
       { status: 409 }
     );
   }
-  if (existing ) {
+  if (existing && !isReusableInboundSnStatus(existing.status)) {
     throw Object.assign(
       new Error(`第 ${item.row_no} 行SN ${item.sn_code} 当前状态为${existing.status || '未知'}，不允许重复入库`),
       { status: 409 }
