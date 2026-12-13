@@ -1,3 +1,4 @@
+const { PRODUCT_CODE: inspectionRepairCode, assertPurchasableService } = require('../../utils/inspectionRepair');
 const { normalizeSnCode } = require('../../utils/snCode');
 /**
  * 采购管理控制器
@@ -220,6 +221,7 @@ async function loadPurchaseProductSnapshots(items, transaction = null) {
 }
 
 async function assertActivePurchaseProducts(items, transaction = null) {
+  for (const item of items || []) assertPurchasableService(null, item.pnCode || item.pn_code);
   const productIds = [...new Set((items || [])
     .filter(item => Number(item?.isUsedProduct ?? item?.is_used_product ?? 0) !== 1)
     .map(item => item.productId || item.product_id)
@@ -232,11 +234,12 @@ async function assertActivePurchaseProducts(items, transaction = null) {
   if (catalogIds.length === 0) return;
 
   const blockedProduct = await Product.findOne({
-    where: { product_id: { [Op.in]: catalogIds }, purchase_allowed: 0 },
-    attributes: ['name'],
+    where: { product_id: { [Op.in]: catalogIds }, [Op.or]: [{ purchase_allowed: 0 }, { product_code: inspectionRepairCode }] },
+    attributes: ['name', 'product_code'],
     transaction
   });
   if (blockedProduct) {
+    assertPurchasableService(blockedProduct);
     const error = new Error(`商品「${blockedProduct.name}」已关闭允许采购`);
     error.status = 400;
     throw error;
@@ -2157,6 +2160,9 @@ async function approveRequest(ctx) {
       where: { product_id: { [Op.in]: productIds } }, transaction
     }) : [];
     const productMap = new Map(products.map(product => [String(product.product_id), product]));
+    for (const item of request.items) {
+      assertPurchasableService(productMap.get(String(item.product_id)), item.pn_code);
+    }
     const purchaseSupplier = request.supplier_id
       ? await Supplier.findByPk(request.supplier_id, { attributes: ['supplier_id', 'gross_profit_uplift_amount'], transaction })
       : null;
@@ -3278,6 +3284,7 @@ module.exports = {
   deleteSupplier,
   sortSuppliers,
   _test: {
+    assertActivePurchaseProducts,
     assertSupplierCostModes,
     getSnPurchaseFields,
     flattenPurchaseAllocations,

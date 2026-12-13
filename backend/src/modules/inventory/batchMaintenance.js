@@ -1,3 +1,4 @@
+const { assertPurchasableService } = require('../../utils/inspectionRepair');
 const { findInboundSnByIdentity } = require('../../utils/snIdentity');
 const { requireInboundPn } = require('../../utils/inboundPn');
 const { assertSnEligible, isReusableInboundSnStatus, recordSnReentry } = require('../../utils/snEligibility');
@@ -383,7 +384,10 @@ async function validateRows(ctx, rows, options, transaction) {
     if (!location) rowErrors.push(batchInventoryType ? '所选仓位在该门店不存在或已停用' : '库位不存在或不属于该门店');
 
     if (product && (operationType === 'INBOUND' || (operationType === 'ADJUST' && quantity > 0))) {
-      try { pnCode = await requireInboundPn(product, pnCode, transaction); }
+      try {
+        pnCode = await requireInboundPn(product, pnCode, transaction);
+        if (operationType === 'INBOUND') assertPurchasableService(product, pnCode);
+      }
       catch (error) { rowErrors.push(error.message); }
     }
 
@@ -827,6 +831,7 @@ async function executeApplicationItem(item, application, transaction) {
     const pnCode = await requireInboundPn(item.product_id, item.pn_code || '', transaction);
     await item.update({ pn_code: pnCode }, { transaction });
     const product = await Product.findByPk(item.product_id, { transaction });
+    if (item.operation_type === 'INBOUND') assertPurchasableService(product, pnCode);
     pricingSnapshot = { costMode: product?.gross_profit_cost_mode === 'COMPANY_PRICE' ? 'COMPANY_PRICE' : 'PURCHASE_PRICE', uplift: 0 };
   }
   let inventoryResult;

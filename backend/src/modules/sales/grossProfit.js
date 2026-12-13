@@ -1,3 +1,4 @@
+const { isInspectionRepair } = require('../../utils/inspectionRepair');
 const { salesCostPolicy, applySalesCostPolicy } = require('./serviceCostPolicy');
 const { isMallCoupon, mallCouponTax } = require('./mallCouponTax');
 const {
@@ -958,6 +959,8 @@ async function buildFreightCostDetails(order, transaction, pricingDetails = []) 
     const snCode = String(item.sn_code || '').trim();
     if (!productId && !snId && !snCode) continue;
     const priced = pricingDetails.find(line => String(line.itemId) === String(item.item_id));
+    // 只排除自动关联的采购、调拨运费。订单手工补录单独结算。
+    if (isInspectionRepair(null, item.pn_code || priced?.pnCode)) continue;
     const receiptOrigin = priced?.pricingOrigin;
     const origins = !snId && !snCode && receiptOrigin?.sourceNo
       ? [{ source_type: receiptOrigin.sourceType, source_id: receiptOrigin.sourceId, source_no: receiptOrigin.sourceNo }]

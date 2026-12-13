@@ -1,3 +1,4 @@
+const { purchaseFilter, isInspectionRepair, assertPurchasableService } = require('../../utils/inspectionRepair');
 const productSearch = require('../../utils/productSearch');
 /**
  * 商品管理控制器
@@ -806,7 +807,7 @@ async function getProductList(ctx) {
 
   const where = { is_deleted: 0 };
   if (String(activeOnly || '') === '1') where.status = 1;
-  if (String(purchaseOnly || '') === '1') where.purchase_allowed = 1;
+  if (String(purchaseOnly || '') === '1') Object.assign(where, purchaseFilter());
   if (categoryId) {
     const categoryIds = await resolveCategorySubtreeIds(categoryId);
     const categoryPath = await resolveCategoryPath(categoryId);
@@ -869,7 +870,7 @@ async function getProductList(ctx) {
       remark: p.remark || '',
       create_time: p.create_time || '',
       is_focus_product: Number(p.is_focus_product || 0),
-      purchase_allowed: Number(p.purchase_allowed),
+      purchase_allowed: isInspectionRepair(p) ? 0 : Number(p.purchase_allowed),
       gross_profit_cost_mode: p.gross_profit_cost_mode || 'PURCHASE_PRICE',
       standard_price: Number(p.ProductPrice?.standard_price || 0),
       status: p.status
@@ -1406,6 +1407,7 @@ async function updateProduct(ctx) {
     }
     const product = await Product.findByPk(productId);
     if (!product) ctx.throw(404, '商品不存在');
+    if (body.purchaseAllowed) assertPurchasableService(product);
     await product.update({ purchase_allowed: body.purchaseAllowed ? 1 : 0 });
     ctx.body = { code: 0, message: '采购设置已更新' };
     return;
@@ -3044,7 +3046,7 @@ async function getPnList(ctx) {
         where: {
           status: 1,
           is_deleted: 0,
-          ...(onlyPurchasableProducts ? { purchase_allowed: 1 } : {})
+          ...(onlyPurchasableProducts ? purchaseFilter() : {})
         },
         required: true
       } : {}),
@@ -3149,7 +3151,7 @@ async function searchProduct(ctx) {
   }
 
   const where = { is_deleted: 0, status: 1 };
-  if (String(purchaseOnly || '') === '1') where.purchase_allowed = 1;
+  if (String(purchaseOnly || '') === '1') Object.assign(where, purchaseFilter());
   where[Op.and] = [sequelize.literal(search.where)];
 
   const rows = await Product.findAll({

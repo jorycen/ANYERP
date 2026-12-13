@@ -1,3 +1,4 @@
+const { assertPurchasableService } = require('../../utils/inspectionRepair');
 const { findInboundSnByIdentity } = require('../../utils/snIdentity');
 const { recordDatabaseStage } = require('../../utils/databaseTiming');
 const { requireInboundPn } = require('../../utils/inboundPn');
@@ -4081,6 +4082,7 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
         fail(400, `商品 ${dbItem.product_name || product.name} 的入库库位与入库明细不一致`);
       }
       item.pnCode = await requireInboundPn(product, item.pnCode || item.pn_code || dbItem.pn_code || '', t);
+      if (isPurchaseInbound && !isSalesReturnInbound && !isTransferInbound) assertPurchasableService(product, item.pnCode);
       const receiptPurchaseItem = dbItem.purchase_request_item_id
         ? await PurchaseRequestItem.findByPk(dbItem.purchase_request_item_id, { transaction: t }) : null;
       const requestedCostMode = receiptPurchaseItem?.gross_profit_cost_mode
@@ -4597,7 +4599,11 @@ async function inbound(ctx) {
     const user = ctx.state.user;
     const { storeId, sourceType, sourceNo, items } = ctx.request.body;
     if (!Array.isArray(items) || items.length === 0) ctx.throw(400, '请至少提交一条入库明细');
-    await assertActiveProducts(Product, items.map(item => item.productId || item.product_id));
+    const activeProducts = await assertActiveProducts(Product, items.map(item => item.productId || item.product_id));
+    if (String(sourceType || '').trim().toLowerCase() === 'purchase') {
+      for (const product of activeProducts) assertPurchasableService(product);
+      for (const item of items) assertPurchasableService(null, item.pnCode || item.pn_code);
+    }
 
     const inboundNo = generateInboundNo();
     const inboundId = generateUUID();

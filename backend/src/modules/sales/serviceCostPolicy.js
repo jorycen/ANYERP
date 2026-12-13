@@ -1,5 +1,6 @@
+const { PN: inspectionRepairPn } = require('../../utils/inspectionRepair');
 const ZERO_COST_SERVICE_PNS = new Set([
-  'ANY-CL', 'ANY-FW-XTCZ', 'ANY-FW-JCQJ(BMQH)', 'ANY-FW-SCBY(QHHGZ)', 'ANY-FW-JCWX'
+  'ANY-CL', 'ANY-FW-XTCZ', 'ANY-FW-JCQJ(BMQH)', 'ANY-FW-SCBY(QHHGZ)', inspectionRepairPn
 ]);
 
 function isCareCategory(product = {}, categoryById = new Map()) {
