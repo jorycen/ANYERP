@@ -3230,7 +3230,18 @@ async function searchProduct(ctx) {
         pn_list: uniquePnList
       };
     })
-    .sort((a,b)=>a._search_rank-b._search_rank || b.stock_qty-a.stock_qty || String(a.product_id).localeCompare(String(b.product_id)))
+    .sort((a, b) => {
+      const relevance = a._search_rank - b._search_rank;
+      if (relevance) return relevance;
+      if (ctx.query.scene === 'order-create' && storeId) {
+        // 本店数量同为零时，区分外店有货与全部无货。
+        return a.stock_rank - b.stock_rank ||
+          b.current_store_stock_qty - a.current_store_stock_qty ||
+          b.other_store_stock_qty - a.other_store_stock_qty ||
+          String(a.product_id).localeCompare(String(b.product_id));
+      }
+      return b.stock_qty - a.stock_qty || String(a.product_id).localeCompare(String(b.product_id));
+    })
     .map(({_search_rank,...row})=>row);
 
   const offset = (pageNum - 1) * sizeNum;
