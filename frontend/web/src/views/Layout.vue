@@ -456,6 +456,9 @@ async function submitPasswordChange() {
 }
 
 .sidebar {
+  --erp-sidebar: #fff;
+  --erp-sidebar-hover: #f1f6fe;
+  border-right: 1px solid #e3ebf5;
   position: relative;
   z-index: 2;
   background: var(--erp-sidebar);
@@ -482,7 +485,7 @@ async function submitPasswordChange() {
   gap: 11px;
   padding: 0 18px;
   background: var(--erp-sidebar);
-  border-bottom: 1px solid rgba(255, 255, 255, .08);
+  border-bottom: 1px solid #edf1f7;
 }
 
 .logo-mark {
@@ -507,8 +510,8 @@ async function submitPasswordChange() {
   line-height: 1.25;
 }
 
-.logo-copy strong { color: #fff; font-size: 16px; letter-spacing: .08em; }
-.logo-copy span { margin-top: 4px; color: #98a2b3; font-size: 11px; white-space: nowrap; }
+.logo-copy strong { color: #142f55; font-size: 16px; letter-spacing: .08em; }
+.logo-copy span { margin-top: 4px; color: #586d84; font-size: 11px; white-space: nowrap; }
 
 .is-sidebar-collapsed .logo { justify-content: center; padding: 0; }
 
@@ -518,7 +521,8 @@ async function submitPasswordChange() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: rgba(255, 255, 255, .96);
+  background: rgba(255,255,255,.92);
+  backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--erp-border-soft);
   box-shadow: none;
 }
@@ -604,19 +608,19 @@ async function submitPasswordChange() {
   height: 44px;
   margin: 3px 0;
   border-radius: 8px;
-  color: #b7c0ce;
+  color: #405574;
   background-color: transparent !important;
   font-size: 13px;
 }
 
 .sidebar-menu .el-menu-item:hover {
   background-color: var(--erp-sidebar-hover) !important;
-  color: #fff !important;
+  color: #155aca !important;
 }
 
 .sidebar-menu .el-menu-item.is-active {
-  background-color: var(--erp-primary) !important;
-  color: #fff !important;
+  background-color: #e8f1ff !important;
+  color: #155aca !important;
   font-weight: 600;
 }
 
@@ -624,18 +628,18 @@ async function submitPasswordChange() {
   height: 44px;
   margin: 3px 0;
   border-radius: 8px;
-  color: #b7c0ce !important;
+  color: #405574 !important;
   background-color: transparent !important;
   font-size: 13px;
 }
 
 .sidebar-menu .el-sub-menu__title:hover {
   background-color: var(--erp-sidebar-hover) !important;
-  color: #fff !important;
+  color: #155aca !important;
 }
 
 .sidebar-menu .el-menu { background: transparent !important; }
-.sidebar-menu .el-sub-menu .el-menu-item { padding-left: 48px !important; color: #98a2b3; }
+.sidebar-menu .el-sub-menu .el-menu-item { padding-left: 48px !important; color: #546781; }
 .sidebar-menu .el-icon { font-size: 17px; }
 </style>
 
@@ -643,5 +647,5 @@ async function submitPasswordChange() {
 .sidebar-menu .el-menu-item,
 .sidebar-menu .el-sub-menu__title { height: 40px; line-height: 40px; margin-block: 2px; }
 .sidebar-menu .el-sub-menu .el-menu-item { padding-left: 40px !important; }
-.sidebar { scrollbar-width: thin; scrollbar-color: #475467 var(--erp-sidebar); }
+.sidebar { scrollbar-width: thin; scrollbar-color: #c3d0e0 var(--erp-sidebar); }
 </style>

@@ -2,11 +2,12 @@
   <div class="bi-dashboard" :class="`dimension-${activeDimension}`" v-loading="loading">
     <header class="dashboard-header">
       <h1>经营数据看板 <span>（{{ activeDimension === 'store' ? '门店经营分析' : dimensionTabs.find(tab => tab.value === activeDimension)?.label }}）</span></h1>
-      <div class="dimension-tabs">
+      <div class="dimension-tabs" :style="{ '--tab': dimensionTabs.findIndex(tab => tab.value === activeDimension) }">
         <button
           v-for="tab in dimensionTabs"
           :key="tab.value"
           :class="{ active: activeDimension === tab.value }"
+          :aria-pressed="activeDimension === tab.value"
           @click="selectDimension(tab.value)"
         >
           <el-icon v-if="tab.icon" class="dimension-tab-icon"><component :is="tab.icon" /></el-icon>
@@ -16,16 +17,18 @@
     </header>
 
     <section v-if="!['warehouse', 'productLine'].includes(activeDimension)" class="filter-panel">
-      <label>区域：</label>
-      <el-select v-model="filters.regionId" placeholder="全部区域" clearable>
-        <el-option label="全部区域" value="" />
-        <el-option
-          v-for="region in filterOptions.regions"
-          :key="region.regionId"
-          :label="String(region.name || '').replace('区域', '')"
-          :value="region.regionId"
-        />
-      </el-select>
+      <div class="filter-field">
+        <label>区域：</label>
+        <el-select v-model="filters.regionId" placeholder="全部区域" clearable>
+          <el-option label="全部区域" value="" />
+          <el-option
+            v-for="region in filterOptions.regions"
+            :key="region.regionId"
+            :label="String(region.name || '').replace('区域', '')"
+            :value="region.regionId"
+          />
+        </el-select>
+      </div>
       <el-date-picker
         ref="datePickerRef"
         v-model="dateRange"
@@ -37,36 +40,42 @@
         :clearable="false"
         class="date-filter"
       />
-      <label>门店：</label>
-      <el-select v-model="filters.storeId" placeholder="全部门店" clearable>
-        <el-option label="全部门店" value="" />
-        <el-option
-          v-for="store in filterOptions.stores"
-          :key="store.storeId"
-          :label="store.name"
-          :value="store.storeId"
-        />
-      </el-select>
-      <label>员工：</label>
-      <el-select v-model="filters.employeeId" placeholder="全部员工" clearable filterable>
-        <el-option label="全部员工" value="" />
-        <el-option
-          v-for="employee in filterOptions.employees"
-          :key="employee.staffId"
-          :label="employee.name"
-          :value="String(employee.staffId)"
-        />
-      </el-select>
-      <label>产品线：</label>
-      <el-select v-model="filters.productLine" placeholder="全部产品线" clearable @change="onProductLineFilterChange">
-        <el-option label="全部产品线" value="" />
-        <el-option
-          v-for="line in filterOptions.productLines"
-          :key="line"
-          :label="line"
-          :value="line"
-        />
-      </el-select>
+      <div class="filter-field">
+        <label>门店：</label>
+        <el-select v-model="filters.storeId" placeholder="全部门店" clearable>
+          <el-option label="全部门店" value="" />
+          <el-option
+            v-for="store in filterOptions.stores"
+            :key="store.storeId"
+            :label="store.name"
+            :value="store.storeId"
+          />
+        </el-select>
+      </div>
+      <div class="filter-field">
+        <label>员工：</label>
+        <el-select v-model="filters.employeeId" placeholder="全部员工" clearable filterable>
+          <el-option label="全部员工" value="" />
+          <el-option
+            v-for="employee in filterOptions.employees"
+            :key="employee.staffId"
+            :label="employee.name"
+            :value="String(employee.staffId)"
+          />
+        </el-select>
+      </div>
+      <div class="filter-field">
+        <label>产品线：</label>
+        <el-select v-model="filters.productLine" placeholder="全部产品线" clearable @change="onProductLineFilterChange">
+          <el-option label="全部产品线" value="" />
+          <el-option
+            v-for="line in filterOptions.productLines"
+            :key="line"
+            :label="line"
+            :value="line"
+          />
+        </el-select>
+      </div>
       <div class="quick-actions">
         <el-button :type="quickRange === 'today' ? 'primary' : 'default'" @click="setQuickRange('today')">今日</el-button>
         <el-button :type="quickRange === 'week' ? 'primary' : 'default'" @click="setQuickRange('week')">本周</el-button>
@@ -2114,23 +2123,77 @@ onBeforeUnmount(() => {
 @media(max-width:760px) { .dimension-overall .trend-section { grid-template-columns:1fr; } }
 
 .dashboard-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 22px;
-  padding: 0 14px;
-  background: #1043a6;
-  color: #fff;
-  border-radius: 8px 8px 0 0;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:12px 24px;
+  padding:16px;
+  background:radial-gradient(ellipse at 74% -90%, transparent 64%, #ffffffad 65%, transparent 72%),linear-gradient(115deg,#f8fbff,#d7e8ff 65%,#d3f6f0);
+  color:#152e52;
+  border-radius:16px;
+  margin-bottom:12px;
 }
-.dashboard-header h1 { margin: 10px 0; font-size: 20px; }
-.dashboard-header h1 span { font-size: 16px; }
-.dashboard-header .dimension-tabs { border: 0; margin: 0; padding: 0; max-width: 100%; }
-.dashboard-header .dimension-tabs button { color: #fff; white-space: nowrap; }
-.dashboard-header .dimension-tabs button:hover { background: #2056bd; }
-.dashboard-header .dimension-tabs button.active { background: #1b5ff2; }
-.dashboard-header .dimension-tabs button.active::after { display: none; }
-.filter-panel { padding-inline: 12px; }
+.dashboard-header h1 { margin:0; font-size:20px; }
+.dashboard-header h1 span { font-size:14px; color:#526784; font-weight:500; }
+.dashboard-header .dimension-tabs {
+  --tab-width:108px;
+  position:relative;
+  max-width:100%;
+  overflow-x:auto;
+  padding:4px;
+  margin:0;
+  gap:0;
+  border:1px solid white;
+  border-radius:24px;
+  background:rgba(255,255,255,.68);
+  backdrop-filter:blur(14px);
+}
+.dashboard-header .dimension-tabs::before {
+  content:'';
+  position:absolute;
+  top:4px;
+  left:4px;
+  width:var(--tab-width);
+  height:36px;
+  border-radius:20px;
+  background:#165fd7;
+  box-shadow:0 3px 7px #1455b129;
+  transform:translateX(calc(var(--tab) * 100%));
+  transition:transform .22s ease-out;
+}
+.dashboard-header .dimension-tabs button {
+  flex:0 0 var(--tab-width);
+  height:36px;
+  padding:0;
+  justify-content:center;
+  white-space:nowrap;
+  border-radius:20px;
+  color:#334c70;
+  font-size:13px;
+  transition:color .18s;
+}
+.dashboard-header .dimension-tabs button:hover { background:#2b6fd912; }
+.dashboard-header .dimension-tabs button.active { background:transparent; color:white; }
+.dashboard-header .dimension-tabs button.active::after { display:none; }
+.dashboard-header .dimension-tabs button:focus-visible { outline:2px solid #113a84; outline-offset:-2px; }
+.filter-field { display:flex; align-items:center; gap:4px; max-width:100%; }
+.filter-field label { white-space:nowrap; }
+.filter-panel { margin-bottom:14px; padding:12px; border-radius:14px; border:1px solid #e6edf6; }
+.kpi-grid .kpi-card { position:relative; border-radius:16px; border-color:#e4ecf7; padding:16px 12px; container-type:inline-size; }
+.kpi-card .kpi-icon { position:absolute; top:12px; right:12px; width:26px; height:26px; border-radius:9px; font-size:15px; }
+.kpi-card .kpi-label { padding-right:26px; line-height:20px; }
+.kpi-card .kpi-value { margin-top:10px; white-space:normal; overflow-wrap:anywhere; }
+.kpi-card .comparison-row { font-variant-numeric:tabular-nums; color:#5f708a; }
+@container (max-width:170px) {
+  .kpi-card .comparison-row { grid-template-columns:auto 1fr; }
+  .kpi-card .kpi-value { font-size:clamp(15px,11cqi,18px); }
+}
+@media (min-width:1151px) and (max-width:1410px) {
+  .kpi-grid:not(.customer-source-kpi-grid) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .dashboard-header .dimension-tabs::before,.dashboard-header .dimension-tabs button { transition:none; }
+}
 .store-analysis {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
