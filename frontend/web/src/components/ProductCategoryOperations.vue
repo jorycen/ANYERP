@@ -1,10 +1,35 @@
 <template>
   <div class="product-operations">
+    <form class="query-bar" @submit.prevent="search">
+      <el-select v-model="mode" aria-label="时间方式" style="width:110px">
+        <el-option label="按月" value="month"/><el-option label="自定义" value="range"/>
+      </el-select>
+      <el-date-picker v-if="mode==='month'" v-model="month" type="month" value-format="YYYY-MM" placeholder="统计月份" :clearable="false"/>
+      <el-date-picker v-else v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="起日" end-placeholder="止日" :clearable="false"/>
+      <el-select v-model="form.regionId" clearable placeholder="全部区域" @change="form.storeId=''">
+        <el-option v-for="r in options.regions" :key="r.regionId" :value="r.regionId" :label="r.name"/>
+      </el-select>
+      <el-select v-model="form.storeId" filterable clearable placeholder="全部门店">
+        <el-option v-for="s in stores" :key="s.storeId" :value="s.storeId" :label="s.name"/>
+      </el-select>
+      <el-select v-for="[field,label,list] in selectors" :key="field" v-model="form[field]" filterable clearable :placeholder="label">
+        <el-option v-for="value in list" :key="value" :value="value" :label="value"/>
+      </el-select>
+      <el-input v-model.trim="form.keyword" clearable placeholder="商品名称 / PN" maxlength="80"/>
+      <el-button type="primary" native-type="submit" :loading="profitLoading">查询</el-button>
+      <el-button @click="reset">重置</el-button>
+    </form>
+    <p class="muted scope">商品条件联动指标和明细。渠道、货型按当期批准申请匹配商品，销售和库存展示这些商品的整体表现。季度任务及提货保留授权公司范围。</p>
+    <el-alert v-if="profitError" :title="profitError" type="error" :closable="false"/>
+    <div v-loading="profitLoading" class="result">
+      <ProductWorkspace v-if="profit?.workspace" :data="profit.workspace" :issue="applied.issue" :store-id="applied.storeId"
+        @page="p=>update({page:p})" @issue="issue=>update({issue,page:1})" @sort="(sort,direction)=>update({sort,direction,page:1})"/>
+      <el-alert v-else-if="profit" :title="profit.workspaceError || '当前后台尚未提供商品联查数据，下方仅展示原报表。'" type="warning" :closable="false"/>
+    </div>
     <el-card v-loading="profitLoading">
       <template #header>
-        <div class="section-heading"><strong>产品线经营分析</strong><el-date-picker v-model="month" type="month" value-format="YYYY-MM" placeholder="统计月份" :clearable="false" @change="loadProfit('')" /></div>
+        <div class="section-heading"><strong>财务对账 · 所选期间及门店</strong><span class="muted">保留原报表全品类口径，不按商品或异常拆分</span></div>
       </template>
-      <el-alert v-if="profitError" :title="profitError" type="error" :closable="false" />
       <template v-if="profit">
         <div class="profit-grid">
           <div v-for="card in financialCards" :key="card.label" class="profit-tile">
@@ -21,8 +46,9 @@
             </small>
           </div>
         </div>
+        <p class="muted">产品销售额同比 {{ pct(profit.kpis.salesAmount.yoy.rate) }} · 环比 {{ pct(profit.kpis.salesAmount.mom.rate) }}　已核算毛利同比 {{ pct(profit.kpis.grossProfit.yoy.rate) }} · 环比 {{ pct(profit.kpis.grossProfit.mom.rate) }}　对比期 {{ profit.amounts.previous.startDate }} 至 {{ profit.amounts.previous.endDate }}</p>
         <p class="muted" v-if="profit.amounts.current.pendingCount || profit.amounts.previous.pendingCount || profit.amounts.yoy.pendingCount">
-          毛利按已核算金额比较。待核算明细数：本期 {{ profit.amounts.current.pendingCount }}、去年同期 {{ profit.amounts.yoy.pendingCount }}、上月同期 {{ profit.amounts.previous.pendingCount }}。
+          毛利按已核算金额比较。待核算明细数：本期 {{ profit.amounts.current.pendingCount }}、去年同期 {{ profit.amounts.yoy.pendingCount }}、上期 {{ profit.amounts.previous.pendingCount }}。
         </p>
         <el-button v-if="profit.serviceTargets.length" @click="showTargets">服务商季度任务配置</el-button>
         <el-dialog v-model="targetOpen" :title="`服务商季度任务配置 · ${profit.taskQuarter}`" width="min(700px, 95vw)">
@@ -42,7 +68,7 @@
           <el-alert v-if="targetError" :title="targetError" type="error" :closable="false" />
         </el-dialog>
         <div class="section-heading category-heading">
-          <h3>品类毛利分布</h3>
+          <h3>品类毛利分布 · 逐级展开</h3>
           <el-breadcrumb separator="/">
             <el-breadcrumb-item><el-button link @click="loadProfit('')">全部品类</el-button></el-breadcrumb-item>
             <el-breadcrumb-item v-for="entry in breadcrumbs" :key="entry.path"><el-button link @click="loadProfit(entry.path)">{{ entry.name }}</el-button></el-breadcrumb-item>
@@ -60,7 +86,7 @@
 
     <el-card v-loading="pickupLoading">
       <template #header>
-        <div class="section-heading"><strong>服务商季度提货</strong><div class="quarter-select">
+        <div class="section-heading"><strong>服务商季度提货</strong><span class="muted">查询后跟随结束月份，亦可独立核对其他季度</span><div class="quarter-select">
           <el-date-picker v-model="year" type="year" value-format="YYYY" placeholder="年份" :clearable="false" @change="loadPickup" />
           <el-select v-model="quarter" placeholder="季度" @change="loadPickup"><el-option v-for="n in 4" :key="n" :value="n" :label="`第 ${n} 季度`" /></el-select>
         </div></div>
@@ -103,6 +129,39 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import api from '../api'
+import ProductWorkspace from './ProductWorkspace.vue'
+const mode=ref('month'), dates=ref([]), form=ref({}), applied=ref({}), options=ref({})
+const lists=ref({})
+const stores=computed(()=>(lists.value.stores || options.value.stores || []).filter(s=>!form.value.regionId||s.regionId===form.value.regionId))
+const selectors=computed(()=>[
+  ['line','产品线',lists.value.lines],['category','商品类别',lists.value.categories],
+  ['supplier','采购渠道',lists.value.suppliers],['goodsType','货型',lists.value.goodsTypes]
+])
+function reset(){
+  mode.value='month'
+  month.value=''
+  dates.value=[]
+  form.value={}
+  search()
+}
+function search(){
+  if(mode.value==='range'&&dates.value?.length!==2){profitError.value='请选择完整起止日期，最多 92 天';return}
+  const period=mode.value==='range'?{from:dates.value[0],to:dates.value[1]}:{month:month.value}
+  applied.value={...form.value,...period,page:1,issue:''}
+  detailOpen.value=false
+  detailRequest++
+  pickupRequest++
+  pickupLoading.value=false
+  pickup.value=null
+  pickupError.value=''
+  profit.value=null
+  loadProfit('',true)
+}
+function update(fields){
+  applied.value={...applied.value,...fields}
+  loadProfit(profit.value?.path||'')
+}
+
 
 const month = ref('')
 const year = ref('')
@@ -121,6 +180,7 @@ const detail = ref({ lines: [], total: 0, page: 1 })
 const breadcrumbs = computed(() => (profit.value?.path || '').split('/').filter(Boolean).map((name, i, parts) => ({ name, path: parts.slice(0, i + 1).join('/') })))
 const maxAmount = computed(() => Math.max(1, ...(profit.value?.categories || []).map(row => Math.abs(row.knownAmount))))
 const currency = value => new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(value)
+const pct = value => value == null ? '无法计算' : value + '%'
 const financialCards = computed(() => [
   { label: '产品销售额', value: profit.value?.kpis.salesAmount.value },
   { label: '产品销售毛利', value: profit.value?.productMargins.sales },
@@ -166,15 +226,24 @@ async function readReport(request) {
   return result.data
 }
 
-async function loadProfit(path = '') {
+async function loadProfit(path = '', syncQuarter = false) {
   const request = ++profitRequest
   profitLoading.value = true
   profitError.value = ''
   try {
-    const report = await readReport(api.getProductCategoryProfit({ month: month.value, categoryPath: path }))
+    const report = await readReport(api.getProductCategoryProfit({ ...applied.value, workspace: 1, categoryPath: path }))
     if (request !== profitRequest) return
     profit.value = report
-    month.value = report.month
+    if (report.workspace) lists.value = report.workspace
+    if (syncQuarter) {
+      if (!applied.value.from) {
+        applied.value.month=report.month
+        if (!month.value) month.value=report.month
+      }
+      year.value=report.taskQuarter.slice(0,4)
+      quarter.value=Number(report.taskQuarter.slice(-1))
+      loadPickup()
+    }
   } catch (error) { if (request === profitRequest) { profitError.value = error.response?.data?.message || error.message; profit.value = null } }
   finally { if (request === profitRequest) profitLoading.value = false }
 }
@@ -214,12 +283,21 @@ async function loadDetails(page) {
   finally { if (request === detailRequest) detailLoading.value = false }
 }
 
-onMounted(() => { loadProfit(); loadPickup() })
+onMounted(() => {
+  search()
+  api.getDashboardFilters().then(r=>{options.value=r.data||{}}).catch(()=>{profitError.value='区域筛选暂不可用'})
+})
 onBeforeUnmount(() => { profitRequest++; pickupRequest++; detailRequest++ })
 </script>
 
 <style scoped>
-.product-operations { display: grid; gap: 18px; color: #19283a; }
+.query-bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:16px; background:linear-gradient(115deg,#ecf4ff,#e4f6f4); border-radius:14px }
+.query-bar .el-select {width:154px}
+.query-bar .el-input {width:190px}
+.query-bar .el-button {margin:0}
+.scope { margin:0;font-size:13px;line-height:1.6 }
+.result {min-height:42px;min-width:0}
+.product-operations { display: grid;grid-template-columns:minmax(0,1fr); gap: 18px; color: #19283a; }
 .section-heading, .quarter-select { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .section-heading { justify-content: space-between; }
 .quarter-select .el-select { width: 110px; }

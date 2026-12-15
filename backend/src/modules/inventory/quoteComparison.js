@@ -60,12 +60,14 @@ async function compare(ctx) {
   const distributors = accessibleDistributorIds(user);
   const supplierScope = distributors.includes('*') ? '' : 'distributor_id IN (?) AND ';
   const supplierArgs = supplierScope ? [distributors.length ? distributors : ['__NO_DISTRIBUTOR__']] : [];
+  const exact = ctx.query.productId && ctx.query.pn;
+  const exactScope = exact && supplierScope ? "q.distributor_id IN (?) AND " : "";
   const where = `FROM T_PRODUCT_PN pn JOIN T_PRODUCT p ON p.product_id = pn.product_id
     WHERE pn.status = 1 AND pn.is_deleted = 0 AND p.status = 1 AND p.is_deleted = 0
-    AND (p.name LIKE ? OR pn.pn_code LIKE ?)
-    AND (EXISTS (SELECT 1 FROM T_SECONDARY_QUOTE_LINE q WHERE q.pn_id = pn.pn_id)
+    ${exact ? 'AND p.product_id = ? AND pn.pn_code = ?' : 'AND (p.name LIKE ? OR pn.pn_code LIKE ?)'}
+    AND (EXISTS (SELECT 1 FROM T_SECONDARY_QUOTE_LINE q WHERE ${exactScope}q.pn_id = pn.pn_id)
       OR EXISTS (SELECT 1 FROM T_SUPPLIER_QUOTE_CURRENT s WHERE ${supplierScope}s.normalized_pn = REPLACE(UPPER(pn.pn_code), ' ', ''))) `;
-  const args = [keyword, keyword, ...supplierArgs];
+  const args = exact ? [String(ctx.query.productId), String(ctx.query.pn), ...supplierArgs, ...supplierArgs] : [keyword, keyword, ...supplierArgs];
   const [[{ total }], products] = await Promise.all([
     select(`SELECT COUNT(*) AS total ${where}`, args),
     select(`SELECT pn.pn_id, pn.pn_code, p.product_id, p.name ${where} ORDER BY p.name, pn.pn_id LIMIT ? OFFSET ?`, [...args, size, (page - 1) * size])
@@ -76,10 +78,10 @@ async function compare(ctx) {
       [...supplierArgs, products.map(row => supplierInventory.normalizePn(row.pn_code, 'changhong'))]),
     select(`SELECT q.id, q.pn_id, q.taxed, q.untaxed, q.raw, q.remarks, q.uploaded_at, q.vendor_id, q.match_key, v.name AS vendor
       FROM T_SECONDARY_QUOTE_LINE q JOIN T_SECONDARY_QUOTE_VENDOR v ON v.id = q.vendor_id
-      WHERE q.pn_id IN (?) AND NOT EXISTS (
+      WHERE ${exactScope}q.pn_id IN (?) AND NOT EXISTS (
         SELECT 1 FROM T_SECONDARY_QUOTE_LINE n WHERE n.distributor_id = q.distributor_id AND n.vendor_id = q.vendor_id
           AND n.pn_id = q.pn_id AND n.match_key = q.match_key AND n.uploaded_at > q.uploaded_at)
-      ORDER BY q.uploaded_at DESC, q.id`, [products.map(row => row.pn_id)]),
+      ORDER BY q.uploaded_at DESC, q.id`, [...(exactScope ? supplierArgs : []), products.map(row => row.pn_id)]),
     salesCosts(permittedStores, products.map(row => row.product_id))
   ]);
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format();

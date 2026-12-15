@@ -9,6 +9,13 @@ function section(rows, page, size) {
   return { rows: rows.slice((current-1)*pageSize,current*pageSize), total, page: current, pageSize,
     grossProfit: rows.some(r=>r.grossProfit==null)?null:money(rows.reduce((s,r)=>s+Number(r.grossProfit),0)) };
 }
+async function rebateRecords(user,query,storeIds) {
+    const stores=(await require('./commissionConfig').scope(user,query.storeId)).filter(s=>!storeIds||storeIds.includes(String(s.store_id)));
+    const where={...distributorWhere(user), status:{[Op.in]:['PENDING','PARTIALLY_SETTLED','SETTLED']},
+      create_time:{[Op.gte]:new Date(query.startDate+'T00:00:00+08:00'),[Op.lt]:new Date(new Date(query.endDate+'T00:00:00+08:00').getTime()+86400000)}};
+    const records=stores.length?await M.ResourceSettlement.findAll({where,include:[{model:M.ProductSn,required:true,where:{store_id:stores.map(s=>s.store_id)},attributes:['store_id','pn_code','product_id']},{model:M.ResourceCategory,as:'ResourceCategory',attributes:['name'],required:false}],order:[['create_time','DESC'],['settlement_id','DESC']]}):[];
+  return {stores,records};
+}
 async function prepare(user, query, data) {
   if (!['product','operations'].includes(data.reportRole)) return data;
   const people = data.rows.filter(r=>r.sourceLabel==='人员业绩');
@@ -16,10 +23,7 @@ async function prepare(user, query, data) {
   let rebateAccess = false;
   if (data.reportRole==='product' && !query.employeeId && getUserRoles(user).some(r=>['boss','admin','finance'].includes(r))) {
     rebateAccess = true;
-    const stores=await require('./commissionConfig').scope(user,query.storeId);
-    const where={...distributorWhere(user), status:{[Op.in]:['PENDING','PARTIALLY_SETTLED','SETTLED']},
-      create_time:{[Op.gte]:new Date(query.startDate+'T00:00:00+08:00'),[Op.lt]:new Date(new Date(query.endDate+'T00:00:00+08:00').getTime()+86400000)}};
-    const records=stores.length?await M.ResourceSettlement.findAll({where,include:[{model:M.ProductSn,required:true,where:{store_id:stores.map(s=>s.store_id)},attributes:['store_id','pn_code']},{model:M.ResourceCategory,as:'ResourceCategory',attributes:['name'],required:false}],order:[['create_time','DESC'],['settlement_id','DESC']]}):[];
+    const {stores,records}=await rebateRecords(user,query);
     system.push(...records.map(r=>({sourceLabel:'返利池',category:r.resource_type,state:r.status,orderNo:r.settlement_no,businessDate:r.create_time,storeName:stores.find(s=>s.store_id===r.ProductSn?.store_id)?.name||'',resourceName:r.ResourceCategory?.name||r.resource_type,snCode:r.sn_code,pnCode:r.ProductSn?.pn_code||'',grossProfit:null,pendingAmount:money(Number(r.amount)-Number(r.matched_amount)),confirmedAmount:money(r.matched_amount),remark:'返利独立列示，不加入经营毛利'})));
   }
   const categories=[...new Map(system.map(r=>[r.category,{value:r.category,label:r.category==='operating'?'经营分配':r.resourceName||r.category}])).values()];
@@ -31,4 +35,4 @@ async function prepare(user, query, data) {
   sections.system.grossProfit=section(system.filter(r=>r.category==='operating'),1,20).grossProfit;
   return {...data,sections,categoryOptions:categories,rebateAccess,pendingAmount,confirmedAmount,exportSections:{people,system}};
 }
-module.exports={section,prepare};
+module.exports={section,prepare,rebateRecords};

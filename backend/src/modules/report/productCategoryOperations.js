@@ -74,11 +74,11 @@ async function eventAllocations(events, categoryByProduct) {
   const saleIds = events.filter(e => e.entryType === 'sale' && !e.closed).map(e => e.orderId).filter(Boolean);
   const returns = events.filter(e => e.entryType === 'return' && !e.closed).map(e => e.eventKey.slice(7));
   const [items, sales, adjustments] = await Promise.all([
-    ids.length ? OrderItem.findAll({ where: { item_id: { [Op.in]: ids } }, attributes: ['item_id', 'product_id'], raw: true }) : [],
-    saleIds.length ? select(`SELECT h.SOURCE_ORDER_ID AS id, i.PRODUCT_ID AS productId, i.GROSS_PROFIT_AMOUNT AS amount
+    ids.length ? OrderItem.findAll({ where: { item_id: { [Op.in]: ids } }, attributes: ['item_id', 'product_id', 'pn_code'], raw: true }) : [],
+    saleIds.length ? select(`SELECT h.SOURCE_ORDER_ID AS id, i.PRODUCT_ID AS productId, i.PN_CODE AS pn, i.GROSS_PROFIT_AMOUNT AS amount
       FROM T_PRODUCT_SETTLEMENT_ORDER h JOIN T_PRODUCT_SETTLEMENT_ITEM i ON i.SETTLEMENT_ID = h.SETTLEMENT_ID
       WHERE h.STATUS = 'posted' AND h.SOURCE_ORDER_ID IN (:ids)`, { ids: saleIds }) : [],
-    returns.length ? select(`SELECT h.SOURCE_RETURN_ID AS id, i.PRODUCT_ID AS productId, i.GROSS_PROFIT_AMOUNT AS amount
+    returns.length ? select(`SELECT h.SOURCE_RETURN_ID AS id, i.PRODUCT_ID AS productId, i.PN_CODE AS pn, i.GROSS_PROFIT_AMOUNT AS amount
       FROM T_PRODUCT_SETTLEMENT_ADJUSTMENT h JOIN T_PRODUCT_SETTLEMENT_ADJUSTMENT_ITEM i ON i.ADJUSTMENT_ID = h.ADJUSTMENT_ID
       WHERE h.STATUS = 'posted' AND h.SOURCE_RETURN_ID IN (:ids)`, { ids: returns }) : []
   ]);
@@ -88,7 +88,7 @@ async function eventAllocations(events, categoryByProduct) {
     for (const row of rows) {
       const key = `${type}:${row.id}`;
       if (!index.has(key)) index.set(key, []);
-      index.get(key).push({ path: categoryByProduct.get(row.productId) || '', amount: cents(row.amount) });
+      index.get(key).push({ productId: row.productId, pn: row.pn, path: categoryByProduct.get(row.productId) || '', amount: cents(row.amount) });
     }
   }
   const allocations = events.flatMap(event => {
@@ -102,7 +102,7 @@ async function eventAllocations(events, categoryByProduct) {
     const remainder = cents(value) - split.reduce((sum, row) => sum + row.amount, 0);
     return remainder ? [...split, { path: '', amount: remainder }] : split;
   });
-  return { allocations, settlementByEvent: index };
+  return { allocations, settlementByEvent: index, items };
 }
 
 function distribution(allocations, path) {
@@ -129,8 +129,26 @@ async function categoryIndex() {
     name: row.name, level: row.level, sortOrder: row.sort_order, status: row.status })));
 }
 
+function workspaceRanges(query, today) {
+  if (query.workspace !== '1' || (!query.from && !query.to)) return monthRanges(String(query.month || ''), today);
+  const startDate = String(query.from), endDate = String(query.to);
+  const valid = day => /^20\d{2}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0,10) === day;
+  if (!valid(startDate) || !valid(endDate) || startDate > endDate || endDate > today ||
+      Date.parse(endDate) - Date.parse(startDate) >= 92 * 86400000) {
+    throw Object.assign(new Error('请选择截至今天、不超过 92 天的有效日期范围'), { status: 400 });
+  }
+  const before = day => new Date(Date.parse(day) - 86400000).toISOString().slice(0,10);
+  const lastYear = day => {
+    const [y,m,d] = day.split('-').map(Number);
+    return iso(y-1,m,Math.min(d,Number(iso(y-1,m+1,0).slice(-2))));
+  };
+  return { current: {startDate,endDate}, previous: {endDate:before(startDate),
+    startDate:before(new Date(2*Date.parse(startDate)-Date.parse(endDate)).toISOString().slice(0,10))},
+    yoy:{startDate:lastYear(startDate),endDate:lastYear(endDate)} };
+}
+
 async function profit(ctx) {
-  const ranges = monthRanges(String(ctx.query.month || ''), localDate());
+  const ranges = workspaceRanges(ctx.query, localDate());
   const filters = await resolveFilters({ ...ctx, state: ctx.state, query: { ...ranges.current, storeId: ctx.query.storeId, regionId: ctx.query.regionId } });
   const storeIds = filters.storeIds;
   const warehouses = storeIds.filter(isProductWarehouse);
@@ -146,7 +164,7 @@ async function profit(ctx) {
   ]);
   const path = String(ctx.query.categoryPath || '');
   if (path && !index.byPath.has(path)) ctx.throw(400, '商品分类不存在');
-  const products = await Product.findAll({ attributes: ['product_id', 'category_id'], raw: true });
+  const products = await Product.findAll({ attributes: ['product_id', 'category_id', 'category', 'name'], raw: true });
   const categoryByProduct = new Map(products.map(p => [p.product_id, index.byId.get(String(p.category_id))?.path || '']));
   const amounts = Object.fromEntries(Object.entries({ current, previous, yoy }).map(([key, report]) => [key, {
     ...ranges[key], amount: report.summary.productGrossProfit, knownAmount: report.summary.knownProductGrossProfit,
@@ -154,12 +172,14 @@ async function profit(ctx) {
   }]));
   const periods = { current: { ...summarizeTrend(currentSales), ...productMetrics(current) },
     previous: { ...summarizeTrend(previousSales), ...productMetrics(previous) }, yoy: { ...summarizeTrend(yoySales), ...productMetrics(yoy) } };
-  const month = ranges.current.startDate.slice(0, 7);
+  const month = ranges.current.endDate.slice(0, 7);
   const quarter = `${month.slice(0, 4)}-Q${Math.ceil(Number(month.slice(-2)) / 3)}`;
   const quarterPeriod = quarterRange(quarter, localDate());
-  const serviceTargets = await require('./serviceProviderTargets').achievement(ctx.state.user, storeIds, quarterPeriod, index, dataSource, pairs);
+  const targetStores = ctx.query.workspace === '1' && (ctx.query.storeId || ctx.query.regionId)
+    ? (await resolveFilters({ state: ctx.state, query: ranges.current })).storeIds : storeIds;
+  const serviceTargets = await require('./serviceProviderTargets').achievement(ctx.state.user, targetStores, quarterPeriod, index, dataSource, pairs);
   const transactions = current.profitDetails.filter(event => ['sale', 'return'].includes(event.entryType));
-  const { allocations, settlementByEvent } = await eventAllocations(current.profitDetails, categoryByProduct);
+  const { allocations, settlementByEvent, items } = await eventAllocations(current.profitDetails, categoryByProduct);
   const ownSales = transactions.filter(event => isProductWarehouse(event.storeId));
   const settlementEvents = transactions.filter(event => !isProductWarehouse(event.storeId));
   const ownMargin = ownSales.some(row => row.productGrossProfit == null) ? null :
@@ -167,11 +187,23 @@ async function profit(ctx) {
   const pricingMargin = settlementEvents.some(row => row.productGrossProfit == null || !settlementByEvent.has(row.eventKey)) ? null :
     settlementEvents.reduce((sum, row) => sum +
       settlementByEvent.get(row.eventKey).reduce((amount, line) => amount + line.amount, 0), 0) / 100;
-  ctx.body = { code: 0, data: { month, amounts, path,
+  let workspace, workspaceError;
+  if (ctx.query.workspace === '1') {
+    try {
+      workspace = await require('./productWorkspace').load({
+        ctx, storeIds, period: ranges.current, events: current.profitDetails, items, settlementByEvent,
+        products, categoryByProduct
+      });
+    } catch (error) {
+      ctx.app?.emit('error', error, ctx);
+      workspaceError = '商品联查暂不可用，请重试。以下为原报表数据。';
+    }
+  }
+  ctx.body = { code: 0, data: { month, amounts, path, workspace, workspaceError,
     kpis: buildProductKpis(periods, inventory?.inventoryAmount ?? null),
     productMargins: { sales: ownMargin, pricing: pricingMargin, total: amounts.current.amount },
     serviceTargets, taskQuarter: quarter,
     categories: distribution(allocations, path) } };
 }
 
-module.exports = { profit, monthRanges, quarterRange, distribution, comparison, categoryIndex, groups, pairs, select, localDate, cents, productMetrics, buildProductKpis };
+module.exports = { profit, workspaceRanges, monthRanges, quarterRange, distribution, comparison, categoryIndex, groups, pairs, select, localDate, cents, productMetrics, buildProductKpis };
