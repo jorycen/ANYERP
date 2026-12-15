@@ -56,6 +56,7 @@ const {
 } = require('./monthlyTaskController');
 
 const router = new Router();
+router.post('/subsidy-preview', require('./controller').previewSubsidy);
 router.post('/coupon-preview', require('./controller').previewCouponPayments);
 router.post('/coupon-return-preview', require('./controller').previewCouponReturn);
 const subsidyPhotoUpload = multer({

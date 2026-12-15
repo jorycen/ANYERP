@@ -1,6 +1,7 @@
 const { inspectSnEligibility, assertSnEligible } = require('../../utils/snEligibility');
 const { accountTypeWhere } = require('../../utils/staffAccount');
 const saveContract = require('./orderSaveContract');
+const subsidyPricing = require('./subsidyPricing');
 const saveModels = require('../../models');
 /**
  * 销售管理控制器
@@ -2575,9 +2576,14 @@ async function syncOrderItemsFromPayload(order, data = {}, transaction = null, o
   return results;
 }
 
-/**
- * 创建销售订单
- */
+/** 新建订单国补试算，不创建单据。 */
+async function previewSubsidy(ctx) {
+  const body = ctx.request.body || {};
+  if (!body.storeId) ctx.throw(400, '请选择门店');
+  await assertOrderStoreVisible(body.storeId, ctx.state.user, '无权操作该门店订单');
+  ctx.body = { code: 0, data: subsidyPricing.quote(body) };
+}
+
 async function previewCouponPayments(ctx) {
   const { storeId, payments = [], orderId } = ctx.request.body || {};
   await assertOrderStoreVisible(storeId, ctx.state.user, '无权查看该门店优惠券');
@@ -2720,6 +2726,13 @@ async function createSalesRecord(ctx, creation) {
   const { actualPayment } = saveContract.orderTotals(normalizedItems, { discount: discountAmount, nationalSubsidy, educationSubsidy, deposit: depositDeductionTotal });
   const orderPayments = payments.filter(payment => !isDepositPayment(payment));
   for (const payment of orderPayments) saveContract.numberInput(payment.amount, '收款金额');
+  if (requestBody.subsidyInputs !== undefined) {
+    subsidyPricing.verify({
+      totalAmount, discountAmount, educationSubsidy, depositDeductionTotal, nationalSubsidy,
+      computerAmount: requestBody.computerAmount, mobileAmount: requestBody.mobileAmount,
+      payments: requestBody.subsidyInputs
+    }, orderPayments);
+  }
   const collectedPayments = orderPayments.filter(payment => !isPolicySubsidyReceivable(payment));
   if (!isDraft && actualPayment > 0 && collectedPayments.length === 0) {
     ctx.throw(400, '请填写收款方式');
@@ -6515,6 +6528,7 @@ module.exports = {
   listOrderStoreChanges,
   changeOrderStore,
   previewCouponReturn,
+  previewSubsidy,
   previewCouponPayments,
   list,
   listProductOrders,
