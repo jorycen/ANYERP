@@ -746,6 +746,8 @@ export default {
   getProductSettlementOrders: (params) => api.get('/report/product-settlement-orders', { params }),
   exportProductSettlementOrders: (params) => exportExcel('/report/product-settlement-orders/export', params, `产品端毛利_${new Date().toISOString().slice(0, 10)}.xlsx`),
   getFinancialProfitHistory: params => api.get('/report/financial-profit-history', { params }),
+  getRecoveryAllocations: params => api.get('/report/financial-profit-recoveries', { params }),
+  confirmRecoveryAllocation: data => api.post('/report/financial-profit-recoveries', data),
   confirmFinancialProfit: data => api.post('/report/financial-profit-review', data),
   previewFinancialProfitClose: data => api.post('/report/financial-profit-close-preview', data),
   closeFinancialProfit: data => api.post('/report/financial-profit-close', data),

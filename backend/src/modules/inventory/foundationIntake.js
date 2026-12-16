@@ -108,7 +108,8 @@ async function captureInventory(value,options={}){
     const receiptTax = movementInvoiceType(receipt, require('../sales/purchaseVat').normalizeInvoiceType);
     const { changeLayers, combineUnitCost } = require('./foundationCostLayers');
     const trackCost = increasing || trackedDecrease || !!receipt;
-    const layers = trackCost ? changeLayers(oldView, priorQuantity, quantity, receipt && { ...receipt, invoiceType: receiptTax }) : null;
+    const layers = field === 'pending_qty' && options.remainingPendingLayers && quantity < priorQuantity
+      ? options.remainingPendingLayers : trackCost ? changeLayers(oldView, priorQuantity, quantity, receipt && { ...receipt, invoiceType: receiptTax }) : null;
     const invoiceType = layers?.[0]?.invoiceType && layers.every(layer => layer.invoiceType === layers[0].invoiceType && layer.deductibleUnitCost === layers[0].deductibleUnitCost)
       ? layers[0].invoiceType : null;
     const importedCost = Number(price?.cost_price) > 0 || Number(price?.cost_price_locked) === 1 ? F.money(price?.cost_price) : null;

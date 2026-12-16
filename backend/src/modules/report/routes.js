@@ -69,6 +69,8 @@ router.post('/product-settlement-orders/:settlementId/cost-supplement', requireD
 router.get('/product-settlement-orders/:settlementId/cost-history', requireDistributorAccount(), productCostSupplement.history);
 router.get('/financial-profit-orders/export', requireDistributorAccount(), exportFinancialProfitOrders);
 router.get('/financial-profit-orders', requireDistributorAccount(), getFinancialProfitOrders);
+router.get('/financial-profit-recoveries', requireDistributorAccount(), financialProfitControl.recoveries);
+router.post('/financial-profit-recoveries', requireDistributorAccount(), financialProfitControl.allocate);
 router.get('/financial-profit-history', requireDistributorAccount(), financialProfitControl.history);
 router.post('/financial-profit-review', requireDistributorAccount(), financialProfitControl.review);
 router.post('/financial-profit-close-preview', requireDistributorAccount(), financialProfitControl.previewClose);

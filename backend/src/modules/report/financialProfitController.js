@@ -35,7 +35,12 @@ function snapshotPurchaseCost(row) {
 
 function resolveFinancialCost(row) {
   // 原整机已计入公司成本；回收审批确认的是内部经营价值，不能再当成一次外部采购成本扣除。
+  if (row.purchaseCostSource === 'sales_component_recovery_value' && row.allocatedRecoveryCost!=null)
+    return {unitCost:row.allocatedRecoveryCost,source:'allocated_recovery'};
   if (row.purchaseCostSource === 'sales_component_recovery_value') return { unitCost: null, source: 'recovery_financial_allocation_pending' };
+  const tax = snapshotPricingLine(row)?.purchaseTaxBasis;
+  if (tax?.source==='sale_fifo' && tax.missingCost && row.purchaseCostSource!=='manual_sold_cost')
+    return {unitCost:null,source:'missing_batch_cost'};
   const settlement = validCost(row.purchaseUnitCost);
   // Pending rows may contain default zeroes; confirmed zero costs are valid.
   if (settlement !== null && (settlement > 0 || row.purchaseCostStatus === 'ready' || row.purchaseCostSource === 'manual_sold_cost')) {
@@ -143,25 +148,45 @@ function calculateOrder(rows) {
     const itemOutputVat = money(allocatedGrossRevenue - itemNetRevenue);
     const quantity = Math.max(0, Math.trunc(number(row.quantity) || 1) - Math.abs(Math.trunc(number(row.returnedQuantity))));
     const cost = resolveFinancialCost(row);
-    const itemGrossCost = money((cost.unitCost ?? 0) * quantity);
-    const inputRate = rate(row.inputTaxRate);
     const basis = snapshotPricingLine(row)?.purchaseTaxBasis;
-    const confirmedNoInput = cost.unitCost === 0 || quantity === 0 ||
+    const fifo = basis?.source === 'sale_fifo';
+    const exact = fifo && basis.status==='confirmed' && cost.unitCost !== null &&
+      ['frozen_purchase_cost','product_settlement'].includes(cost.source) &&
+      (!row.purchaseCostSource || row.purchaseCostSource==='frozen_purchase_cost') &&
+      require('../sales/stockEvidence').summarize(basis.layers,quantity);
+    const beforeRecovery = exact ? exact.purchaseAmount : money((cost.unitCost ?? 0) * quantity);
+    if (row.recoveryOut && (row.recoveryOut>beforeRecovery || quantity!==1)) {
+      cost.unitCost=null;cost.source='recovery_allocation_conflict';
+    }
+    const itemGrossCost = cost.unitCost==null ? 0 : money(beforeRecovery-(row.recoveryOut||0));
+    if (row.recoveryOut && cost.unitCost!=null) cost.unitCost=itemGrossCost;
+    if (row.recoveryPending) taxPendingReasons.push('原单有拆机回收，请先在回收成本确认中核对');
+    const inputRate = rate(row.inputTaxRate);
+    const confirmedNoInput = cost.source==='allocated_recovery' || (cost.unitCost === 0 && !row.recoveryOut) || quantity === 0 ||
       (basis?.status === 'confirmed' && basis.invoiceType === '收据');
     if (!confirmedNoInput && cost.unitCost !== null) {
       taxPendingReasons.push((row.productName || row.itemId || '商品') + '：' +
-        (basis?.status === 'confirmed' ? '待核对实际采购发票及分摊税额' : '缺少已确认采购票据依据'));
+        (basis?.status === 'confirmed' ? '待核对实际采购发票及分摊税额' : (fifo && basis.reason || '缺少已确认采购票据依据')));
     }
     const deductible = !confirmedNoInput && Number(row.inputTaxDeductible ?? 1) === 1;
-    const itemBookCost = deductible ? money(itemGrossCost / (1 + inputRate)) : itemGrossCost;
+    const taxable = exact ? exact.deductibleAmount : beforeRecovery;
+    // The transferred component does not generate a second purchase invoice.
+    const itemBookCost = deductible ? money(money(beforeRecovery - taxable + taxable / (1 + inputRate)) - (row.recoveryOut||0)) : itemGrossCost;
     const itemInputVat = deductible ? money(itemGrossCost - itemBookCost) : 0;
 
     if (quantity > 0 && cost.unitCost === null) {
       missingCost = true;
       missingCostItems.push({ itemId: row.itemId, productName: row.productName || '',
-        reason: '缺少可确认的采购或归档库存成本；公司定价不能替代实际库存成本' });
+        reason: cost.source==='recovery_financial_allocation_pending' ? '回收成本待财务分摊' :
+          fifo && basis.reason || '缺少可确认的采购或归档库存成本；公司定价不能替代实际库存成本' });
     }
     detailItems.push({ itemId: row.itemId, productName: row.productName, quantity, unitCost: cost.unitCost,
+      ...(row.recoveryHash ? {recoveryHash:row.recoveryHash,recoveryOut:row.recoveryOut,recoveryPending:row.recoveryPending} : {}),
+      ...(fifo ? {stockEvidenceHash: require('node:crypto').createHash('sha256').update(JSON.stringify({
+        status:basis.status,type:basis.invoiceType,layers:basis.layers?.map(l=>[l.basisId,l.revision,l.origin,l.quantity,l.unitCost,l.invoiceType,l.deductibleUnitCost,l.estimated])
+      })).digest('hex'),
+        stockEvidenceStatus: basis.status, invoiceType: basis.invoiceType || null,
+        stockEvidenceReason: basis.reason || '', exactBatchAmount: Boolean(exact)} : {}),
       costSource: cost.source, costState: require('../../utils/costKnowledge').costState(cost.unitCost), grossRevenue: allocatedGrossRevenue, netRevenue: itemNetRevenue, outputVat: itemOutputVat,
       grossCost: itemGrossCost, bookCost: itemBookCost, estimatedInputVat: itemInputVat, outputRate, inputRate });
     netRevenue += itemNetRevenue;
@@ -195,6 +220,7 @@ function calculateOrder(rows) {
     status: missingCost ? 'cost_pending' : taxPendingReasons.length ? 'estimated' : 'confirmed',
     costState: missingCost ? 'pending' : detailItems.every(item => item.quantity === 0) ? 'not_applicable' : grossCost === 0 ? 'confirmed_zero' : 'known',
     missingCostItems,
+    needsRecovery:detailItems.some(l=>l.recoveryPending || l.costSource==='recovery_financial_allocation_pending'),
     pendingCostReason: [...missingCostItems.map(item => (item.productName || item.itemId || '商品') + '：' + item.reason), ...taxPendingReasons].join('；'),
     detailItems,
     itemCount: rows.length
@@ -250,6 +276,8 @@ async function getFinancialProfitOrders(ctx) {
         ? '公司经营利润' : '所选范围财务经营利润',
       policyItems: result.policyItems,
       issueItems: result.issueItems,
+      returnFollowups:result.items.filter(r=>r.refundPending || r.redInvoicePending)
+        .map(r=>({entryNo:r.entryNo,orderNo:r.orderNo,refundPending:r.refundPending,redInvoicePending:r.redInvoicePending,autoOffset:r.autoOffset})),
       discrepancies: result.discrepancies,
       expenseEntries: result.expenseEntries,
       periods: result.periods,
@@ -334,7 +362,7 @@ async function exportFinancialProfitOrders(ctx) {
     业务日期: item.businessDate, 类型: item.entryType, 单号: item.entryNo, 原销售单: item.orderNo, 门店: item.storeName,
     含税销售额: item.grossRevenue, 不含税销售额: item.netRevenue, 销项税额: item.outputVat,
     含税成本: item.status === 'cost_pending' ? '待核算' : item.grossCost, 分摊进项税额: item.status === 'cost_pending' ? '待核算' : item.deductibleInputVat, 存货成本: item.status === 'cost_pending' ? '待核算' : item.bookCost,
-    商品毛利: item.grossProfit ?? '待补成本', 状态: item.status, 税务状态: item.taxStatus, 已关账: item.closed ? '是' : '否', 待核算原因: item.pendingCostReason || '', 核实依据: item.review?.evidence || ''
+    商品毛利: item.grossProfit ?? '待补成本', 状态: item.autoOffset ? '同月全退已冲平' : item.status, 税务状态: item.taxStatus, 已关账: item.closed ? '是' : '否', 待核算原因: item.pendingCostReason || '', 核实依据: item.review?.evidence || ''
   })));
   append('政策调整', result.policyItems.map(item => ({ 日期: item.businessDate, 单号: item.entryNo, 原销售单: item.orderNo, 返利全额: item.policyAmount,
     产品经营分配: item.productAllocation, 财务分类: item.review?.treatment || '待核实', 本期政策损益: item.policyImpact || 0,

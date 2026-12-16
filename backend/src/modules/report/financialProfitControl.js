@@ -21,6 +21,8 @@ function evidence(body) {
   return { reason, evidence: basis, invoiceNo };
 }
 function reviewAmounts(event, body) {
+  if (event.autoOffset) fail('本单已整单冲平，无需重复核税');
+  if (event.detailItems?.some(l=>l.recoveryPending)) fail('请先确认回收成本分摊');
   const proof = evidence(body);
   if (event.entryType === 'policy_pending') fail('尚未整笔核销的政策仅展示待实现信息');
   if (event.entryType === 'policy') {
@@ -49,6 +51,8 @@ function reviewAmounts(event, body) {
     });
     if (E.money(itemTaxes.reduce((n,row) => n + row.outputVat,0)) !== output || E.money(itemTaxes.reduce((n,row) => n + row.inputVat,0)) !== input) fail('商品行税额合计须与单据税额一致');
   } else if (event.detailItems?.length === 1) itemTaxes = [{ itemId: event.detailItems[0].itemId, outputVat: output, inputVat: input }];
+  if (itemTaxes?.some(line=>line.inputVat>0 && event.detailItems.some(item=>String(item.itemId)===String(line.itemId) &&
+    item.costSource==='allocated_recovery'))) fail('回收配件不能重复登记采购进项');
   const inputVat = E.money(input * (event.grossCost < 0 ? -1 : 1));
   const outputVat = E.money(output * (event.grossRevenue < 0 ? -1 : 1));
   const netRevenue = E.money(event.grossRevenue - outputVat), bookCost = E.money(event.grossCost - inputVat);
@@ -227,4 +231,21 @@ async function history(ctx) {
   if (!event) ctx.throw(404, '无权查看该明细历史');
   ctx.body = { code: 0, data: await listBusinessActions('financial_profit_review', event.eventKey) };
 }
-module.exports = { history, review, previewClose, close, adjust, reviewAmounts, adjustmentAmounts, validDate, monthRange, closeBlockers, snapshot };
+async function recoveries(ctx) {
+  roles(ctx);
+  const {storeIds}=await require('./financialProfitController').resolveFilters(ctx);
+  const orderNo=String(ctx.query.orderNo||'').trim();
+  const results=await require('./recoveryAllocation').list(ctx.state.user,storeIds);
+  ctx.body={code:0,data:results.filter(r=>!orderNo || r.orderNo===orderNo || r.lines.some(l=>l.soldNo===orderNo))};
+}
+async function allocate(ctx) {
+  roles(ctx);
+  const body=ctx.request.body || {};
+  if (typeof body.receiptId!=='string' || typeof body.storeId!=='string') ctx.throw(400,'请选择回收单');
+  await M.sequelize.transaction(async t=>{
+    await lockStore(ctx,body.storeId,t);
+    await require('./recoveryAllocation').confirm(body,ctx.state.user,t);
+  });
+  ctx.body={code:0,message:'回收成本已分摊，未改变原采购税额及经营毛利'};
+}
+module.exports = { recoveries, allocate, history, review, previewClose, close, adjust, reviewAmounts, adjustmentAmounts, validDate, monthRange, closeBlockers, snapshot };

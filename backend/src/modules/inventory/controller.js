@@ -3573,7 +3573,8 @@ async function getSnTraceInboundDetail(ctx) {
  * @param {number} delta 变化量（入库为正，退库为负）
  * @param {object} transaction Sequelize事务
  */
-async function updateInventory(productId, storeId, field, delta, transaction, locationId = '', foundationReceipt = null) {
+async function updateInventory(productId, storeId, field, delta, transaction, locationId = '', foundationReceipt = null, separateDetail = false) {
+  const balance = (row,next) => separateDetail ? {[field]:next} : require('./foundationCostLayers').movementBalance(row,field,next);
   const normalizedLocationId = delta > 0
     ? await resolveInventoryWriteLocation(Location, { storeId, field, locationId, transaction })
     : (locationId || '');
@@ -3584,9 +3585,9 @@ async function updateInventory(productId, storeId, field, delta, transaction, lo
       where: { product_id: productId, store_id: storeId },
       order: [
         [sequelize.literal(`CASE WHEN LOCATION_ID = '' THEN 1 ELSE 0 END`), 'ASC'],
-        [field, 'DESC']
+        [field, 'DESC'], ['inventory_id','ASC']
       ],
-      transaction
+      transaction, lock:transaction?.LOCK?.UPDATE
     });
 
     for (const row of rows) {
@@ -3594,7 +3595,7 @@ async function updateInventory(productId, storeId, field, delta, transaction, lo
       const current = Number(row[field] || 0);
       if (current <= 0) continue;
       const deduct = Math.min(current, remaining);
-      await row.update({ [field]: current - deduct }, { transaction });
+      await row.update(balance(row,current-deduct), { transaction });
       remaining -= deduct;
     }
 
@@ -3627,7 +3628,7 @@ async function updateInventory(productId, storeId, field, delta, transaction, lo
   }
 
   const newVal = Math.max(0, (inv[field] || 0) + delta);
-  await inv.update({ [field]: newVal }, { transaction, foundationReceipt });
+  await inv.update(balance(inv,newVal), { transaction, foundationReceipt });
   await syncSerializedInventoryBalance({ productId, storeId, transaction });
 }
 
@@ -4098,7 +4099,7 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
         productId: item.productId, unitCost: dbItem.unit_price, zeroCostConfirmed: true, invoiceType: '收据',
         source: `gift:${inbound.source_no}`, reason: '获赠审批确认后按未税入库'
       } : receiptSource === 'SALES_COMPONENT_RECOVERY'
-        ? require('./conversionTax').splitReceipt(item.productId, dbItem.unit_price, `recovery:${inbound.source_no}`) : null;
+        ? require('./conversionTax').splitReceipt(item.productId, dbItem.unit_price, `recovery:${inbound.source_no}:${dbItem.item_id}`) : null;
       const purchaseFoundationReceipt = nonPurchaseFoundationReceipt || (isPurchaseInbound && purchaseRequest ? {
         productId: item.productId, purchaseId: purchaseRequest.request_id,
         purchaseNo: purchaseRequest.request_no, receiptItemId: dbItem.item_id,
@@ -4568,6 +4569,14 @@ async function executeInbound(ctx) {
   ctx.body = await sequelize.transaction(transaction => executeInboundInTransaction({
     ...ctx.request.body, user: ctx.state.user, fail: ctx.throw.bind(ctx)
   }, transaction));
+  if (ctx.body?.data?.inboundStatus === 'completed') {
+    const { inboundId } = ctx.request.body;
+    try {
+      await require('../sales/lateReceipt').afterPurchase(inboundId, require('../sales/controller').salesStock);
+    } catch (error) {
+      console.error('入库已完成，订单成本将在归档时重查', inboundId, error.code || error.name);
+    }
+  }
 }
 
 // 由销售退单最终审批调用，事务由审批入口统一提交或回滚。
@@ -6863,7 +6872,8 @@ async function executeReturn(ctx, parentTransaction = null) {
         const available = await getAvailableQty(item.product_id, returnStock.store_id, inventoryType, locationId, t);
         if (available < quantity) ctx.throw(409, `商品 ${item.product_name || item.product_id} 当前可退库存不足`);
       }
-      await updateInventory(item.product_id, returnStock.store_id, inventoryType, -quantity, t, locationId);
+      await updateInventory(item.product_id, returnStock.store_id, inventoryType, -quantity, t, locationId, null,
+        Boolean(item.product_type && getProductTypeInventoryField(item.product_type)));
 
       if (inventoryType === 'normal_qty' && item.product_type) {
         const typeField = getProductTypeInventoryField(item.product_type);

@@ -17,6 +17,11 @@ function fixture(t) {
   mock(M.sequelize,'transaction',async fn=>fn(tx));
   mock(M.NonPurchaseReceipt,'findByPk',async()=>row);
   mock(M.NonPurchaseReceipt,'findOne',async()=>row);
+  mock(M.NonPurchaseReceipt,'findAll',async()=>[row]);
+  mock(M.sequelize,'query',async sql=>{
+    if(sql.includes('p.PURCHASE_COST_AMOUNT cost') || sql.includes('d.RECEIVED_QUANTITY qty')) return [];
+    throw Error('Unexpected SQL');
+  });
   mock(M.Order,'findByPk',async()=>({order_id:'O1',order_no:'ORD1',store_id:'STORE',order_status:'已归档',create_user:'原销售'}));
   mock(M.Store,'findByPk',async()=>({store_id:'STORE',distributor_id:'DIST',status:1}));
   mock(M.SalesReturnRequest,'findOne',async()=>null);
@@ -132,7 +137,7 @@ for (const status of ['returned','sold','out_stock']) {
   test(`拆机回收允许同门店同商品的${status}历史SN，保留原身份且审批前不改库存`,async t=>{
     const f=fixture(t);
     const historical={sn_id:'OLD_SN_ID',sn_code:'RAM1',product_id:'P1',store_id:'STORE',status,is_deleted:0};
-    t.mock.method(M.ProductSn,'findOne',async()=>historical);
+    t.mock.method(M.ProductSn,'findAll',async()=>[historical]);
     const items=await service.validateItems([{productId:'P1',quantity:1,snCode:'RAM1',orderItemId:10}],[{item_id:10}],tx,'STORE');
     assert.equal(items[0].existingSnId,'OLD_SN_ID');assert.equal(items[0].previousSnStatus,status);
     assert.equal(historical.status,status);assert.equal(f.adjustment,undefined);
@@ -147,7 +152,7 @@ for (const status of ['returned','sold','out_stock']) {
 test('历史SN在库、商品或门店不匹配、停用记录仍被拦截，获赠不能冒充回收',async t=>{
   fixture(t);
   let historical={sn_id:'OLD',sn_code:'RAM1',product_id:'P1',store_id:'STORE',status:'in_stock',is_deleted:0};
-  t.mock.method(M.ProductSn,'findOne',async()=>historical);
+  t.mock.method(M.ProductSn,'findAll',async()=>[historical]);
   const rows=[{productId:'P1',quantity:1,snCode:'RAM1',orderItemId:10}];
   const source=[{item_id:10}];
   await assert.rejects(service.validateItems(rows,source,tx,'STORE'),/不能重复入库/);

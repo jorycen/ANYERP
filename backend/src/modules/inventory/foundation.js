@@ -28,7 +28,7 @@ function view(row) {
   const tax = source.purchaseBasis;
   const receipt = tax?.receipt || source.purchaseReceipt || source.movement;
   const deductibleUnitCost = tax?.deductibleUnitCost ?? (source.costLayers ? source.deductibleUnitCost : receipt?.deductibleUnitCost);
-  return { basisId: row.basis_id, identityKey: row.identity_key, productId: row.product_id,
+  return { basisId: row.basis_id, identityKey: row.identity_key, manuallyUpdated: !!row.updated_by && !['system','migration'].includes(row.updated_by), productId: row.product_id,
     status: row.status, invoiceType: row.status === 'confirmed' ? row.invoice_type : null,
     invoiceTypeLabel: row.status !== 'confirmed' ? '待确认' : row.invoice_type === '专票13%' ? '含税' : row.invoice_type === '收据' ? '未税' : row.invoice_type === '混合票税' ? '混合票税' : '待确认',
     deductibleUnitCost,
@@ -162,6 +162,7 @@ async function syncStoredSalesTaxBasis(order, lines, transaction) {
     }
     const b = line.inventoryFoundation;
     const current = line.purchaseTaxBasis || {};
+    if (current.source === 'sale_fifo') return line;
     const service = require('../sales/purchaseVat').isService(line);
     if (service) return { ...line, purchaseTaxBasis: { version: require('../sales/purchaseVat').VERSION, status: 'confirmed', service: true, purchaseAmount: 0, invoiceType: null, source: 'service_zero_purchase' } };
     const purchaseAmount = b?.purchaseCost === null || b?.purchaseCost === undefined ? null : Math.round(Number(b.purchaseCost) * Number(line.quantity) * 100) / 100;
@@ -286,7 +287,7 @@ async function bind(referenceKey, basisId, storeId, transaction) {
   if (existing && existing.basis_id !== basisId) fail('记录已有不同基础档案关联，不能自动覆盖');
   if (!existing) await M.InventoryFoundationRef.create({ reference_key: referenceKey, basis_id: basisId, store_id: storeId }, { transaction });
 }
-async function update(basisId, body, user, transaction) {
+async function update(basisId, body, user, transaction, lateReceipt = null) {
   const row = await M.InventoryFoundation.findByPk(basisId, { transaction, lock: transaction.LOCK.UPDATE });
   if (!row) fail('基础档案不存在',404);
   if(json(row.source_data||{}).identityConflict)fail('商品身份存在冲突，请先核实原始关联，不能仅修改金额或票种');
@@ -302,7 +303,14 @@ async function update(basisId, body, user, transaction) {
   const current = (await currentCatalog([before],transaction))[0];
   if (body.costMode !== current.costMode || money(body.companyPrice) !== current.companyPrice) fail('计价方式和当前公司定价请在商品价格管理中修改',400);
   const sourceData = { ...json(row.source_data || {}), taxScope: null, costEstimated: false };
-  if (money(row.purchase_cost) !== money(body.purchaseCost) || row.invoice_type !== body.invoiceType) delete sourceData.costLayers;
+  // Only a verified internal receipt can establish this link, never a request body.
+  if (lateReceipt) sourceData.lateReceipt = lateReceipt;
+  else delete sourceData.lateReceipt;
+  if (money(row.purchase_cost) !== money(body.purchaseCost) || row.invoice_type !== body.invoiceType) {
+    if (sourceData.costLayers?.some(l=>l.reservationItemId)) fail('库存已被订单预占，请先核实预占订单');
+    delete sourceData.costLayers;
+    delete sourceData.deductibleUnitCost;
+  }
   await row.update({ invoice_type: body.invoiceType, purchase_cost: body.purchaseCost,
     status: body.invoiceType ? 'confirmed' : 'pending', reason: body.reason,
     source_data: sourceData,

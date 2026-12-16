@@ -14,7 +14,7 @@ const amountFields = ['grossRevenue','netRevenue','outputVat','grossCost','bookC
 function sourceHash(event) {
   return hash({ key: event.eventKey, date: event.businessDate, store: event.storeId, revenue: event.grossRevenue, cost: event.grossCost,
     category: event.category, invoiceEvidence: event.invoiceEvidence, scopeStoreIds: event.scopeStoreIds?.map(String).sort(), missingCost: event.grossProfit === null, policyAmount: event.policyAmount, originalTaxBasis: event.originalTaxBasis,
-    items: event.detailItems?.map(item => ({ id: item.itemId, quantity: item.quantity, unitCost: item.unitCost, costSource: item.costSource, revenue: item.grossRevenue })) });
+    items: event.detailItems?.map(item => ({ id: item.itemId, quantity: item.quantity, unitCost: item.unitCost, costSource: item.costSource, revenue: item.grossRevenue, stockEvidenceHash:item.stockEvidenceHash, recoveryHash:item.recoveryHash })) });
 }
 function finish(event) {
   event.businessDate = date(event.businessDate);
@@ -56,12 +56,13 @@ function returnEvent(rows, original, calculateOrder) {
     const quantity = -Math.abs(Number(row.returnedQuantity));
     const unitCost = item?.unitCost ?? null;
     if (Math.abs(quantity) > 0 && unitCost === null) missing = true;
-    const grossCost = money((unitCost || 0) * quantity);
+    let grossCost = money((unitCost || 0) * quantity);
     // A reviewed sale's tax evidence survives in its original source-period snapshot.
     const itemIndex = original.detailItems.findIndex(value => String(value.itemId) === String(row.itemId));
     const cumulativeRevenue = Math.abs(Number(row.cumulativeRevenue ?? row.returnedReceivable));
     const cumulativeQuantity = Math.abs(Number(row.cumulativeQuantity ?? row.returnedQuantity));
     const delta = (total, cumulative, current, originalAmount) => -(money(total * Math.min(1, cumulative / (originalAmount || 1))) - money(total * Math.min(1, Math.max(0, cumulative - current) / (originalAmount || 1))));
+    if (item?.exactBatchAmount) grossCost = money(delta(item.grossCost,cumulativeQuantity,Math.abs(quantity),item.quantity));
     const confirmedLine = original.status === 'confirmed' ? original.review?.itemTaxes?.find(value => String(value.itemId) === String(row.itemId)) : undefined;
     const outputVat = money(delta(confirmedLine?.outputVat ?? outputs[itemIndex] ?? 0, cumulativeRevenue, Math.abs(grossRevenue), Math.abs(item?.grossRevenue || 0)));
     const inputVat = money(delta(confirmedLine?.inputVat ?? inputs[itemIndex] ?? 0, cumulativeQuantity, Math.abs(quantity), Math.abs(item?.quantity || 0)));
@@ -97,16 +98,39 @@ function summarize(items, operatingExpense = 0) {
     grossProfit, grossMargin: completeRevenue > 0 ? money(grossProfit / completeRevenue * 100) : null,
     overallGrossMargin: ready.length === items.length && netRevenue > 0 ? money(grossProfit / netRevenue * 100) : null,
     costCompleteness: totalAbs ? money(readyAbs / totalAbs * 100) : 100,
-    taxPendingCount: items.filter(item => item.taxStatus !== 'confirmed').length,
+    taxPendingCount: items.filter(item => !item.autoOffset && item.taxStatus !== 'confirmed').length,
     confirmedOutputVat: sum(items.filter(item => item.taxStatus === 'confirmed'), 'outputVat'),
     confirmedInputVat: sum(items.filter(item => item.taxStatus === 'confirmed'), 'deductibleInputVat'),
     operatingExpense, operatingProfit: items.length === ready.length && operatingExpense !== null ? money(grossProfit - operatingExpense) : null };
 }
+// A matched reversal clears the duplicate task. It never authenticates an invoice.
+function reconcileReturn(sale, refund, rows) {
+  const first=rows[0];
+  refund.refundPending=first.settlementStatus==='pending_refund';
+  refund.redInvoicePending=first.redStatus==='pending';
+  if (!sale || sale.closed || sale.review || refund.review || sale.status==='source_changed' ||
+      refund.status==='source_changed' || sale.grossProfit==null || refund.grossProfit==null ||
+      sale.storeId!==refund.storeId || sale.businessDate.slice(0,7)!==refund.businessDate.slice(0,7) ||
+      sale.businessDate>refund.businessDate || !['returned','已退单'].includes(first.saleState) ||
+      first.requestState!=='completed' || !['not_required','completed'].includes(first.redStatus) ||
+      (first.redStatus==='not_required' && first.invoiceStatus!=='不开票') ||
+      sale.detailItems.some(l=>l.recoveryPending) || !sale.detailItems.length ||
+      rows.length!==sale.detailItems.length || new Set(rows.map(r=>String(r.itemId))).size!==rows.length) return;
+  if (!sale.detailItems.every(l=>rows.some(r=>String(r.itemId)===String(l.itemId) &&
+      Number(r.returnedQuantity)===-l.quantity && Number(r.cumulativeQuantity)===l.quantity &&
+      money(Math.abs(r.returnedReceivable))===money(l.grossRevenue)))) return;
+  if (amountFields.some(k=>sale[k]==null || refund[k]==null || money(sale[k]+refund[k])!==0)) return;
+  for(const event of [sale,refund]) Object.assign(event,{status:'confirmed',taxStatus:'offset',
+    autoOffset:true,confirmedInputVat:null,confirmedOutputVat:null,pendingCostReason:'',
+    offsetReason:'同月完整退货，商品数量、收入、成本和税额已冲平'});
+}
+
 async function loadFacts(filters, calculateOrder, transaction) {
   const ids = filters.storeIds.length ? filters.storeIds : ['__NO_STORE__'];
   const p = { storeIds: ids, start: filters.startDate, end: filters.endDate };
   const returns = await select(`SELECT * FROM (SELECT sr.RETURN_ID returnId, sr.RETURN_NO returnNo, sr.ORDER_ID orderId, sr.ORDER_NO orderNo,
-      sr.STORE_ID storeId, s.NAME storeName,
+      sr.STORE_ID storeId, s.NAME storeName, sr.SETTLEMENT_STATUS settlementStatus,
+      sr.RED_INVOICE_STATUS redStatus,rr.STATUS requestState,so.ORDER_STATUS saleState,so.INVOICE_STATUS invoiceStatus,
       /* Use the same frozen completion posting event as employee reports.
          Request/settlement creation does not establish a completed return. */
       DATE(posting.POSTING_TIME) returnDate, sri.ORDER_ITEM_ID itemId, sri.PRODUCT_NAME productName,
@@ -114,15 +138,15 @@ async function loadFacts(filters, calculateOrder, transaction) {
       SUM(ABS(sri.QUANTITY)) OVER (PARTITION BY sri.ORDER_ITEM_ID ORDER BY posting.POSTING_TIME,sr.RETURN_ID ROWS UNBOUNDED PRECEDING) cumulativeQuantity,
       SUM(ABS(sri.USER_RECEIVABLE_AMOUNT)) OVER (PARTITION BY sri.ORDER_ITEM_ID ORDER BY posting.POSTING_TIME,sr.RETURN_ID ROWS UNBOUNDED PRECEDING) cumulativeRevenue
     FROM T_SALES_RETURN_SETTLEMENT sr JOIN T_SALES_RETURN_SETTLEMENT_ITEM sri ON sri.SETTLEMENT_ID = sr.SETTLEMENT_ID
-    JOIN T_STORE s ON s.STORE_ID = sr.STORE_ID JOIN T_SALES_RETURN_REQUEST rr ON rr.RETURN_ID = sr.RETURN_ID
+    JOIN T_ORDER so ON so.ORDER_ID=sr.ORDER_ID JOIN T_STORE s ON s.STORE_ID = sr.STORE_ID JOIN T_SALES_RETURN_REQUEST rr ON rr.RETURN_ID = sr.RETURN_ID
     JOIN (SELECT RETURN_ID, MIN(CREATE_TIME) POSTING_TIME FROM T_SALES_RETURN_GROSS_PROFIT GROUP BY RETURN_ID) posting ON posting.RETURN_ID = sr.RETURN_ID
     WHERE sr.STORE_ID IN (:storeIds) AND sr.SETTLEMENT_STATUS <> 'cancelled' AND rr.STATUS IN ('approved','completed')) return_facts
-    WHERE returnDate BETWEEN :start AND :end`, p, transaction);
+    WHERE returnDate BETWEEN :start AND LAST_DAY(:end)`, {...p,start:filters.startDate.slice(0,7)+'-01'}, transaction);
   const returnOrders = [...new Set(returns.map(row => row.orderId))];
   const rows = await select(`SELECT o.ORDER_ID orderId, o.ORDER_NO orderNo, DATE(${commissionDates.saleSql()}) businessDate,
-      o.CREATE_TIME create_time, o.CUSTOMER_SOURCE customer_source, o.INVOICE_STATUS invoiceStatus,
+      o.CREATE_TIME create_time, o.ARCHIVE_TIME archiveTime, o.CUSTOMER_SOURCE customer_source, o.INVOICE_STATUS invoiceStatus,
       o.STORE_ID storeId, s.NAME storeName, o.CUSTOMER_NAME customerName, o.TOTAL_AMOUNT totalAmount, o.DISCOUNT_AMOUNT discountAmount,
-      oi.ITEM_ID itemId, oi.PRODUCT_NAME productName, oi.QUANTITY quantity, oi.SUBTOTAL subtotal, oi.ORIGINAL_INVENTORY_COST originalInventoryCost,
+      oi.ITEM_ID itemId, oi.SN_ID stockSnId, oi.PRODUCT_ID stockProductId, oi.PRODUCT_NAME productName, oi.QUANTITY quantity, oi.SUBTOTAL subtotal, oi.ORIGINAL_INVENTORY_COST originalInventoryCost,
       psi.PURCHASE_UNIT_COST AS purchaseUnitCost, psi.COST_STATUS AS purchaseCostStatus, psi.COST_SOURCE AS purchaseCostSource, gp.PRODUCT_PRICING_DETAILS AS frozenPricingDetails,
       pp.OUTPUT_TAX_RATE outputTaxRate, pp.INPUT_TAX_RATE inputTaxRate, pp.INPUT_TAX_DEDUCTIBLE inputTaxDeductible,
       pp.COST_PRICE estimatedCurrentCost, gp.GROSS_PROFIT_AMOUNT managementSalesGross,
@@ -136,6 +160,7 @@ async function loadFacts(filters, calculateOrder, transaction) {
     WHERE o.IS_DELETED = 0 AND o.ORDER_STATUS IN ('completed','archived','已归档','returned','已退单','return_pending')
       AND o.STORE_ID IN (:storeIds) AND (DATE(${commissionDates.saleSql()}) BETWEEN :start AND :end OR o.ORDER_ID IN (:returnOrders))`,
     { ...p, returnOrders: returnOrders.length ? returnOrders : ['__NO_ORDER__'] }, transaction);
+  await require('./recoveryAllocation').attach(rows,transaction);
   const expenseSummary = await summarizeAllocatedExpenses({ storeIds: filters.storeIds, startDate: filters.startDate, endDate: filters.endDate, dateMode: 'financial_period', transaction });
   const reviewKeys = [...new Set([...rows.map(row => `sale:${row.orderId}`), ...returns.map(row => `return:${row.returnId}`), ...(expenseSummary.entries || []).map(expenseEventKey)])];
   const reviews = await select(`SELECT * FROM T_FINANCIAL_PROFIT_REVIEW WHERE STORE_ID IN (:storeIds)
@@ -183,7 +208,9 @@ async function loadFacts(filters, calculateOrder, transaction) {
     }
     raw.managementProductGross = money((product?.STATUS === 'posted' ? Number(product.GROSS_PROFIT_AMOUNT) : 0) + Number(returnedExternal.find(row => row.ENTRY_ID === `EXT-RET-${returnId}`)?.GROSS_PROFIT_AMOUNT || 0));
     raw.managementPending = product?.STATUS !== 'posted';
-    items.push(applyReview(raw, reviewMap.get(raw.eventKey)));
+    const refund=applyReview(raw, reviewMap.get(raw.eventKey));
+    reconcileReturn(frozenSales.has('sale:'+raw.orderId) ? null : original,refund,returnRows);
+    if (refund.businessDate>=filters.startDate && refund.businessDate<=filters.endDate) items.push(refund);
   }
   const policies = await select(`SELECT CONCAT('policy:',e.ENTRY_ID) eventKey, e.ENTRY_ID entryId, e.SETTLEMENT_ID settlementId,
       r.SETTLEMENT_NO entryNo, e.STORE_ID storeId, s.NAME storeName, DATE(e.BUSINESS_DATE) businessDate, e.SOURCE_ORDER_NO orderNo,
@@ -336,4 +363,4 @@ async function query(filters, calculateOrder, { transaction, ignoreClosed = fals
   return { profitDetails, managementEvents, items: items.sort((a,b) => b.businessDate.localeCompare(a.businessDate)), issueItems, unperiodizedExpenses, policyItems, expenseEntries: facts.expenseEntries, discrepancies,
     storeSummaries, managementAdjustments: facts.managementAdjustments, periods: facts.periods.filter(row => row.MONTH_KEY >= filters.startDate.slice(0,7) && row.MONTH_KEY <= filters.endDate.slice(0,7)).map(row => ({ month: row.MONTH_KEY, closedAt: row.CLOSED_AT, closedBy: row.CLOSED_BY, hash: row.SNAPSHOT_HASH })), summary, operatingExpense };
 }
-module.exports = { summarizeScope, expensesForScope, query, select, parse, date, hash, money, sourceHash, applyReview, returnEvent, summarize, overlayClosed, amountFields };
+module.exports = { reconcileReturn, summarizeScope, expensesForScope, query, select, parse, date, hash, money, sourceHash, applyReview, returnEvent, summarize, overlayClosed, amountFields };

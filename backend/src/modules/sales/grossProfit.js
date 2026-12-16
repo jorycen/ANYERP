@@ -1090,9 +1090,10 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
     await foundation.ensureSalesReferences(order, catalogLines, transaction);
     const priced = await foundation.applySalesPricing(order, catalogLines, transaction);
     const based = await foundation.applySalesTaxBasis(order, priced, transaction);
+    await require('./controller').salesStock.previewSaleStock(order,based,transaction);
     const byItem = new Map(based.map(line => [String(line.itemId), line]));
     productPricingDetails.forEach((line, index) => {
-      if (line.productId) productPricingDetails[index] = byItem.get(String(line.itemId));
+      if (line.productId) productPricingDetails[index] = require('./stockEvidence').apply(byItem.get(String(line.itemId)), transaction);
     });
   }
   const freightCostDetails = frozenInputs

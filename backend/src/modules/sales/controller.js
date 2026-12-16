@@ -3794,7 +3794,9 @@ async function update(ctx) {
 
       // 归档点击阶段先完成库存和资源权益校验。负毛利订单还要预占库存、锁定权益，
       // 校验通过后才能进入审批，避免审批期间库存或国补资格被其他订单占用。
-      await validateAndDeductInventoryForArchive(order, transaction, { deduct: false });
+      const alreadyReserved = Number(order.inventory_reserved || 0) === 1;
+      await validateAndDeductInventoryForArchive(order, transaction, { deduct: false, inventoryReserved: alreadyReserved });
+      await require('./lateReceipt').reconcile(order, salesStock, transaction, { archive: true });
       const archiveItems = await OrderItem.findAll({ where: { order_id: order.order_id }, transaction });
       await alignOrderSubsidyRights(order, archiveItems, transaction);
       await lockSaleRights(order, archiveItems, transaction);
@@ -3820,7 +3822,7 @@ async function update(ctx) {
         data.approve_comment = null;
         archivePendingApproval = true;
       } else {
-        await archiveSalesOrderEffects(order, transaction);
+        await archiveSalesOrderEffects(order, transaction, { inventoryAlreadyReserved: alreadyReserved });
         data.order_status = '已归档';
         data.status = '已归档';
         data.archive_time = new Date();
@@ -6106,7 +6108,7 @@ function getSalesReturnStatusLabel(status) {
 }
 
 async function reserveInventoryForOrder(order, transaction = null) {
-  const items = await OrderItem.findAll({ where: { order_id: order.order_id }, transaction });
+  const items = await OrderItem.findAll({ where: { order_id: order.order_id }, order:[['item_id','ASC']], transaction });
   if (!items.length) {
     throw archiveError('订单中没有商品，无法占用库存');
   }
@@ -6154,12 +6156,17 @@ async function reserveInventoryForOrder(order, transaction = null) {
     }
   }
 
+  await allocateSalesRows(operations,order.store_id,transaction);
   for (const op of operations) {
     if (op.snRecord) {
       await op.snRecord.update({ status: 'reserved' }, { transaction });
       if (!op.item.sn_id) {
         await op.item.update({ sn_id: op.snRecord.sn_id }, { transaction });
       }
+    }
+    if (!op.snRecord) {
+      await applySalesInventoryAllocations(op.inventoryAllocations,transaction,op.item);
+      continue;
     }
     await _moveInventoryToPending(op.item.product_id, order.store_id, op.inventoryType, op.quantity, transaction);
     if (op.snRecord) {
@@ -6196,6 +6203,7 @@ async function releaseReservedInventoryForOrder(order, transaction = null) {
       }
     }
 
+    if (!restoredSn && await require('./stockEvidence').settleReservation(item,order.store_id,transaction,true)) continue;
     await _releasePendingInventory(item.product_id, order.store_id, inventoryType, quantity, transaction);
     if (restoredSn) {
       await syncSerializedInventoryBalance({
@@ -6260,7 +6268,7 @@ async function findSalesInventoryRows(productId, storeId, transaction = null) {
   return rows.filter(row => salesLocationIds.has(String(row.location_id || '')));
 }
 
-function buildSalesInventoryPlanFromRows(rows, quantity) {
+function buildSalesInventoryPlanFromRows(rows, quantity, used = new Map()) {
   const orderedRows = sortSalesInventoryRows(rows || []);
   const quantities = new Map(orderedRows.map(row => [row, getSalesInventoryQuantities(row)]));
   const allocations = [];
@@ -6268,10 +6276,11 @@ function buildSalesInventoryPlanFromRows(rows, quantity) {
 
   for (const row of orderedRows) {
     if (remaining <= 0) break;
-    const available = Math.max(0, Number(quantities.get(row)?.normal || 0));
+    const available = Math.max(0, Number(quantities.get(row)?.normal || 0) - (used.get(row) || 0));
     if (available <= 0) continue;
     const allocated = Math.min(available, remaining);
     allocations.push({ row, kind: 'normal', quantity: allocated });
+    used.set(row,(used.get(row)||0)+allocated);
     remaining -= allocated;
   }
 
@@ -6282,12 +6291,25 @@ function buildSalesInventoryPlanFromRows(rows, quantity) {
   return { rows: orderedRows, allocations, totalStock, remaining };
 }
 
+async function allocateSalesRows(operations,storeId,transaction) {
+  const rows = new Map(), used = new Map();
+  for (const op of operations) {
+    if (op.snRecord || op.inventoryReserved) continue;
+    const id = op.item.product_id;
+    if (!rows.has(id)) rows.set(id,await findSalesInventoryRows(id,storeId,transaction));
+    const plan = buildSalesInventoryPlanFromRows(rows.get(id),op.quantity,used);
+    if (plan.remaining) throw archiveError(`商品 ${op.item.product_name || op.product?.name || id} 库存不足(可用:${op.quantity-plan.remaining}, 需要:${op.quantity})，不能归档`);
+    op.inventoryAllocations = plan.allocations;
+  }
+  await require('./stockEvidence').capture(operations,transaction);
+}
+
 async function buildSalesInventoryPlan(productId, storeId, quantity, transaction = null) {
   const rows = await findSalesInventoryRows(productId, storeId, transaction);
   return buildSalesInventoryPlanFromRows(rows, quantity);
 }
 
-async function applySalesInventoryAllocations(allocations, transaction = null) {
+async function applySalesInventoryAllocations(allocations, transaction = null, reservation = null) {
   const states = new Map();
   for (const allocation of allocations || []) {
     const row = allocation.row;
@@ -6318,12 +6340,16 @@ async function applySalesInventoryAllocations(allocations, transaction = null) {
   }
 
   for (const state of states.values()) {
+    const allocation = reservation && allocations.find(a=>a.row===state.row);
+    const foundationReceipt = allocation ? {productId:reservation.product_id,
+      costLayers:allocation.layers?.map(l=>({...l,reservationItemId:reservation.item_id}))} : null;
     await state.row.update({
+      ...(allocation ? {pending_qty:Number(state.row.pending_qty||0)+allocation.quantity} : {}),
       normal_qty: state.normal_qty,
       regular_qty: state.regular_qty,
       subsidy_qty: state.subsidy_qty,
       second_qty: state.second_qty
-    }, { transaction });
+    }, { transaction, foundationReceipt });
   }
 }
 
@@ -6331,7 +6357,7 @@ async function validateAndDeductInventoryForArchive(order, transaction = null, {
   deduct = true,
   inventoryReserved = false
 } = {}) {
-  const items = await OrderItem.findAll({ where: { order_id: order.order_id }, transaction });
+  const items = await OrderItem.findAll({ where: { order_id: order.order_id }, order:[['item_id','ASC']], transaction });
   if (!items.length) {
     throw archiveError('订单中没有商品，无法归档');
   }
@@ -6484,22 +6510,16 @@ async function validateAndDeductInventoryForArchive(order, transaction = null, {
         continue;
       }
 
-      const inventoryPlan = await buildSalesInventoryPlan(item.product_id, order.store_id, quantity, transaction);
-      if (inventoryPlan.totalStock < quantity) {
-        throw archiveError(`商品 ${item.product_name || product.name} 库存不足(可用:${inventoryPlan.totalStock}, 需要:${quantity})，不能归档`);
-      }
-
-      operations.push({
-        item,
-        product,
-        quantity,
-        inventoryType: 'normal_qty',
-        inventoryAllocations: inventoryPlan.allocations
-      });
+      operations.push({item,product,quantity,inventoryType:'normal_qty'});
     }
   }
 
-  if (!deduct) return operations;
+  await allocateSalesRows(operations,order.store_id,transaction);
+  if (!deduct) {
+    for (const op of operations) if (op.inventoryReserved)
+      await require('./stockEvidence').settleReservation(op.item,order.store_id,transaction,false,true);
+    return operations;
+  }
 
   for (const op of operations) {
     if (op.snRecord) {
@@ -6515,16 +6535,29 @@ async function validateAndDeductInventoryForArchive(order, transaction = null, {
       }
     }
 
-    if (op.inventoryReserved) {
+    if (op.inventoryReserved && !await require('./stockEvidence').settleReservation(op.item,order.store_id,transaction)) {
       await _finalizePendingInventory(op.item.product_id, order.store_id, op.quantity, transaction);
-    } else {
-      await applySalesInventoryAllocations(op.inventoryAllocations, transaction);
     }
   }
+  await applySalesInventoryAllocations(operations.flatMap(op=>op.inventoryAllocations || []),transaction);
   return operations;
 }
 
+async function previewSaleStock(order,lines,transaction) {
+  if (!transaction?.LOCK?.UPDATE || !['draft','未归档'].includes(order.order_status) || Number(order.inventory_reserved)) return;
+  const evidence = require('./stockEvidence');
+  const used = new Map(), rows = new Map(), operations = [];
+  for (const l of [...lines].sort((a,b)=>Number(a.itemId)-Number(b.itemId))) {
+    if (!l.isNonSnProduct || !l.productId || l.snCode || l.salesCostPolicy || evidence.hasPlan(transaction,l.itemId)) continue;
+    if (!rows.has(l.productId)) rows.set(l.productId,await findSalesInventoryRows(l.productId,order.store_id,transaction));
+    const plan=buildSalesInventoryPlanFromRows(rows.get(l.productId),l.quantity,used);
+    if (!plan.remaining) operations.push({item:{item_id:l.itemId,product_id:l.productId},inventoryAllocations:plan.allocations});
+  }
+  await evidence.capture(operations,transaction);
+}
+const salesStock = { buildSalesInventoryPlan, isSalesWarehouseSn, previewSaleStock };
 module.exports = {
+  salesStock,
   listOrderStoreChanges,
   changeOrderStore,
   previewCouponReturn,

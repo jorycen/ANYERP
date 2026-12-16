@@ -528,7 +528,8 @@ async function getInstance(ctx) {
   if (['sales_component_recovery', 'gift_receipt'].includes(data.business_type)) {
     const receipt = await require('../../models').NonPurchaseReceipt.findByPk(data.business_id);
     if (receipt) {
-      data.moduleData = { ...receipt.toJSON(), items: JSON.parse(receipt.payload_json).items };
+      const visible=require('../inventory/nonPurchaseReceipt').publicReceipt(receipt);
+      data.moduleData = { ...visible, items: JSON.parse(visible.payload_json).items };
     }
   }
   if (data.business_type === 'payable_settlement') {

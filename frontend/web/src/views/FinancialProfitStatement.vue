@@ -1,7 +1,7 @@
 <template>
   <div class="page-container financial-profit-page">
     <el-card shadow="never">
-      <template #header><div class="header"><div><strong>公司利润分析</strong><p>销售、退货、政策调整与费用按发生期间核对；月结后保留快照</p></div><div><el-button v-if="canClose" type="primary" @click="openClose">财务月结</el-button><el-button @click="tab='issues'">查看关账后差异</el-button><el-button type="success" :loading="exporting" @click="exportReport">导出全部页签</el-button></div></div></template>
+      <template #header><div class="header"><div><strong>公司利润分析</strong><p>销售、退货、政策调整与费用按发生期间核对；月结后保留快照</p></div><div><el-button v-if="canReview" type="primary" plain @click="openRecovery()">回收成本确认</el-button><el-button v-if="canClose" type="primary" @click="openClose">财务月结</el-button><el-button @click="tab='issues'">查看关账后差异</el-button><el-button type="success" :loading="exporting" @click="exportReport">导出全部页签</el-button></div></div></template>
       <el-alert :title="reportNote" type="info" :closable="false" show-icon />
       <div class="filters">
         <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" />
@@ -66,14 +66,65 @@
           </el-table>
         </el-tab-pane>
         <el-tab-pane label="待核算与差异" name="issues">
-          <p>待核算清单（包含当前筛选范围内全部页的待处理项目）</p>
-          <el-table :data="issues" border><el-table-column prop="businessDate" label="日期" width="115" /><el-table-column prop="entryNo" label="单号" min-width="175" /><el-table-column label="状态"><template #default="{row}">{{ stateText(row) }}</template></el-table-column><el-table-column prop="pendingCostReason" label="原因/核对方向" min-width="260" /><el-table-column label="操作"><template #default="{row}"><el-button link :disabled="!row.businessDate" @click="showReview(row)">{{ row.businessDate ? "查看/核实" : "先补原费用归属" }}</el-button></template></el-table-column></el-table>
+          <div class="header"><p>待核算清单（包含当前筛选范围内全部页的待处理项目）</p>
+            <el-button v-if="canReview" type="primary" @click="openRecovery()">回收成本确认</el-button>
+          </div>
+          <el-table :data="issues" border><el-table-column prop="businessDate" label="日期" width="115" /><el-table-column prop="entryNo" label="单号" min-width="175" /><el-table-column label="状态"><template #default="{row}">{{ stateText(row) }}</template></el-table-column><el-table-column prop="pendingCostReason" label="原因/核对方向" min-width="260" /><el-table-column label="操作"><template #default="{row}"><el-button v-if="canReview && row.needsRecovery" type="primary" link @click="openRecovery(row)">确认回收成本</el-button><el-button v-else link :disabled="!row.businessDate" @click="showReview(row)">{{ row.businessDate ? "查看/核实" : "先补原费用归属" }}</el-button></template></el-table-column></el-table>
+          <template v-if="followups.length">
+            <h4>退款与红票跟进</h4>
+            <p>同月全退冲平只免重复核税。退款和红票仍在原退货流程处理。</p>
+            <el-table :data="followups" border max-height="320">
+              <el-table-column prop="entryNo" label="退货单号" />
+              <el-table-column prop="orderNo" label="原销售单号" />
+              <el-table-column label="待办"><template #default="{row}">
+                <el-tag v-if="row.refundPending" type="warning">退款待确认</el-tag>
+                <el-tag v-if="row.redInvoicePending" type="danger">红票待处理</el-tag>
+                <el-tag v-if="row.autoOffset" type="success">税额已冲平</el-tag>
+              </template></el-table-column>
+            </el-table>
+          </template>
           <p>关账后差异（继续采用原月结值）</p>
           <el-table :data="discrepancies" border><el-table-column prop="businessDate" label="原日期" width="115" /><el-table-column prop="entryNo" label="原单据" min-width="170" /><el-table-column prop="reason" label="差异" min-width="260" /><el-table-column label="处理"><template #default="{row}">{{ row.resolved ? "已登记跨期调整" : "待核实调整" }}</template></el-table-column><el-table-column label="操作"><template #default="{row}"><el-button v-if="canReview && (row.before?.eventKey || row.after?.eventKey)" link @click="openAdjustment(row.after || row.before, row.after?.sourceHash || 'deleted')">在开放月份调整</el-button></template></el-table-column></el-table>
         </el-tab-pane>
       </el-tabs>
     </el-card>
     <RebatePolicyDetail ref="policyDetail" />
+    <el-dialog v-model="recoveryVisible" title="回收成本确认" width="min(940px, 94vw)" :close-on-click-modal="false">
+      <p>当前门店范围内全部月份的拆机回收单。按已审批金额从原商品转入配件，保留原采购进项和经营毛利。</p>
+      <el-alert v-if="recoveryError" :title="recoveryError" type="error" :closable="false" />
+      <el-table v-else v-loading="recoveryLoading" :data="recoveryRows" max-height="240" border empty-text="暂无回收单">
+        <el-table-column prop="receiptNo" label="回收单号" min-width="235"/>
+        <el-table-column prop="orderNo" label="原销售单号" min-width="190"/>
+        <el-table-column label="转移金额" width="125" align="right"><template #default="{row}">{{ money(row.total) }}</template></el-table-column>
+        <el-table-column label="状态" width="105"><template #default="{row}">
+          <el-tag :type="row.confirmed?'success':row.blocker?'danger':'warning'">{{ row.confirmed ? '已分摊' : row.blocker ? '需复核' : '待确认' }}</el-tag>
+        </template></el-table-column>
+        <el-table-column label="操作" width="90"><template #default="{row}"><el-button link type="primary" :disabled="saving" @click="selectRecovery(row)">查看明细</el-button></template></el-table-column>
+      </el-table>
+      <template v-if="recovery">
+        <h4>{{ recovery.receiptNo }} · 原商品成本</h4>
+        <el-table :data="recovery.sources" border>
+          <el-table-column prop="name" label="原商品" min-width="230"/>
+          <el-table-column label="分摊前" align="right"><template #default="{row}">{{ money(row.before) }}</template></el-table-column>
+          <el-table-column label="转出" align="right"><template #default="{row}">{{ money(row.amount) }}</template></el-table-column>
+          <el-table-column label="分摊后" align="right"><template #default="{row}">{{ money(row.after) }}</template></el-table-column>
+        </el-table>
+        <h4>配件成本去向</h4>
+        <el-table :data="recovery.lines" border>
+          <el-table-column prop="name" label="配件" min-width="190"/>
+          <el-table-column prop="inboundItemId" label="入库行" width="85"/>
+          <el-table-column prop="quantity" label="数量" width="65"/>
+          <el-table-column label="转入金额" align="right" width="130"><template #default="{row}">{{ money(row.amount) }}</template></el-table-column>
+          <el-table-column label="关联销售单" min-width="205"><template #default="{row}">{{ row.soldNo || '未关联销售单' }}</template></el-table-column>
+        </el-table>
+        <p v-if="recovery.confirmed">{{ recovery.automatic?'自动分摊':'人工确认' }} · {{ recovery.reason }}</p>
+        <el-alert v-else-if="recovery.blocker" :title="recovery.blocker" type="warning" :closable="false"/>
+        <el-input v-else v-model="recoveryReason" style="margin-top:16px" type="textarea" maxlength="512" show-word-limit placeholder="填写确认依据，例如已核对原整机、拆机回收审批和验收入库记录"/>
+      </template>
+      <template #footer><el-button @click="recoveryVisible=false">关闭</el-button>
+        <el-button v-if="recovery && !recovery.confirmed && !recovery.blocker" type="primary" :loading="saving" :disabled="recoveryReason.trim().length<2" @click="saveRecovery">确认转移 {{ money(recovery.total) }}</el-button>
+      </template>
+    </el-dialog>
     <el-dialog v-model="reviewVisible" :title="`核实依据 · ${selected?.entryNo || ''}`" width="760px" :close-on-click-modal="false">
       <p>原单据日期：{{ selected?.businessDate }}；状态：{{ selected ? stateText(selected) : '' }}</p><p v-if="selected?.pendingCostReason">{{ selected.pendingCostReason }}</p>
       <el-form label-width="155px" :disabled="selected?.sourceEventKey || selected?.closed || !canReview || selected?.entryType === 'adjustment' || selected?.entryType === 'policy_adjustment'">
@@ -91,7 +142,7 @@
         <el-form-item label="发票/凭据编号（可抵扣时须为系统已登记号码）"><el-input v-model="reviewForm.invoiceNo" maxlength="512" /></el-form-item><el-form-item label="核实依据"><el-input v-model="reviewForm.evidence" type="textarea" maxlength="2000" show-word-limit /></el-form-item><el-form-item label="本次操作原因"><el-input v-model="reviewForm.reason" maxlength="512" /></el-form-item>
       </el-form>
       <el-table :data="history" border max-height="200"><el-table-column prop="create_time" label="时间" /><el-table-column prop="actor_name" label="核实人" /><el-table-column prop="comment" label="原因" /></el-table>
-      <template #footer><el-button @click="reviewVisible=false">关闭</el-button><el-button v-if="canReview && !selected?.sourceEventKey && !selected?.closed && !['adjustment','policy_adjustment','policy_pending'].includes(selected?.entryType)" type="primary" :loading="saving" @click="saveReview">保存核实依据</el-button></template>
+      <template #footer><el-button @click="reviewVisible=false">关闭</el-button><el-button v-if="canReview && selected?.needsRecovery && !selected?.closed" type="primary" @click="reviewVisible=false;openRecovery(selected)">确认回收成本</el-button><el-button v-if="canReview && !selected?.autoOffset && !selected?.needsRecovery && !selected?.sourceEventKey && !selected?.closed && !['adjustment','policy_adjustment','policy_pending'].includes(selected?.entryType)" type="primary" :loading="saving" @click="saveReview">保存核实依据</el-button></template>
     </el-dialog>
     <el-dialog v-model="closeVisible" title="全公司月结" width="800px" :close-on-click-modal="false">
       <el-alert title="月结覆盖全部门店及公司费用。核实完成后保存快照，之后通过开放月份的调整记录反映变化。" :closable="false" />
@@ -117,19 +168,46 @@ import { ElMessage } from 'element-plus'
 import api from '../api'
 import RebatePolicyDetail from '../components/RebatePolicyDetail.vue'
 const now = new Date(), localDate = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0,10), monthStart = `${localDate.slice(0,7)}-01`
-const issueItems = ref([])
+const issueItems = ref([]), followups=ref([])
+const recoveryVisible=ref(false), recoveryLoading=ref(false), recoveryRows=ref([]), recovery=ref(null)
+const recoveryError=ref(''), recoveryReason=ref('')
+function selectRecovery(row){ recovery.value=row; recoveryReason.value='' }
+async function openRecovery(row){
+  recoveryVisible.value=true
+  recoveryLoading.value=true
+  recoveryRows.value=[]
+  recoveryError.value=''
+  selectRecovery(null)
+  try {
+    const res=await api.getRecoveryAllocations({storeId:params.storeId,orderNo:row?.orderNo || ''})
+    recoveryRows.value=res.data
+    if (res.data.length===1) selectRecovery(res.data[0])
+  } catch(e){ recoveryError.value=e.response?.data?.message || '加载回收单失败，请关闭后重试' }
+  finally { recoveryLoading.value=false }
+}
+async function saveRecovery(){
+  const {storeId,receiptId,token}=recovery.value
+  saving.value=true
+  try {
+    await api.confirmRecoveryAllocation({storeId,receiptId,token,reason:recoveryReason.value.trim()})
+    recoveryVisible.value=false
+    ElMessage.success('回收成本已确认，请继续核对实际发票')
+    await loadData()
+  } catch(e){ElMessage.error(e.response?.data?.message || '保存失败，请刷新后重新核对')}
+  finally {saving.value=false}
+}
 const dateRange = ref([monthStart, localDate]), rows = ref([]), policies = ref([]), expenseEntries = ref([]), discrepancies = ref([]), periods = ref([]), stores = ref([]), total = ref(0), tab = ref('summary')
 const loading = ref(false), exporting = ref(false), saving = ref(false), canReview = ref(false), canClose = ref(false), reportNote = ref('加载财务分析口径…'), summary = reactive({}), params = reactive({ storeId:'', orderNo:'', status:'', page:1, pageSize:20 }), policyDetail = ref(null)
 const statuses = { period_pending:'待补费用归属', estimated:'税务暂估', cost_pending:'待补成本', source_changed:'依据已变化', confirmed:'已核实', policy_unreviewed:'政策待分类', policy_pending:'政策待核销' }
 const treatments = { reduce_cost:'冲减已售商品成本', other_income:'其他收入调整', defer_inventory:'待分摊库存/以后期间', excluded:'不计入本期损益' }
 const formatClosedAt = value => value ? new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', dateStyle:'short', timeStyle:'short'}).format(new Date(value)) : '—'
-const stateText = row => row.closed ? '已月结' : statuses[row.status] || row.status
+const stateText = row => row.closed ? '已月结' : row.autoOffset ? '同月全退已冲平' : statuses[row.status] || row.status
 const typeText = value => ({sale:'销售',return:'退货',adjustment:'跨期调整',expense:'费用'})[value] || value
 const money = value => value === null || value === undefined ? '待核实/不适用' : `¥${Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}`
 const percent = value => value === null || value === undefined ? '未完整' : `${Number(value).toFixed(2)}%`
 const issues = computed(() => issueItems.value)
 const requestParams = (withPage=true) => ({startDate:dateRange.value?.[0],endDate:dateRange.value?.[1],storeId:params.storeId,orderNo:params.orderNo,status:params.status,...(withPage?{page:params.page,pageSize:params.pageSize}:{})})
-async function loadData() { loading.value=true; try { const res=await api.getFinancialProfitOrders(requestParams()); const data=res.data||{}; rows.value=data.items||[]; issueItems.value=data.issueItems||[]; policies.value=data.policyItems||[]; expenseEntries.value=data.expenseEntries||[]; discrepancies.value=data.discrepancies||[]; periods.value=data.periods||[]; total.value=data.total||0; Object.keys(summary).forEach(key=>delete summary[key]); Object.assign(summary,data.summary||{}); canReview.value=data.canReview; canClose.value=data.canClose; reportNote.value=data.note } catch(error){ ElMessage.error(error.response?.data?.message||'加载失败') } finally {loading.value=false} }
+async function loadData() { loading.value=true; try { const res=await api.getFinancialProfitOrders(requestParams()); const data=res.data||{}; rows.value=data.items||[]; followups.value=data.returnFollowups||[]; issueItems.value=data.issueItems||[]; policies.value=data.policyItems||[]; expenseEntries.value=data.expenseEntries||[]; discrepancies.value=data.discrepancies||[]; periods.value=data.periods||[]; total.value=data.total||0; Object.keys(summary).forEach(key=>delete summary[key]); Object.assign(summary,data.summary||{}); canReview.value=data.canReview; canClose.value=data.canClose; reportNote.value=data.note } catch(error){ ElMessage.error(error.response?.data?.message||'加载失败') } finally {loading.value=false} }
 function search(){params.page=1;loadData()}
 function resetFilters(){dateRange.value=[monthStart,localDate];Object.assign(params,{storeId:'',orderNo:'',status:'',page:1});loadData()}
 async function exportReport(){exporting.value=true;try{await api.exportFinancialProfitOrders(requestParams(false));ElMessage.success('已导出全部页签')}catch(error){ElMessage.error(error.response?.data?.message||'导出失败')}finally{exporting.value=false}}

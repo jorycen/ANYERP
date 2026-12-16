@@ -73,15 +73,19 @@ function buildProductSettlementItem({ item, product, productPrice, productPricin
   const purchaseUnitCost = money(rawCost);
   const pricingKnown = !productPriceSource.startsWith('missing_') && require('../../utils/costKnowledge').costAmount(productPricingDetail?.unitPricing
     ?? productPricingDetail?.unit_pricing ?? productPrice?.standard_price) !== null;
-  const costStatus = pricingKnown && (frozenCost !== null || confirmedNonPurchaseCost || lockedZeroCost || purchaseUnitCost > 0) ? 'ready' : 'pending';
+  const costStatus = !productPricingDetail?.purchaseTaxBasis?.missingCost && pricingKnown && (frozenCost !== null || confirmedNonPurchaseCost || lockedZeroCost || purchaseUnitCost > 0) ? 'ready' : 'pending';
   const costMethod = lockedZeroCost ? 'manual_locked_cost' : isSn ? 'sn_actual_cost' : 'weighted_average';
   const costSource = productPricingDetail?.recoveryFinancialAllocationPending === true || productPricingDetail?.nonPurchaseSource === 'SALES_COMPONENT_RECOVERY'
     ? 'sales_component_recovery_value' : confirmedNonPurchaseCost ? 'approved_non_purchase_receipt' : frozenCost !== null ? 'frozen_purchase_cost' : lockedZeroCost ? 'locked_zero_inventory_cost' : isSn
     ? (item.original_inventory_cost > 0 || item.original_pickup_price > 0 || sn?.inbound_price > 0
       ? 'order_item_or_sn_inbound_cost' : 'missing_sn_cost')
     : (item.original_inventory_cost > 0 ? 'order_item_cost_snapshot' : 'product_price_cost_price');
-  const productPricingAmount = money(productUnitPrice * quantity);
-  const purchaseCostAmount = money(purchaseUnitCost * quantity);
+  const basis = productPricingDetail?.purchaseTaxBasis;
+  const exact = basis?.source==='sale_fifo' && basis.status==='confirmed' &&
+    require('../sales/stockEvidence').summarize(basis.layers,quantity);
+  const productPricingAmount = exact && !productPricingDetail.isCompanyPriced
+    ? money(productPricingDetail.pricingAmount) : money(productUnitPrice * quantity);
+  const purchaseCostAmount = exact ? exact.purchaseAmount : money(purchaseUnitCost * quantity);
 
   return {
     source_order_item_id: item.item_id,
@@ -91,6 +95,7 @@ function buildProductSettlementItem({ item, product, productPrice, productPricin
     sn_id: item.sn_id || sn?.sn_id || null,
     sn_code: item.sn_code || sn?.sn_code || '',
     quantity,
+    ...(exact ? {exactPricingAmount:productPricingAmount} : {}),
     product_unit_price: productUnitPrice,
     product_price_source: productPriceSource,
     purchase_unit_cost: purchaseUnitCost,
@@ -105,7 +110,8 @@ function buildProductSettlementItem({ item, product, productPrice, productPricin
 }
 
 function summarizeProductSettlementItems(items) {
-  const productPricingAmount = money(items.reduce((sum, item) => sum + toNumber(item.product_unit_price) * toNumber(item.quantity), 0));
+  const productPricingAmount = money(items.reduce((sum, item) => sum + (item.exactPricingAmount ??
+    toNumber(item.product_unit_price) * toNumber(item.quantity)), 0));
   const purchaseCostAmount = money(items.reduce((sum, item) => sum + toNumber(item.purchase_cost_amount), 0));
   const costPendingAmount = money(items
     .filter(item => item.cost_status !== 'ready')
@@ -181,7 +187,7 @@ async function createProductSettlementOrder({ orderId, transaction = null, creat
     update_time: new Date()
   }, { transaction });
   await ProductSettlementItem.bulkCreate(
-    settlementItems.map(item => ({ settlement_id: settlementId, create_time: new Date(), ...item })),
+    settlementItems.map(({exactPricingAmount,...item}) => ({ settlement_id: settlementId, create_time: new Date(), ...item })),
     { transaction }
   );
   return settlement;
@@ -217,9 +223,12 @@ async function createProductSettlementReturnAdjustment({ returnRequest, transact
       Math.max(1, Math.trunc(toNumber(returnItem.quantity) || 1)),
       Math.max(1, Math.trunc(toNumber(sourceItem.quantity) || 1))
     );
-    const productPricingAmount = -money(toNumber(sourceItem.product_unit_price) * quantity);
+    const full = quantity === Number(sourceItem.quantity) && sourceItem.purchase_cost_amount != null &&
+      sourceItem.gross_profit_amount != null && sourceItem.cost_status === 'ready';
+    const productPricingAmount = full ? -money(Number(sourceItem.purchase_cost_amount)+Number(sourceItem.gross_profit_amount))
+      : -money(toNumber(sourceItem.product_unit_price) * quantity);
     const purchaseCostAmount = sourceItem.cost_status === 'ready'
-      ? -money(toNumber(sourceItem.purchase_unit_cost) * quantity)
+      ? -money(full ? sourceItem.purchase_cost_amount : toNumber(sourceItem.purchase_unit_cost) * quantity)
       : 0;
     adjustmentItems.push({
       source_return_item_id: returnItem.item_id,
@@ -415,7 +424,10 @@ function explainSettlementItem(item) {
     priceSourceLabel: sources[item.product_price_source] || item.product_price_source || '原销售结算定价',
     costSourceLabel: sources[item.cost_source] || item.cost_source || '原销售结算成本',
     pendingReason: reasons.join('；'),
-    calculation: pending ? '待核实，本项未确认毛利' : `（${money(item.product_unit_price)} - ${money(item.purchase_unit_cost)}） × ${toNumber(item.quantity)} = ${money(item.gross_profit_amount)}`
+    calculation: pending ? '待核实，本项未确认毛利' :
+      item.purchase_cost_amount!=null && money((item.product_unit_price-item.purchase_unit_cost)*item.quantity)!==money(item.gross_profit_amount)
+        ? `按整行金额核算，${money(Number(item.purchase_cost_amount)+Number(item.gross_profit_amount))} - ${money(item.purchase_cost_amount)} = ${money(item.gross_profit_amount)}`
+        : `（${money(item.product_unit_price)} - ${money(item.purchase_unit_cost)}） × ${toNumber(item.quantity)} = ${money(item.gross_profit_amount)}`
   };
 }
 

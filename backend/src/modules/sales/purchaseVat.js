@@ -168,6 +168,11 @@ async function resolveDocumentTaxBasis(order, lines, transaction, originIndex = 
     if (isService(line)) basis = { version: VERSION, status: 'confirmed', service: true, purchaseAmount: 0, invoiceType: null, source: 'service_zero_purchase' };
     else {
       const receiptId = line.pricingOrigin?.receiptItemId;
+      if (!line.snCode && ['batch_inbound','transfer'].includes(line.pricingOrigin?.sourceType)) {
+        const agreed = !originIndex && !visited.size && await require('../inventory/foundation').inventoryTaxConsensus(order,line,transaction);
+        result.push({...line,purchaseTaxBasis:agreed || basis});
+        continue;
+      }
       let rows = [];
       if (originIndex) rows = originIndex.get(line.snCode ? 'sn:' + line.snCode : receiptId ? 'receipt:' + receiptId : 'product:' + line.productId) || [];
       else if (line.snCode) rows = await M.sequelize.query(`SELECT DISTINCT pr.REQUEST_ID AS purchaseId, pr.REQUEST_NO AS purchaseNo, pr.INVOICE_TYPE AS invoiceType, ii.ITEM_ID AS receiptItemId, ii.UNIT_PRICE AS unitCost

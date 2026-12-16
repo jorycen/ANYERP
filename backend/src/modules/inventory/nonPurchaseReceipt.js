@@ -9,6 +9,11 @@ const { recordBusinessAction } = require('../../utils/businessActionLog');
 const RECOVERY = 'SALES_COMPONENT_RECOVERY';
 const ARCHIVED = ['已归档', 'completed', 'archived'];
 const parse = row => JSON.parse(row.payload_json);
+function publicReceipt(row) {
+  const result=row.toJSON();
+  if (result.payload_json) result.payload_json=JSON.stringify({items:parse(result).items});
+  return result;
+}
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const money = value => Math.round(Number(value) * 100) / 100;
 function amount(value, label) {
@@ -117,7 +122,7 @@ async function create(ctx) {
       store_id: store.store_id, distributor_id: store.distributor_id, applicant_staff_id: user.staffId, applicant_name: user.name,
       reason: String(body.reason).trim().slice(0, 1000), payload_json: JSON.stringify({ items }), status: 'pending' }, { transaction });
   });
-  ctx.body = { code: 0, message: '已提交审批，审批通过后请验收入库', data: receipt.toJSON() };
+  ctx.body = { code: 0, message: '已提交审批，审批通过后请验收入库', data: publicReceipt(receipt) };
 }
 async function review(ctx) {
   const body = ctx.request.body || {};
@@ -171,7 +176,7 @@ async function list(ctx) {
   if (ctx.query.sourceType) where.source_type = ctx.query.sourceType;
   const page = Math.max(1, Number(ctx.query.page) || 1), pageSize = Math.min(100, Math.max(1, Number(ctx.query.pageSize) || 20));
   const result = await M.NonPurchaseReceipt.findAndCountAll({ where, order: [['create_time', 'DESC']], offset: (page - 1) * pageSize, limit: pageSize });
-  ctx.body = { code: 0, data: { list: result.rows.map(row => ({ ...row.toJSON(), items: parse(row).items,
+  ctx.body = { code: 0, data: { list: result.rows.map(row => ({ ...publicReceipt(row), items: parse(row).items,
     statusText: ({ pending: '待审批', approved: '待验收入库', received: '已入库', cancelled: '已取消', rejected: '已拒绝' })[row.status] || row.status })), total: result.count } };
 }
 async function receive(ctx) {
@@ -240,6 +245,7 @@ async function completeInbound(inbound, user, transaction) {
     }
   }
   await row.update({ status: 'received', adjustment_id: adjustmentId, update_time: new Date() }, { transaction });
+  if (row.source_type===RECOVERY) await require('../report/recoveryAllocation').automatic(row,user,transaction);
   await recordBusinessAction({ businessType: 'non_purchase_receipt', action: 'receive', businessId: row.receipt_id,
     businessNo: row.receipt_no, user, transaction, fromStatus: 'approved', toStatus: 'received',
     detail: { inboundId: inbound.inbound_id, adjustmentId, total: row.total_amount } });
@@ -261,4 +267,4 @@ async function cancel(ctx) {
   });
   ctx.body = { code: 0, message: '申请已取消' };
 }
-module.exports = { context, create, review, list, receive, cancel, completeInbound, validateInboundRequest, validateItems, amount, visible, sourceOrder, RECOVERY };
+module.exports = { publicReceipt, context, create, review, list, receive, cancel, completeInbound, validateInboundRequest, validateItems, amount, visible, sourceOrder, RECOVERY };
