@@ -292,6 +292,11 @@ async function ensureProductPurchaseAllowedSchema() {
   await sequelize.query('SELECT PURCHASE_ALLOWED FROM T_PRODUCT LIMIT 0');
 }
 
+async function ensureDepositProductSchema() {
+  await checkAndAddColumn('T_DEPOSIT_ORDER', 'RESERVED_PRODUCT', 'VARCHAR(300) NULL COMMENT "预定商品"', 'CUSTOMER_PHONE');
+  await sequelize.query('SELECT RESERVED_PRODUCT FROM T_DEPOSIT_ORDER LIMIT 0');
+}
+
 async function runSchemaMigrations() {
   await ensureProductPurchaseAllowedSchema();
   await checkAndCreateTable('T_SERVICE_PROVIDER_QUARTER_TARGET', `
@@ -334,6 +339,7 @@ async function runSchemaMigrations() {
   await require('../modules/customerOps/schema').ensureRewardFulfillmentSchema();
   await require('./staffAccount').ensureStaffAccountSchema(sequelize);
   await ensureProfitAdjustmentCorrectionSchema();
+  await ensureDepositProductSchema();
   await ensureInventoryFoundationSchema();
   const indicatorModels = require('../models');
   await indicatorModels.MonthlyIndicatorDefinition.sync();
@@ -3106,6 +3112,7 @@ async function runMigrations() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='定金核销记录'
     `);
 
+    await ensureDepositProductSchema();
     await checkAndAddColumn('T_DEPOSIT_ORDER', 'REDEEMED_AMOUNT', 'DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT "已核销金额"', 'AMOUNT');
     await checkAndAddColumn('T_DEPOSIT_ORDER', 'PAYMENT_METHOD', 'VARCHAR(128) COMMENT "收取定金时的收款方式"', 'AMOUNT');
     await checkAndAddColumn('T_DEPOSIT_ORDER', 'REFUNDED_AMOUNT', 'DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT "已退款金额"', 'REDEEMED_AMOUNT');
@@ -5154,6 +5161,7 @@ module.exports = {
   ensureExpenseRecipientSchema,
   runMigrations,
   runSchemaMigrations,
+  ensureDepositProductSchema,
   ensureResourceSettlementSchemaCompatibility,
   ensureProductSettlementSchema,
   ensureProductSettlementFeatureSchema,

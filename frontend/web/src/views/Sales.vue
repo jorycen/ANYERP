@@ -622,6 +622,9 @@
       </div>
       <el-table :data="depositList" border stripe v-loading="depositListLoading">
         <el-table-column prop="deposit_no" label="定金单号" width="180" />
+        <el-table-column label="预定商品" min-width="180">
+          <template #default="{ row }"><div style="white-space: pre-wrap; overflow-wrap: anywhere">{{ row.reserved_product || '—' }}</div></template>
+        </el-table-column>
         <el-table-column label="门店" width="130">
           <template #default="{ row }">{{ row.Store?.name || '-' }}</template>
         </el-table-column>
@@ -670,6 +673,10 @@
         </el-form-item>
         <el-form-item label="联系电话">
           <el-input v-model="depositForm.customerPhone" placeholder="请输入联系电话" />
+        </el-form-item>
+        <el-form-item label="预定商品" required>
+          <el-input v-model="depositForm.reservedProduct" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }"
+            maxlength="300" show-word-limit placeholder="请输入商品名称、型号、颜色等，多件商品可分行填写" />
         </el-form-item>
         <el-form-item label="定金金额">
           <el-input v-model="depositForm.amount" placeholder="请输入定金金额" />
@@ -807,6 +814,7 @@ const depositQuery = reactive({
 })
 
 const depositForm = reactive({
+  reservedProduct: '',
   storeId: '',
   customerName: '',
   customerPhone: '',
@@ -1419,6 +1427,7 @@ const resetDepositForm = () => {
   depositForm.customerName = ''
   depositForm.customerPhone = ''
   depositForm.amount = ''
+  depositForm.reservedProduct = ''
   depositForm.paymentMethod = ''
   depositForm.remark = ''
 }
@@ -1430,6 +1439,10 @@ const submitDeposit = async () => {
   }
   if (!depositForm.customerName || !depositForm.customerPhone) {
     ElMessage.warning('请填写客户信息')
+    return
+  }
+  if (!depositForm.reservedProduct.trim()) {
+    ElMessage.warning('请填写预定商品')
     return
   }
   if (Number(depositForm.amount || 0) <= 0) {
@@ -1447,6 +1460,7 @@ const submitDeposit = async () => {
       customerName: depositForm.customerName,
       customerPhone: depositForm.customerPhone,
       amount: depositForm.amount,
+      reservedProduct: depositForm.reservedProduct.trim(),
       paymentMethod: depositForm.paymentMethod,
       remark: depositForm.remark
     })

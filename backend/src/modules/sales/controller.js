@@ -4217,10 +4217,16 @@ async function createDeposit(ctx) {
   } = ctx.request.body;
   const actualStoreId = storeId || store_id || user.storeId || '';
   const depositAmount = money(amount);
+  const product = ctx.request.body.reservedProduct ?? ctx.request.body.reserved_product;
+  const reservedProduct = typeof product === 'string' ? product.replace(/\r\n?/g, '\n').trim() : '';
   const actualPaymentMethod = String(paymentMethod || payment_method || '').trim();
 
   if (!actualStoreId) ctx.throw(400, '请选择门店');
   assertStoreVisible(actualStoreId, user, '无权操作该门店定金单');
+  if (!reservedProduct) ctx.throw(400, '请填写预定商品');
+  if (reservedProduct.length > 300 || /[\x00-\x09\x0b-\x1f\x7f]/.test(reservedProduct)) {
+    ctx.throw(400, '预定商品最多300字，请勿输入特殊控制字符');
+  }
   if (!customerName || !customerPhone) ctx.throw(400, '请填写客户信息');
   if (depositAmount <= 0) ctx.throw(400, '定金金额必须大于0');
   if (!actualPaymentMethod) ctx.throw(400, '请选择收款方式');
@@ -4243,11 +4249,15 @@ async function createDeposit(ctx) {
 
   const depositId = generateUUID();
   const depositNo = generateBusinessNo('DEP');
+  const createTime = new Date();
+  createTime.setMilliseconds(0);
 
   await sequelize.transaction(async transaction => {
     await DepositOrder.create({
       deposit_id: depositId,
       deposit_no: depositNo,
+      reserved_product: reservedProduct,
+      create_time: createTime,
       store_id: actualStoreId,
       customer_name: customerName,
       customer_phone: customerPhone,
@@ -4272,7 +4282,10 @@ async function createDeposit(ctx) {
     }, transaction);
   });
 
-  ctx.body = { depositId, depositNo, status: 'available', message: '定金已存入客户定金库' };
+  ctx.body = {
+    depositId, depositNo, status: 'available', message: '定金已存入客户定金库',
+    reservedProduct, amount: depositAmount, createUser: user.name, createTime
+  };
 }
 
 async function archiveDeposit(ctx) {

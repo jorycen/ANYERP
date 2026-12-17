@@ -1489,6 +1489,7 @@ const SalesReturnGrossProfitLedger = sequelize.define('SalesReturnGrossProfitLed
 const DepositOrder = sequelize.define('DepositOrder', {
   deposit_id: { type: DataTypes.STRING(32), primaryKey: true },
   deposit_no: { type: DataTypes.STRING(64), unique: true, allowNull: false },
+  reserved_product: { type: DataTypes.STRING(300), comment: '预定商品' },
   store_id: { type: DataTypes.STRING(32), allowNull: false },
   customer_name: { type: DataTypes.STRING(64) },
   customer_phone: { type: DataTypes.STRING(32) },
