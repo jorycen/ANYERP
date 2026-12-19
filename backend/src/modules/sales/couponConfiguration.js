@@ -17,9 +17,11 @@ function entry(method) {
     const group = ['商场优惠券','抖音减满券','抖音优惠券'].includes(method.name) ? (method.name === '抖音优惠券' ? '抖音减满券' : method.name) : null;
     return {...method,coupon_entry:group ? {group,label:'未配置方案',amount:null,available:false,reason:'请先配置优惠券方案'} : null};
   }
+  const label = method.scheme_label || method.name;
+  const prefix = rule.kind === 'mall' ? /^商[场城]优惠券\s*[｜|]\s*/ : /^抖音(?:减满券|优惠券)\s*[｜|]\s*/;
   const manual = rule.kind === 'mall' && rule.faceAmount === 0;
   return {...method,coupon_entry:{group:rule.kind==='douyin'?'抖音减满券':'商场优惠券',
-    label:method.scheme_label || method.name,amount:rule.faceAmount > 0 ? rule.faceAmount : null,
+    label:label.replace(prefix, "") || label,amount:rule.faceAmount > 0 ? rule.faceAmount : null,
     manual,available:manual || rule.faceAmount > 0,reason:''}};
 }
 async function normalize(ctx,existing, {transaction} = {}) {
