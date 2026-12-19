@@ -316,12 +316,12 @@
           </div>
         </el-form-item>
         <el-form-item label="配送平台">
-          <el-select v-model="requestForm.freightPlatformId" clearable placeholder="请选择配送平台" style="width: 100%">
+          <el-select v-model="requestForm.freightPlatformId" @change="requestForm.expressNo = ''" clearable placeholder="请选择配送平台" style="width: 100%">
             <el-option v-for="platform in freightPlatforms" :key="platform.platform_id" :label="platform.platform_name" :value="platform.platform_id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="快递单号">
-          <el-input v-model="requestForm.expressNo" placeholder="请输入快递单号（选填）" />
+        <el-form-item label="快递单号" :required="needsExpressNo()">
+          <el-input v-model="requestForm.expressNo" :placeholder="needsExpressNo() ? '输入或扫码录入快递单号' : '选填'" maxlength="128" @keydown.enter.prevent />
         </el-form-item>
         <el-form-item label="运费金额">
           <el-input-number v-model="requestForm.freightAmount" :min="0" :precision="2" :step="1" controls-position="right" style="width: 100%" />
@@ -360,6 +360,7 @@
           <el-descriptions-item label="付款方式">{{ getPaymentMethodText(currentRequest.payment_method) }}</el-descriptions-item>
           <el-descriptions-item label="采购凭证类型">{{ currentRequest.invoice_type || '-' }}</el-descriptions-item>
           <el-descriptions-item label="配送平台">{{ currentRequest.freight_platform_name || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="快递单号">{{ currentRequest.express_no || '—' }}</el-descriptions-item>
           <el-descriptions-item label="采购运费">¥{{ formatMoney(currentRequest.freight_amount || 0) }}</el-descriptions-item>
           <el-descriptions-item label="货型">{{ currentRequest.product_type || currentRequest.items?.[0]?.product_type || '-' }}</el-descriptions-item>
           <el-descriptions-item label="申请门店">{{ currentRequest.store_name }}</el-descriptions-item>
@@ -524,6 +525,7 @@
     <el-dialog v-model="inboundSelectionVisible" title="选择待入库单" width="720px">
       <div v-if="currentInboundRequest" class="mb-10">
         采购单：{{ currentInboundRequest.request_no }}
+        <span v-if="currentInboundRequest.express_no"> · 快递单号 {{ currentInboundRequest.express_no }}</span>
       </div>
       <el-table :data="pendingInboundOptions" border size="small">
         <el-table-column prop="inbound_no" label="入库单号" width="220" />
@@ -968,6 +970,7 @@ const usedProductForm = reactive({
 })
 
 const freightPlatforms = ref([])
+const needsExpressNo = () => freightPlatforms.value.find(item => item.platform_id === requestForm.freightPlatformId)?.requiresExpressNo === true
 
 const rebateBalance = ref(0)
 
@@ -2038,7 +2041,7 @@ const buildPurchaseRequestPayload = () => {
     ...(editingRequestId.value && draftPurchaseStoreId.value ? { storeId: draftPurchaseStoreId.value } : {}),
     supplierId: requestForm.supplierId,
     invoiceType: requestForm.invoiceType,
-    expressNo: requestForm.expressNo,
+    expressNo: String(requestForm.expressNo || '').trim(),
     paymentMethod: requestForm.paymentMethod,
     goodsTypeId: selectedGoodsType?.goods_type_id || '',
     productType: requestForm.productType,
@@ -2122,6 +2125,7 @@ const validateDraftForm = () => {
 }
 
 const handleSubmit = async () => {
+  if (needsExpressNo() && !String(requestForm.expressNo || '').trim()) return ElMessage.warning('请填写快递单号')
   if (!requestForm.supplierId) {
     ElMessage.warning('请选择供应商')
     return

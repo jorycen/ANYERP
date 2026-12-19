@@ -388,16 +388,16 @@
 
         <el-tab-pane label="费用/报销管理" name="expense">
           <div class="filter-bar">
-            <el-button :type="expenseView === 'reimbursement-query' ? 'primary' : 'default'" @click="setExpenseView('reimbursement-query')">报销管理</el-button>
+            <el-button :type="expenseView === 'reimbursement-query' ? 'primary' : 'default'" @click="setExpenseView('reimbursement-query')">我的报销</el-button>
             <el-button :type="!expenseView ? 'primary' : 'default'" @click="setExpenseView('')">费用管理</el-button>
           </div>
           <div class="filter-bar">
             <el-select v-model="expenseQuery.distributorId" clearable filterable placeholder="经销商" style="width:180px"><el-option v-for="item in distributorOptions" :key="item.distributor_id" :label="item.name" :value="item.distributor_id" /></el-select>
-            <el-input v-model="expenseQuery.creator" clearable placeholder="制单人" style="width:140px" />
+            <el-input v-if="!expenseView" v-model="expenseQuery.creator" clearable placeholder="制单人" style="width:140px" />
             <el-input v-model="expenseQuery.keyword" clearable maxlength="100"
               placeholder="搜索单号、制单人、金额、收款账号、备注" style="width:300px"
               @keyup.enter="searchExpenseFilters" @clear="searchExpenseFilters" />
-            <el-select v-if="!expenseView" v-model="expenseQuery.status" clearable placeholder="全部状态"
+            <el-select v-model="expenseQuery.status" clearable placeholder="全部状态"
               style="width:140px" @change="searchExpenseFilters">
               <el-option v-for="option in expenseStatusOptions" :key="option.value" :label="option.label" :value="option.value" />
             </el-select>
@@ -456,7 +456,7 @@
             </el-table-column>
             <el-table-column v-if="expenseView === 'reimbursement-query'" label="操作" width="140">
               <template #default="{ row }">
-                <el-button v-if="row.can_edit_reimbursement" link type="primary" @click="handleEditExpense(row)">编辑</el-button>
+                <el-button v-if="row.can_edit_reimbursement && (row.status !== 'rejected' || row.can_manage_rejected)" link type="primary" @click="handleEditExpense(row)">编辑</el-button>
                 <el-button v-if="row.can_edit_reimbursement && (row.status === 'draft' || row.can_manage_rejected)" link type="success" @click="handleSubmitExpenseDraft(row)">提交</el-button>
               </template>
             </el-table-column>
@@ -1121,43 +1121,58 @@
     </el-dialog>
 
     <!-- 添加支出对话框-->
-    <el-dialog v-model="expenseDialogVisible" :title="expenseAttributionOnly ? '调整费用归属' : (['withdrawn', 'rejected'].includes(expenseForm.status) ? '编辑并重新提交费用单' : (expenseForm.expenseId ? '编辑费用单草稿' : '新建费用单'))" width="min(760px, 94vw)" @close="handleDialogClose">
-      <el-form :model="expenseForm" label-width="100px">
+    <el-dialog v-model="expenseDialogVisible" :class="{ 'claim-window': personalExpense }" :fullscreen="personalExpense" destroy-on-close :title="expenseAttributionOnly ? '调整费用归属' : (['withdrawn', 'rejected'].includes(expenseForm.status) ? '编辑并重新提交费用单' : (expenseForm.expenseId ? '编辑费用单草稿' : (personalExpense ? '新增报销' : '新建费用单')))" width="min(760px, 94vw)" @close="handleDialogClose">
+      <el-form :model="expenseForm" :class="{ reimbursement: personalExpense }" :label-position="personalExpense ? 'top' : 'right'" label-width="100px">
+        <div v-if="personalExpense" class="claim-heading"><strong>费用信息</strong>
+          <el-popconfirm v-if="!expenseForm.expenseId" title="确认清空未提交内容？" @confirm="handleAddExpense">
+            <template #reference><el-button link type="danger">清空未提交内容</el-button></template>
+          </el-popconfirm>
+        </div>
         <div class="expense-form-pair">
         <el-form-item label="门店" required>
-          <el-select v-model="expenseForm.storeId" placeholder="请选择门店" style="width: 100%" :disabled="Boolean(expenseForm.expenseId) && expenseForm.status !== 'withdrawn'">
+          <el-select v-model="expenseForm.storeId" @change="resetLineStores" placeholder="请选择门店" style="width: 100%" :disabled="Boolean(expenseForm.expenseId) && expenseForm.status !== 'withdrawn'">
             <el-option v-for="s in stores" :key="s.store_id" :label="s.name" :value="s.store_id" />
           </el-select>
         </el-form-item>
         <el-form-item label="区域"><el-input :model-value="expenseRegionName" readonly placeholder="随门店自动带入" /></el-form-item>
         </div>
-        <el-form-item label="费用发生方" required>
-          <el-input v-model="expenseForm.expenseParty" placeholder="供应商、员工或外部单位" @input="expenseForm.recipient.supplierId && (expenseForm.recipient = {})"><template #append><el-button @click="expensePaymentFields?.search(expenseForm.expenseParty)">查询</el-button></template></el-input>
-        </el-form-item>
         <div class="expense-form-pair">
         <el-form-item label="支付方式">
-          <el-select v-model="expenseForm.paymentMethod" :disabled="expenseView === 'application'" placeholder="请选择" style="width: 100%">
-            <el-option label="公司付款—单位账户" value="CORPORATE" />
-            <el-option label="公司付款—其他账户" value="CORPORATE_OTHER" />
+          <el-select v-model="expenseForm.paymentMethod" @change="changeExpensePayment" placeholder="请选择" style="width: 100%">
+            <el-option :label="personalExpense ? '公司付款' : '公司付款—单位账户'" value="CORPORATE" />
+            <el-option v-if="!personalExpense || expenseForm.paymentMethod === 'CORPORATE_OTHER'" label="公司付款—其他账户" value="CORPORATE_OTHER" />
             <el-option label="员工垫付报销" value="PERSONAL_ADVANCE" />
-            <el-option label="抵扣毛利" value="PROFIT_DEDUCTION" />
+            <el-option v-if="!personalExpense" label="抵扣毛利" value="PROFIT_DEDUCTION" />
           </el-select>
         </el-form-item>
-        <el-form-item label="费用时间">
-          <el-date-picker v-model="expenseForm.expenseDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+        <el-form-item label="费用发生时间">
+          <el-date-picker v-model="expenseForm.expenseDate" :clearable="false" @change="changeExpenseDay" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
         </el-form-item>
         </div>
-        <el-form-item v-if="!expenseAttributionOnly" label="报销明细" required>
+        <el-form-item v-if="personalExpense && expenseForm.expenseDate?.slice(0,7) < submissionMonth" label="补报计入月份">
+          <el-date-picker v-model="expenseForm.accountingMonth" :clearable="false" type="month" value-format="YYYY-MM" />
+          <small>补报费用须计入 {{ submissionMonth }} 或以后的月份</small>
+        </el-form-item>
+        <el-form-item v-if="!expenseAttributionOnly" :label="expenseForm.paymentMethod === 'PERSONAL_ADVANCE' ? '收款人名称' : '收款人名称（查询公司合作伙伴）'" required>
+          <el-input v-if="expenseForm.paymentMethod === 'PERSONAL_ADVANCE'" :model-value="claimant" readonly />
+          <el-input v-else v-model="expenseForm.expenseParty" placeholder="输入姓名或单位名称，可直接手填" @input="expenseForm.recipient = {}" @keyup.enter="expensePaymentFields?.search(expenseForm.expenseParty)">
+            <template #append><el-button @click="expensePaymentFields?.search(expenseForm.expenseParty)">查询</el-button></template>
+          </el-input>
+
+        </el-form-item>
+        <el-form-item v-if="!expenseAttributionOnly" label="费用明细" required>
           <div class="expense-item-editor">
             <div v-for="(item, index) in expenseForm.expenseItems" :key="index" class="expense-item-row">
+              <template v-if="personalExpense"><span>报销类型</span><span>费用（元）</span><span></span></template>
               <el-select v-model="item.expenseTypeId" placeholder="选择报销类型" aria-label="报销类型" style="flex:1"><el-option v-for="type in expenseTypeOptions" :key="type.type_id" :label="type.name" :value="type.type_id" /></el-select>
               <el-input-number v-model="item.amount" :min="0" :precision="2" controls-position="right" style="width:150px" aria-label="费用金额（元）" />
               <el-button v-if="expenseForm.expenseItems.length > 1" link type="danger" @click="expenseForm.expenseItems.splice(index, 1)">删除</el-button>
               <ExpenseLineAttribution v-if="expenseForm.attributionType === 'STORE'" v-model="item.attribution"
-                class="expense-line-remark" :stores="expenseLineStores" :month="expenseForm.accountingMonth" :store-id="expenseForm.storeId" />
+                :application="personalExpense" :line="index+1" :amount="item.amount" :title="expenseTypeOptions.find(t => t.type_id === item.expenseTypeId)?.name"
+                class="expense-line-remark" :stores="personalExpense ? otherClaimStores : expenseLineStores" :month="expenseForm.accountingMonth" :store-id="expenseForm.storeId" />
               <el-input v-model="item.remark" placeholder="明细说明" maxlength="1000" class="expense-line-remark" />
             </div>
-            <el-button link type="primary" @click="expenseForm.expenseItems.push({ expenseTypeId: '', amount: 0, remark: '' })">增加报销类型</el-button>
+            <el-button :disabled="expenseForm.expenseItems.length >= 100" link type="primary" @click="expenseForm.expenseItems.push({ expenseTypeId: '', amount: 0, remark: '' })">＋ 新增明细</el-button>
           </div>
         </el-form-item>
         <el-form-item v-else-if="expenseForm.expenseItems.length && expenseForm.attributionType === 'STORE'" label="明细归属">
@@ -1175,6 +1190,7 @@
             </el-select>
           </el-form-item>
         </div>
+        <template v-if="!personalExpense || (expenseForm.expenseId && legacyAttribution)">
         <el-form-item label="费用归属" required>
           <el-select v-model="expenseForm.attributionType" style="width: 100%" @change="handleAttributionTypeChange">
             <el-option label="归属门店" value="STORE" />
@@ -1241,6 +1257,7 @@
           <el-switch v-model="expenseForm.affectsStoreProfit" />
         </el-form-item>
 
+        </template>
         <ExpenseProfitDeductionFields v-if="expenseForm.paymentMethod === 'PROFIT_DEDUCTION' && !expenseAttributionOnly" v-model="expenseForm.profitDeduction" :store-id="expenseForm.storeId" :amount="expenseItemsTotal" />
 
         <template v-if="['专票', '普票'].includes(expenseForm.invoiceType)">
@@ -1251,12 +1268,12 @@
         <el-form-item label="备注">
           <el-input v-model="expenseForm.remark" type="textarea" rows="3" placeholder="支出备注" />
         </el-form-item>
-        <ExpensePaymentFields v-if="!expenseAttributionOnly" ref="expensePaymentFields" v-model:recipient="expenseForm.recipient" v-model:attachments="expenseForm.attachmentUrls" :payment-method="expenseForm.paymentMethod" @supplier-selected="expenseForm.expenseParty = $event" />
+        <ExpensePaymentFields :employee-name="claimant" v-if="!expenseAttributionOnly" ref="expensePaymentFields" v-model:recipient="expenseForm.recipient" v-model:attachments="expenseForm.attachmentUrls" :payment-method="expenseForm.paymentMethod" @supplier-selected="expenseForm.expenseParty = $event" />
       </el-form>
       <template #footer>
-        <el-button @click="expenseDialogVisible = false">取消</el-button>
+        <strong v-if="personalExpense" class="claim-total">合计 {{ expenseTotalLabel }}</strong><el-button @click="expenseDialogVisible = false">取消</el-button>
         <el-button v-if="!expenseAttributionOnly" type="info" @click="saveExpenseDraft" :loading="submitLoading">{{ expenseForm.status === 'rejected' ? '保存修改' : '保存草稿' }}</el-button>
-        <el-button type="primary" @click="handleExpenseSubmit" :loading="submitLoading">{{ ['withdrawn', 'rejected'].includes(expenseForm.status) ? '修改并重新提交' : '确定' }}</el-button>
+        <el-button type="primary" @click="handleExpenseSubmit" :loading="submitLoading">{{ ['withdrawn', 'rejected'].includes(expenseForm.status) ? '修改并重新提交' : (personalExpense ? '提交报销' : '确定') }}</el-button>
       </template>
     </el-dialog>
 
@@ -1475,7 +1492,7 @@
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="单号">{{ payableExpenseDetail.expense_no || '-' }}</el-descriptions-item>
           <el-descriptions-item label="类型">{{ payableExpenseDetail.expense_type || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="费用发生方">{{ payableExpenseDetail.expense_party || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="收款人名称">{{ payableExpenseDetail.expense_party || '-' }}</el-descriptions-item>
           <el-descriptions-item label="金额">¥{{ formatMoney(payableExpenseDetail.amount) }}</el-descriptions-item>
           <el-descriptions-item label="已结算金额">¥{{ formatMoney(payableExpenseDetail.settled_amount) }}</el-descriptions-item>
           <el-descriptions-item label="状态">
@@ -1483,7 +1500,7 @@
           </el-descriptions-item>
           <el-descriptions-item label="申请门店">{{ payableExpenseDetail.Store?.name || payableExpenseDetail.store_name || payableExpenseDetail.store_id || '-' }}</el-descriptions-item>
           <el-descriptions-item label="申请人">{{ payableExpenseDetail.applicant_name || payableExpenseDetail.submit_user || payableExpenseDetail.create_user || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="费用日期">{{ payableExpenseDetail.expense_date || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="费用发生时间">{{ payableExpenseDetail.expense_date || '-' }}</el-descriptions-item>
           <el-descriptions-item label="经营归属月">{{ payableExpenseDetail.accounting_month || '-' }}</el-descriptions-item>
           <el-descriptions-item label="支付方式">{{ expensePaymentMethodText(payableExpenseDetail.payment_method) }}</el-descriptions-item>
           <el-descriptions-item label="收款信息" :span="2">{{ payableExpenseDetail.recipient_display || '-' }}</el-descriptions-item>
@@ -2226,11 +2243,9 @@ const buildProductSettlementParams = () => ({
 const handleExportDaily = () => runListExport('daily', '日结单', api.exportDailyDetails, buildDailyExportParams())
 const handleExportSubsidy = () => runListExport('subsidy', '国补应收单', api.exportNationalSubsidyReceivables, buildSubsidyExportParams())
 const handleExportProductSettlement = () => runListExport('product-settlement', '产品端毛利', api.exportProductSettlementOrders, buildProductSettlementParams())
-const expenseViewParams = () => ({
-  ...(expenseView.value ? { reimbursementOnly: '1' } : { expenseOnly: '1' }),
-  ...(expenseView.value === 'application' ? { scope: 'my', status: 'draft,withdrawn,pending,rejected,cancelled' } : {}),
-  ...(expenseView.value === 'reimbursement-query' ? { status: '' } : {})
-})
+const expenseViewParams = () => expenseView.value
+  ? { scope: 'my', myPayments: '1', creator: '' }
+  : { expenseOnly: '1' }
 watch(expenseView, () => {
   expenseData.value = []
   expenseTotal.value = 0
@@ -2292,6 +2307,43 @@ const expenseForm = reactive({
 })
 
 const expenseAttributionOnly = ref(false)
+const personalExpense = computed(() => !!expenseView.value && !expenseAttributionOnly.value)
+const applicant = ref(''), submissionMonth = ref(''), otherClaimStores = ref([])
+const claimant = computed(() => expenseForm.applicantName || applicant.value)
+const legacyAttribution = ref(false)
+let optionsSequence = 0
+watch(() => [expenseForm.storeId, expenseDialogVisible.value], async ([storeId, opened]) => {
+  const seq = ++optionsSequence
+  otherClaimStores.value = []
+  if (!opened) return
+  try {
+    const { data } = await api.getExpenseFormOptions({ storeId })
+    if (seq !== optionsSequence) return
+    applicant.value = data.applicantName
+    submissionMonth.value = data.submissionMonth
+    if (storeId) otherClaimStores.value = data.lineAllocationStores
+  } catch { ElMessage.error('无法加载申请人或分摊门店，请重试') }
+})
+function changeExpensePayment() {
+  expenseForm.recipient = {}
+  expenseForm.expenseParty = ''
+}
+function resetLineStores() {
+  if (!personalExpense.value) return
+  for (const item of expenseForm.expenseItems) {
+    if (item.attribution) item.attribution.storeIds = [String(expenseForm.storeId)]
+  }
+}
+function changeExpenseDay(day) {
+  if (!personalExpense.value || !day) return
+  expenseForm.accountingMonth = day.slice(0,7)
+}
+watch(() => expenseForm.accountingMonth, (value, old) => {
+  if (!personalExpense.value || !expenseDialogVisible.value || !old || !value) return
+  for (const { attribution: a } of expenseForm.expenseItems) {
+    if (a && a.startMonth === old && a.endMonth === old) a.startMonth = a.endMonth = value
+  }
+}, { flush: 'sync' })
 const currentDistributorId = computed(() => stores.value.find(item => item.store_id === expenseForm.storeId)?.distributor_id || '')
 const currentDistributorName = computed(() => {
   const store = stores.value.find(item => item.store_id === expenseForm.storeId)
@@ -2970,6 +3022,7 @@ const handleEditExpense = (row) => {
   expenseForm.expenseItems = (() => { try { const items = JSON.parse(row.expense_items_json || '[]'); return items.length ? items : [{ expenseTypeId: row.expense_type_id || '', amount: Number(row.amount || 0), remark: '' }] } catch (_) { return [{ expenseTypeId: row.expense_type_id || '', amount: Number(row.amount || 0), remark: '' }] } })()
   expenseForm.storeId = row.store_id || ''
   expenseForm.amount = Number(row.amount || 0)
+  expenseForm.applicantName = row.applicant_name || row.create_user || ''
   expenseForm.expenseParty = row.expense_party || ''
   expenseForm.expenseDate = row.expense_date || new Date().toISOString().slice(0, 10)
   expenseForm.accountingMonth = row.accounting_month || expenseForm.expenseDate.slice(0, 7)
@@ -2994,6 +3047,8 @@ const handleEditExpense = (row) => {
   if (expenseForm.attributionType === 'REBATE') expenseForm.rebateSupplierId = attributionDetails[0]?.target_id || ''
   expenseForm.invoiceType = row.invoice_type_choice || ''
   expenseForm.invoiceNo = row.invoice_no || ''
+  legacyAttribution.value = expenseForm.attributionType !== 'STORE' || !!expenseForm.amortizationRange || !expenseForm.affectsStoreProfit ||
+    expenseForm.allocationStoreIds.some(id => String(id) !== String(expenseForm.storeId))
   expenseForm.remark = row.remark || ''
   expenseDialogVisible.value = true
 }
@@ -4125,9 +4180,8 @@ const handleCancelProfitDeduction = async row => {
   catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(e.response?.data?.message||e.message)}
 }
 const handleAddExpense = () => {
-  const reimbursement = Boolean(expenseView.value)
   resetForm()
-  if (reimbursement) expenseForm.paymentMethod = 'PERSONAL_ADVANCE'
+  if (personalExpense.value && stores.value.length === 1) expenseForm.storeId = stores.value[0].store_id
   expenseDialogVisible.value = true
 }
 
@@ -4212,7 +4266,7 @@ const buildExpensePayload = () => ({
   ...(expenseAttributionOnly.value ? { amount: expenseForm.amount,
     ...(expenseForm.expenseItems.length ? { lineAttributions: expenseForm.expenseItems.map(item => item.attribution || null) } : {})
   } : {}),
-  expenseParty: expenseForm.expenseParty,
+  expenseParty: expenseForm.paymentMethod === 'PERSONAL_ADVANCE' ? claimant.value : expenseForm.expenseParty,
   expenseDate: expenseForm.expenseDate,
   accountingMonth: expenseForm.accountingMonth,
   amortizationStartMonth: expenseForm.amortizationRange?.[0] || '',
@@ -4246,8 +4300,8 @@ const validateExpenseForm = () => {
     ElMessage.warning('请输入正确的金额')
     return false
   }
-  if (!String(expenseForm.expenseParty || '').trim()) {
-    ElMessage.warning('请填写费用发生方')
+  if (expenseForm.paymentMethod !== 'PERSONAL_ADVANCE' && !String(expenseForm.expenseParty || '').trim()) {
+    ElMessage.warning('请填写收款人名称')
     return false
   }
   if (!expenseForm.paymentMethod) {
@@ -4273,6 +4327,8 @@ const validateExpenseForm = () => {
 }
 
 const handleExpenseSubmit = async () => {
+  if (!expenseAttributionOnly.value && ['CORPORATE','CORPORATE_OTHER'].includes(expenseForm.paymentMethod) &&
+      !String(expenseForm.recipient.accountNumber || expenseForm.recipient.paymentText || '').trim()) return ElMessage.warning('请填写收款账号')
   if (!expenseAttributionOnly.value && !['专票', '普票', '无发票'].includes(expenseForm.invoiceType)) {
     ElMessage.warning('请选择发票类型')
     return
@@ -4354,14 +4410,15 @@ const restoreExpenseDraft = () => {
 const resetForm = () => {
   expenseAttributionOnly.value = false
   expenseForm.expenseId = ''
+  expenseForm.applicantName = ''
   expenseForm.status = ''
   expenseForm.expenseTypeId = ''
   expenseForm.expenseItems = [{ expenseTypeId: '', amount: 0, remark: '' }]
   expenseForm.storeId = ''
   expenseForm.amount = 0
   expenseForm.expenseParty = ''
-  expenseForm.expenseDate = new Date().toISOString().slice(0, 10)
-  expenseForm.accountingMonth = new Date().toISOString().slice(0, 7)
+  expenseForm.expenseDate = new Date(Date.now() + 8*3600000).toISOString().slice(0, 10)
+  expenseForm.accountingMonth = expenseForm.expenseDate.slice(0,7)
   expenseForm.amortizationRange = null
   expenseForm.affectsStoreProfit = true
   expenseForm.profitDeduction = {performanceMonth:'',method:'MANUAL',allocations:[]}
@@ -4714,4 +4771,17 @@ const restoreAccountTxnDraft = () => {
 .expense-item-row { display: grid; grid-template-columns: minmax(145px, 1fr) 150px 32px; }
 .expense-line-remark { grid-column: 1 / -1; }
 @media (max-width: 600px) { .expense-form-pair { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+.reimbursement {max-width:820px;margin:auto;font-size:14px}
+.claim-heading {display:flex;align-items:center;justify-content:space-between;font-size:16px;margin-bottom:20px}
+.claim-total {margin-right:32px;color:var(--el-color-primary)}
+.reimbursement :deep(.el-input__wrapper), .reimbursement :deep(.el-select__wrapper) {min-height:40px;box-sizing:border-box}
+.reimbursement :deep(.el-date-editor),.reimbursement :deep(.el-input-number){width:100%!important}
+.reimbursement .expense-item-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;background:var(--el-fill-color-lighter);padding:14px;border-radius:10px}
+.reimbursement small{color:var(--el-text-color-secondary)}
+</style>
+<style>
+.claim-window .el-dialog__footer{position:sticky;bottom:0;background:var(--el-bg-color);border-top:1px solid var(--el-border-color-lighter);padding:16px;text-align:center;z-index:3}
+.claim-window .el-dialog__header{max-width:820px;margin:auto;padding-top:14px}
+.claim-window .el-form-item__label{width:auto!important}
+.claim-window .el-input-number .el-input__inner{text-align:left}
 </style>

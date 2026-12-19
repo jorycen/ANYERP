@@ -527,6 +527,7 @@
             <el-table-column prop="inbound_no" label="入库单号" width="180" />
             <el-table-column prop="store_name" label="门店" width="120" />
             <el-table-column prop="source_no" label="来源单号" width="150" />
+            <el-table-column prop="express_no" label="快递单号" min-width="155" />
             <el-table-column prop="counterparty_name" label="往来单位" width="160" show-overflow-tooltip />
             <el-table-column prop="items_summary" label="商品摘要" min-width="200" show-overflow-tooltip />
             <el-table-column prop="total_quantity" label="总数量" width="100" />
@@ -1371,9 +1372,13 @@
           </el-select>
         </el-form-item>
         <el-form-item label="配送平台">
-          <el-select v-model="transferForm.freightPlatformId" clearable placeholder="请选择配送平台" style="width: 100%">
+          <el-select v-model="transferForm.freightPlatformId" @change="transferForm.expressNo = ''" clearable placeholder="请选择配送平台" style="width: 100%">
             <el-option v-for="platform in freightPlatforms" :key="platform.platform_id" :label="platform.platform_name" :value="platform.platform_id" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="快递单号" :required="needsExpressNo()">
+          <el-input v-model="transferForm.expressNo" maxlength="128" @keydown.enter.prevent
+            :placeholder="needsExpressNo() ? '输入或扫码录入快递单号' : '选填'" />
         </el-form-item>
         <el-form-item label="运费金额">
           <el-input-number v-model="transferForm.freightAmount" :min="0" :precision="2" :step="1" controls-position="right" style="width: 100%" />
@@ -1442,6 +1447,8 @@
       <div v-if="transferDetailRow">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="调拨单号">{{ transferDetailRow.transfer_no }}</el-descriptions-item>
+          <el-descriptions-item label="配送平台">{{ transferDetailRow.freight_platform_name || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="快递单号">{{ transferDetailRow.express_no || '—' }}</el-descriptions-item>
           <el-descriptions-item label="状态">
             <el-tag :type="getTransferStatusType(transferDetailRow.status)">{{ getTransferStatusText(transferDetailRow.status) }}</el-tag>
           </el-descriptions-item>
@@ -2380,12 +2387,14 @@ const transferForm = reactive({
   fromStoreId: '',
   fromStoreName: '',
   toStoreId: '',
+  expressNo: '',
   freightPlatformId: '',
   freightAmount: 0,
   remark: '',
   items: []
 })
 const freightPlatforms = ref([])
+const needsExpressNo = () => freightPlatforms.value.find(item => item.platform_id === transferForm.freightPlatformId)?.requiresExpressNo === true
 const transferAddForm = reactive({
   productId: '',
   snId: '',
@@ -4369,6 +4378,7 @@ const resetTransferForm = () => {
   transferForm.fromStoreId = ''
   transferForm.fromStoreName = ''
   transferForm.toStoreId = ''
+  transferForm.expressNo = ''
   transferForm.freightPlatformId = ''
   transferForm.freightAmount = 0
   transferForm.remark = ''
@@ -4396,6 +4406,7 @@ const restoreTransferDraft = () => {
 }
 
 const submitTransfer = async () => {
+  if (needsExpressNo() && !String(transferForm.expressNo || '').trim()) return ElMessage.warning('请填写快递单号')
   if (!transferForm.fromStoreId) {
     ElMessage.warning('请选择调出门店')
     return
@@ -4413,6 +4424,7 @@ const submitTransfer = async () => {
     const res = await api.transfer({
       fromStoreId: transferForm.fromStoreId,
       toStoreId: transferForm.toStoreId,
+      expressNo: transferForm.expressNo.trim(),
       deliveryPlatformId: transferForm.freightPlatformId,
       deliveryPlatformName: freightPlatforms.value.find(item => item.platform_id === transferForm.freightPlatformId)?.platform_name || '',
       freightAmount: Number(transferForm.freightAmount || 0),

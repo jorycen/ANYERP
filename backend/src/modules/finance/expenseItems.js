@@ -89,7 +89,7 @@ function normalizeLineAttribution(ctx, input) {
   return { startMonth, endMonth, storeIds: [...new Set(storeIds)].sort() };
 }
 
-async function prepareLineAttributions(ctx, items, expense, transaction) {
+async function prepareLineAttributions(ctx, items, expense, transaction, application = false) {
   const { Store } = require('../../models');
   const { Op } = require('sequelize');
   const allowed = (ctx.state.user.accessibleStoreIds || []).map(String);
@@ -100,6 +100,10 @@ async function prepareLineAttributions(ctx, items, expense, transaction) {
   const stores = await Store.findAll({ where: { store_id: { [Op.in]: ids }, status: 1, is_deleted: 0 }, transaction });
   const byId = new Map(stores.map(store => [String(store.store_id), store]));
   if (byId.size !== ids.length) ctx.throw(400, '归属门店不存在或已停用');
+  if (application && stores.some(store => String(store.store_id) !== String(expense.store_id) &&
+    (!expense.distributor_id || String(store.distributor_id) !== String(expense.distributor_id)))) {
+    ctx.throw(403, '只能分摊到同经销商的门店');
+  }
   for (const item of items) {
     if (!item.attribution) continue;
     const { storeIds, startMonth, endMonth } = item.attribution;

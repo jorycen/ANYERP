@@ -52,13 +52,10 @@ function productFilter(M, registry, kind, value) {
   }
   return literal('('+alternatives.join(' OR ')+')');
 }
-function amountFilter(models, registry, value) {
-  const amount = String(value ?? '').trim();
-  if (!amount) return null;
-  if (!/^-?\d{1,10}(\.\d{1,2})?$/.test(amount)) throw new Error('请输入有效金额，最多两位小数');
-
-  const sources = {
+function amountSources(registry) {
+  return {
     expense: { model: 'Expense', id: 'expense_id', field: 'amount' },
+    expense_attribution: { model: 'Expense', id: 'expense_id', field: 'amount' },
     payable_settlement: { model: 'Settlement', id: 'settlement_id', field: 'total_amount' },
     purchase_request: { ...registry.purchase_request, field: 'total_amount' },
     purchase: { ...registry.purchase_request, field: 'total_amount' },
@@ -74,6 +71,37 @@ function amountFilter(models, registry, value) {
     sale_resource_reward: { ...registry.sale_resource_reward, field: 'change_amount' },
     sale_share: { ...registry.sale_share, field: 'change_amount' }
   };
+}
+
+// Use the same original values for display and exact-amount filtering.
+async function attachAmounts(list, models, registry) {
+  const sources = amountSources(registry);
+  const groups = new Map();
+  for (const row of list) {
+    row.approval_amount = null;
+    const source = sources[row.business_type];
+    if (!source?.model || !row.business_id) continue;
+    const key = [source.model, source.id, source.field].join(':');
+    if (!groups.has(key)) groups.set(key, {source, rows:[]});
+    groups.get(key).rows.push(row);
+  }
+  await Promise.all([...groups.values()].map(async ({source,rows}) => {
+    const {model,id,field} = source;
+    const originals = await models[model].findAll({
+      attributes: [id,field], raw: true,
+      where: { [id]: [...new Set(rows.map(r => r.business_id))] }
+    });
+    const byId = new Map(originals.map(r => [String(r[id]), r[field]]));
+    for (const row of rows) row.approval_amount = byId.get(String(row.business_id)) ?? null;
+  }));
+}
+
+function amountFilter(models, registry, value) {
+  const amount = String(value ?? '').trim();
+  if (!amount) return null;
+  if (!/^-?\d{1,10}(\.\d{1,2})?$/.test(amount)) throw new Error('请输入有效金额，最多两位小数');
+
+  const sources = amountSources(registry);
   const generator = models.sequelize.getQueryInterface().queryGenerator;
   const quote = name => generator.quoteIdentifier(name);
   const exactAmount = `CAST(${models.sequelize.escape(amount)} AS DECIMAL(12,2))`;
@@ -89,4 +117,4 @@ function amountFilter(models, registry, value) {
   });
   return literal(`(${alternatives.join(' OR ')})`);
 }
-module.exports={dateRange,productFilter,amountFilter};
+module.exports={dateRange,productFilter,amountFilter,attachAmounts};

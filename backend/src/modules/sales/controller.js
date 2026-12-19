@@ -1041,7 +1041,7 @@ function isEducationSupplement(item) {
 }
 
 function isFreightSupplement(item) {
-  return /运费|提货费用/.test(exportSupplementItemName(item));
+  return require('../finance/freightService').isFreightSupplement(exportSupplementItemName(item));
 }
 
 function resolveExportManufacturerCode(item, manufacturerCodeById = new Map()) {
@@ -4014,7 +4014,7 @@ async function updateSupplements(ctx) {
     await assertNoPendingOrderAdjustment(ctx, order.order_id, transaction);
     const currentSupplements = await OrderSupplement.findAll({
       where: { order_id: order.order_id, is_deleted: 0 },
-      attributes: ['supplement_id'],
+      attributes: ['supplement_id','item_id','amount','content','proof_photo_url','freight_platform_id','freight_platform_name','express_no'],
       order: [['supplement_id', 'ASC']],
       transaction,
       raw: true
@@ -4027,6 +4027,7 @@ async function updateSupplements(ctx) {
       }
     }
 
+    await require('../finance/freightService').applySupplementShipping(normalized, supplements, currentSupplements, transaction);
     await OrderSupplement.update(
       { is_deleted: 1, update_time: new Date() },
       { where: { order_id: order.order_id, is_deleted: 0 }, transaction }
@@ -4066,6 +4067,9 @@ async function updateSupplements(ctx) {
         content: item.content,
         proofPhotoUrl: item.proof_photo_url,
         couponCode: item.coupon_code,
+        freightPlatformId: item.freight_platform_id,
+        freightPlatformName: item.freight_platform_name,
+        expressNo: item.express_no,
         couponOcrText: item.coupon_ocr_text
       })),
       grossProfit: snapshotToResponse(snapshot, order)

@@ -7,6 +7,7 @@
       <el-descriptions-item label="采购金额">¥{{ modelValue.purchaseAmount }}</el-descriptions-item>
       <el-descriptions-item label="货型">{{ modelValue.productType }}</el-descriptions-item>
       <el-descriptions-item label="采购运费">¥{{ modelValue.freightAmount }}</el-descriptions-item>
+      <el-descriptions-item label="快递单号">{{ modelValue.expressNo }}</el-descriptions-item>
       <el-descriptions-item label="配送平台">{{ modelValue.freightPlatformName }}</el-descriptions-item>
       <el-descriptions-item label="毛利计算方式" :span="2">按下方各商品的计价方式计算</el-descriptions-item>
     </el-descriptions>

@@ -526,6 +526,11 @@ async function submitExpenseLocked(ctx, transaction) {
         await require('./expenseAmortization').validateSavedSchedule(record, transaction);
         expenseApplication.attachments(JSON.parse(record.attachment_urls || '[]'));
         if (!record.recipient_snapshot_json) ctx.throw(400, '请先补齐费用收款信息');
+        if (['CORPORATE', 'CORPORATE_OTHER'].includes(record.payment_method)) {
+          expenseApplication.recipient(JSON.parse(record.recipient_snapshot_json), record.payment_method, record.applicant_name);
+        }
+        const lines = require('./expenseItems');
+        await lines.prepareLineAttributions(ctx, lines.read(record.expense_items_json || '[]'), record, transaction, true);
         if (record.payment_method === 'PROFIT_DEDUCTION') {
           const deduction = require('./expenseProfitDeduction');
           const store = await deduction.storeContext(record.store_id, user, transaction);
@@ -894,7 +899,7 @@ async function createExpense(ctx) {
   if (!allowed.includes('*') && !allowed.map(String).includes(String(targetStoreId))) ctx.throw(403, '无权操作该门店');
   const { normalizedItems, normalizedAmount } = require('./expenseItems').normalizeInput(ctx, { expenseItems, expenseTypeId, amount });
   const primaryExpenseTypeId = normalizedItems[0].expenseTypeId;
-  if (!String(expenseParty || '').trim()) ctx.throw(400, '请填写费用发生方');
+  if (paymentMethod !== 'PERSONAL_ADVANCE' && !String(expenseParty || '').trim()) ctx.throw(400, '请填写收款人名称');
   if (!Number.isSafeInteger(Math.round(normalizedAmount*100)) || normalizedAmount>9999999999.99)ctx.throw(400,'费用总额超出有效范围');
   if (amount !== undefined && amount !== null && amount !== '' && (!Number.isFinite(Number(amount)) || Math.abs(Number(amount) - normalizedAmount) > 0.000001)) ctx.throw(400, '费用总额必须等于各报销类型明细金额合计');
   if (!['CORPORATE', 'CORPORATE_OTHER', 'PERSONAL_ADVANCE', 'PROFIT_DEDUCTION'].includes(paymentMethod)) ctx.throw(400, '支付方式无效');
@@ -980,6 +985,9 @@ async function createExpense(ctx) {
     await assertPeriodOpen(store.distributor_id, resolvedAccountingMonth, transaction);
     await expenseApplication.validateTargets(attribution, resolvedAccountingMonth, transaction);
     if (paymentMethod === 'PROFIT_DEDUCTION') recipient = await require('./expenseProfitDeduction').normalize(ctx.request.body.profitDeduction, {amount: normalizedAmount,store,user,transaction,draft:isDraft});
+    if (paymentMethod === 'PERSONAL_ADVANCE' && !(existingRecord?.applicant_name || existingRecord?.create_user || user.name)) {
+      ctx.throw(400, '缺少申请人姓名，请核对员工信息');
+    }
     const expensePayload = {
       expense_id: currentExpenseId,
       expense_no: expenseNo,
@@ -990,7 +998,7 @@ async function createExpense(ctx) {
       expense_type_id: primaryExpenseTypeId,
       expense_type: normalizedItems.length > 1 ? '多类型费用' : normalizedItems[0].expenseType,
       expense_items_json: JSON.stringify(normalizedItems),
-      expense_party: String(expenseParty).trim(),
+      expense_party: paymentMethod === 'PERSONAL_ADVANCE' ? (existingRecord?.applicant_name || existingRecord?.create_user || user.name || '') : String(expenseParty).trim(),
       amount: normalizedAmount,
       payment_method: paymentMethod === 'CORPORATE_OTHER' ? 'CORPORATE' : paymentMethod,
       recipient_snapshot_json: JSON.stringify({ ...recipient, ...(recipient.mode === 'EMPLOYEE' && existingRecord ? { payeeName: existingRecord.applicant_name || existingRecord.create_user } : {}) }),
@@ -1022,7 +1030,7 @@ async function createExpense(ctx) {
       create_time: existingRecord?.create_time || new Date(),
       update_time: new Date()
     };
-    await require('./expenseItems').prepareLineAttributions(ctx, normalizedItems, expensePayload, transaction);
+    await require('./expenseItems').prepareLineAttributions(ctx, normalizedItems, expensePayload, transaction, true);
     expensePayload.expense_items_json = JSON.stringify(normalizedItems);
     if (existingRecord) await validateSavedSchedule(existingRecord, transaction);
     if (!isDraft) assertExpenseSubmissionMonths(ctx, expensePayload, paymentMethod === 'PROFIT_DEDUCTION' ? recipient.performanceMonth : undefined);
@@ -1185,7 +1193,11 @@ async function getExpenseList(ctx) {
   where.store_id = storeIds;
 
   if (expenseType) where[Op.and]=[...(where[Op.and]||[]),sequelize.literal(`(Expense.EXPENSE_TYPE=${sequelize.escape(String(expenseType))} OR EXISTS (SELECT 1 FROM JSON_TABLE(CASE WHEN JSON_VALID(Expense.EXPENSE_ITEMS_JSON) THEN Expense.EXPENSE_ITEMS_JSON ELSE '[]' END, '$[*]' COLUMNS (type_name VARCHAR(128) PATH '$.expenseType')) expense_types WHERE expense_types.type_name=${sequelize.escape(String(expenseType))}))`)];
-  if (ctx.query.reimbursementOnly === '1') where.payment_method = 'PERSONAL_ADVANCE';
+  const myPayments = scope === 'my' && ctx.query.myPayments === '1';
+  if (myPayments) {
+    where.source_type = 'expense';
+    where.payment_method = { [Op.in]: ['PERSONAL_ADVANCE', 'CORPORATE', 'CORPORATE_OTHER'] };
+  } else if (ctx.query.reimbursementOnly === '1') where.payment_method = 'PERSONAL_ADVANCE';
   else if (ctx.query.expenseOnly === '1') where.payment_method = { [Op.ne]: 'PERSONAL_ADVANCE' };
   if (scope === 'my') where.applicant_staff_id = user.staffId || user.id || -1;
   if (status) {
@@ -1214,7 +1226,7 @@ async function getExpenseList(ctx) {
       idColumn: 'Expense.expense_id'
     })
   };
-  if (ctx.query.reimbursementOnly === '1') {
+  if (myPayments || ctx.query.reimbursementOnly === '1') {
     // The list already applies the user's store and distributor scope.
     const owner = hasExpenseDraftManagementRole(user) ? 'TRUE' : `(
       BINARY COALESCE(CAST(Expense.applicant_staff_id AS CHAR), '') = ${sequelize.escape(String(user.staffId || user.id || ''))}
@@ -1249,10 +1261,10 @@ async function getExpenseList(ctx) {
     row.setDataValue('can_withdraw', row.status === 'pending_approval' && row.source_type === 'expense' && isApplicant);
     row.setDataValue('can_edit_withdrawn', row.status === 'withdrawn' && row.source_type === 'expense' && canManageExpenseDraft(user, row));
   });
-  if (ctx.query.reimbursementOnly === '1') {
+  if (myPayments || ctx.query.reimbursementOnly === '1') {
     const payables = expenseIds.length ? await require('../../models').Payable.findAll({
-      where: { source_id: { [Op.in]: expenseIds }, source_type: 'reimbursement', status: { [Op.ne]: 'cancelled' } },
-      attributes: ['payable_id', 'source_id', 'total_amount', 'settled_amount', 'paid_amount', 'offset_amount'],
+      where: { source_id: { [Op.in]: expenseIds }, source_type: myPayments ? { [Op.in]: ['expense', 'reimbursement'] } : 'reimbursement', status: { [Op.ne]: 'cancelled' } },
+      attributes: ['payable_id', 'source_id', 'source_type', 'total_amount', 'settled_amount', 'paid_amount', 'offset_amount'],
       raw: true
     }) : [];
     const byExpense = new Map();
@@ -1263,7 +1275,8 @@ async function getExpenseList(ctx) {
     }
     const { roundAmount, getPayableRemaining } = require('./settlementAllocation');
     for (const row of rows) {
-      const candidates = byExpense.get(row.expense_id) || [];
+      const sourceType = row.payment_method === 'PERSONAL_ADVANCE' ? 'reimbursement' : 'expense';
+      const candidates = (byExpense.get(row.expense_id) || []).filter(item => item.source_type === sourceType);
       const payable = row.payable_id
         ? candidates.find(item => item.payable_id === row.payable_id)
         : candidates.length === 1 ? candidates[0] : null;
@@ -1298,7 +1311,7 @@ async function exportExpenseList(ctx) {
   ctx.state.exportMode = true;
   await getExpenseList(ctx);
   const items = (ctx.body?.list || []).map(row => row.toJSON ? row.toJSON() : row);
-  const reimbursement = ctx.query.reimbursementOnly === '1';
+  const reimbursement = ctx.query.reimbursementOnly === '1' || (ctx.query.scope === 'my' && ctx.query.myPayments === '1');
   const typeHeader = reimbursement ? '报销类型' : '费用类型';
   const statusLabels = {
     draft: '草稿', pending: '待提交', pending_approval: '待审批', approved: '已审批',
@@ -1329,13 +1342,13 @@ async function exportExpenseList(ctx) {
       费用单号: item.expense_no || '',
       经销商: item.distributor_name || '',
       时间: item.create_time || '',
-      费用日期: item.expense_date || '',
+      费用发生时间: item.expense_date || '',
       经营归属月份: item.accounting_month || '',
       抵扣月份: item.profit_deduction?.performanceMonth || '',
       抵扣人员及分摊: item.profit_deduction?.allocationText || '',
       [typeHeader]: lines.map(line => `${line.expenseType}：${Number(line.amount).toFixed(2)}`).join('；'),
       ...(reimbursement ? { 报销事由: item.remark || lines.map(line => line.remark).filter(Boolean).join('；') } : {}),
-      费用发生方: item.expense_party || '',
+      收款人名称: item.expense_party || '',
       金额: Number(item.amount || 0),
       已结算金额: Number(item.settled_amount || 0),
       ...(reimbursement ? {
@@ -1367,8 +1380,8 @@ async function exportExpenseList(ctx) {
     ...taxFields(item)
   })));
   sendExcel(ctx, data, [
-    '费用单号', '经销商', '时间', '费用日期', '经营归属月份', '抵扣月份', '抵扣人员及分摊', typeHeader,
-    ...(reimbursement ? ['报销事由'] : []), '费用发生方', '金额', '已结算金额',
+    '费用单号', '经销商', '时间', '费用发生时间', '经营归属月份', '抵扣月份', '抵扣人员及分摊', typeHeader,
+    ...(reimbursement ? ['报销事由'] : []), '收款人名称', '金额', '已结算金额',
     ...(reimbursement ? ['待结算金额', '已结算待付金额', '已付款金额'] : []),
     '门店', '制单人', '发起人', '状态', '付款方式', '是否有发票', '发票类型', '备注'
   ], `费用报销管理_${new Date().toISOString().slice(0, 10)}.xlsx`, '费用报销管理', { sheets: [{ name: '报销类型明细', rows: detailRows }] });

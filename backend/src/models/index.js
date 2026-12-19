@@ -988,6 +988,7 @@ const FreightPlatform = sequelize.define('FreightPlatform', {
 
 // 运费记录（采购/调拨单头）
 const FreightRecord = sequelize.define('FreightRecord', {
+  express_no: { type: DataTypes.STRING(128), comment: '快递单号' },
   freight_id: { type: DataTypes.STRING(32), primaryKey: true },
   source_type: { type: DataTypes.STRING(32), allowNull: false },
   source_id: { type: DataTypes.STRING(32), allowNull: false },
@@ -1318,6 +1319,9 @@ const SalesReturnRedInvoice = sequelize.define('SalesReturnRedInvoice', {
 
 // 订单补录金额。金额方向在录入时保存快照，避免字典修改后历史毛利漂移。
 const OrderSupplement = sequelize.define('OrderSupplement', {
+  express_no: { type: DataTypes.STRING(128), comment: '快递单号' },
+  freight_platform_id: { type: DataTypes.STRING(32) },
+  freight_platform_name: { type: DataTypes.STRING(64) },
   supplement_id: { type: DataTypes.STRING(32), primaryKey: true },
   order_id: { type: DataTypes.STRING(32), allowNull: false },
   item_id: { type: DataTypes.STRING(64) },
@@ -1669,6 +1673,7 @@ const OutboundItem = sequelize.define('OutboundItem', {
 
 // 调拨单
 const Transfer = sequelize.define('Transfer', {
+  express_no: { type: DataTypes.STRING(128), comment: '快递单号' },
   applicant_staff_id: { type: DataTypes.BIGINT(20) },
   transfer_id: { type: DataTypes.STRING(32), primaryKey: true },
   transfer_no: { type: DataTypes.STRING(64), unique: true, allowNull: false },

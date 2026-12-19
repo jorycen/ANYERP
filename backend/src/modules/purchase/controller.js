@@ -1482,6 +1482,10 @@ async function createRequest(ctx) {
   const normalizedFreightPlatformId = freightPlatformId || freight_platform_id || '';
   const normalizedFreightPlatformName = freightPlatformName || freight_platform_name || '';
   const normalizedFreightAmount = toMoney(freightAmount === undefined ? freight_amount : freightAmount);
+  const shipping = await require('../finance/freightService').shipment({
+    platformId: normalizedFreightPlatformId, platformName: normalizedFreightPlatformName,
+    amount: normalizedFreightAmount, expressNo: expressNo ?? ctx.request.body.express_no, draft: isDraft
+  });
 
   // 经销商级账号不再有当前门店；门店必须由表单明确选择，或由门店分配明细提供。
   const targetStoreId = storeId || (isStoreScopedAccount(getUserRoles(user)) ? user.storeId : '');
@@ -1564,7 +1568,7 @@ async function createRequest(ctx) {
       goods_type_id: canonicalGoodsTypeId,
       product_type: canonicalProductType,
       invoice_type: normalizedInvoiceType,
-      express_no: String(expressNo || '').trim() || null,
+      ...shipping,
       payment_method: normalizedPaymentMethod,
       supplier_chat_screenshot_ids: screenshotIds.length ? JSON.stringify(screenshotIds) : null,
       supplier_chat_screenshot_urls: screenshotDisplayValues.length ? JSON.stringify(screenshotDisplayValues) : null,
@@ -1572,8 +1576,6 @@ async function createRequest(ctx) {
       total_amount: totalAmount,
       rebate_deduction: deduction,
       actual_total: actualTotal,
-      freight_platform_id: normalizedFreightPlatformId || null,
-      freight_platform_name: normalizedFreightPlatformName || null,
       freight_amount: normalizedFreightAmount,
       status: isDraft ? 'draft' : 'pending',
       apply_user: submitterName,
@@ -1631,8 +1633,9 @@ async function createRequest(ctx) {
       sourceType: 'purchase',
       sourceId: requestId,
       sourceNo: requestNo,
-      platformId: normalizedFreightPlatformId,
-      platformName: normalizedFreightPlatformName,
+      platformId: shipping.freight_platform_id,
+      platformName: shipping.freight_platform_name,
+      expressNo: shipping.express_no,
       amount: normalizedFreightAmount,
       storeId: finalStoreId,
       items,
@@ -1726,6 +1729,11 @@ async function submitRequestDraft(ctx) {
   if (request.status !== 'draft') ctx.throw(400, '只有草稿状态的采购申请可以提交');
   if (!canSubmitDraft(user, request)) ctx.throw(403, '只有草稿创建人、店长或管理员可以提交');
 
+  const shipping = await require('../finance/freightService').shipment({
+    platformId: request.freight_platform_id, platformName: request.freight_platform_name,
+    amount: request.freight_amount, expressNo: request.express_no
+  });
+  Object.assign(request, shipping);
   const usedDraftItems = (request.items || []).filter(item => Number(item.is_used_product) === 1 && !item.product_id);
   usedDraftItems.forEach(item => { item.product_id = '__USED_PRODUCT__'; });
   const goodsType = await validateDraftSubmission(request, ctx);
@@ -1768,6 +1776,7 @@ async function submitRequestDraft(ctx) {
     sourceType: 'purchase',
     sourceId: request.request_id,
     sourceNo: request.request_no,
+    expressNo: request.express_no,
     platformId: request.freight_platform_id,
     platformName: request.freight_platform_name,
     amount: request.freight_amount,
@@ -1872,6 +1881,10 @@ async function updateRequestDraft(ctx) {
   const normalizedFreightPlatformId = freightPlatformId || freight_platform_id || '';
   const normalizedFreightPlatformName = freightPlatformName || freight_platform_name || '';
   const normalizedFreightAmount = toMoney(freightAmount === undefined ? freight_amount : freightAmount);
+  const shipping = await require('../finance/freightService').shipment({
+    platformId: normalizedFreightPlatformId, platformName: normalizedFreightPlatformName,
+    amount: normalizedFreightAmount, expressNo: expressNo ?? ctx.request.body.express_no, draft: true
+  });
 
   await sequelize.transaction(async transaction => {
     const current = await PurchaseRequest.findByPk(requestId, { transaction, lock: transaction.LOCK.UPDATE });
@@ -1899,7 +1912,7 @@ async function updateRequestDraft(ctx) {
       gross_profit_use_standard_price: null,
       gross_profit_pricing_reason: null,
       invoice_type: normalizedInvoiceType,
-      express_no: String(expressNo || '').trim() || null,
+      ...shipping,
       payment_method: paymentMethod || 'COMPANY_CREDIT',
       goods_type_id: canonicalGoodsTypeId,
       product_type: canonicalProductType,
@@ -1907,8 +1920,6 @@ async function updateRequestDraft(ctx) {
       total_amount: totalAmount,
       rebate_deduction: deduction,
       actual_total: totalAmount - deduction,
-      freight_platform_id: normalizedFreightPlatformId || null,
-      freight_platform_name: normalizedFreightPlatformName || null,
       freight_amount: normalizedFreightAmount,
       update_time: new Date()
     }, { transaction });
@@ -1946,8 +1957,9 @@ async function updateRequestDraft(ctx) {
       sourceType: 'purchase',
       sourceId: requestId,
       sourceNo: request.request_no,
-      platformId: normalizedFreightPlatformId,
-      platformName: normalizedFreightPlatformName,
+      platformId: shipping.freight_platform_id,
+      platformName: shipping.freight_platform_name,
+      expressNo: shipping.express_no,
       amount: normalizedFreightAmount,
       storeId: targetStoreId,
       items,

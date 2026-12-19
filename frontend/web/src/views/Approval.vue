@@ -123,6 +123,9 @@
             <el-table-column prop="applicant_name" label="发起人" min-width="120">
               <template #default="{ row }">{{ row.applicant_name || '-' }}</template>
             </el-table-column>
+            <el-table-column label="金额" align="right" min-width="135">
+              <template #default="{ row }">{{ row.approval_amount == null || row.approval_amount === '' ? '—' : moneyText(row.approval_amount) }}</template>
+            </el-table-column>
             <el-table-column label="我的审批结果" width="130"><template #default="{ row }"><el-tag :type="statusType(row.my_review_status)">{{ taskStatusText(row.my_review_status) }}</el-tag></template></el-table-column>
             <el-table-column prop="my_review_node_name" label="审批节点" width="150" />
             <el-table-column prop="my_review_time" label="我的审批时间" width="180" />
@@ -930,8 +933,8 @@ const detailFieldLabels = {
   name: '商品名称', product_name: '商品名称', productName: '商品名称', product_code: '商品编码', productCode: '商品编码', pn_code: 'PN', pnCode: 'PN', sn_code: 'SN', snCode: 'SN',
   categoryId: '分类ID', manufacturerCode: '厂商编码', needSn: '需要SN', needImei: '需要IMEI', unit: '单位', config: '配置',
   barcodes: '条码', pns: 'PN明细', attributes: '商品属性', labelPhotoIds: '标签照片', labelPhotoUrls: '标签照片地址', isFocusProduct: '重点商品',
-  category_name: '商品分类', expense_type: '费用类型', expense_party: '费用发生方', payment_method: '付款方式',
-  freight_platform_name: '配送平台', freight_amount: '采购运费',
+  category_name: '商品分类', expense_type: '费用类型', expense_party: '收款人名称', payment_method: '付款方式',
+  express_no: '快递单号', freight_platform_name: '配送平台', freight_amount: '采购运费',
   invoice_type: '发票类型', product_type: '货型', reason: '申请原因', return_reason: '退单缘由', remark: '备注',
   amount: '金额', total_amount: '申请金额', actual_total: '实际金额', current_actual_total: '当前实际金额',
   refund_amount: '退款金额', change_amount: '套回金额', signed_amount: '调整金额', base_gross_profit: '调整前毛利', negative_profit_bearer_label: '负毛利承担',
@@ -960,7 +963,7 @@ const detailAllowedKeys = new Set([
   'create_time', 'submit_time', 'applicant_name', 'submitter_name', 'submit_user', 'apply_user', 'applicant_store_name', 'store_name',
   'supplier_name', 'employee_name', 'salesperson_name', 'name', 'product_name', 'productName', 'product_code', 'productCode', 'pn_code', 'pnCode', 'sn_code', 'snCode',
   'category_name', 'expense_type', 'expense_party', 'expense_date', 'accounting_month', 'affects_store_profit', 'payment_method', 'has_invoice', 'invoice_type', 'invoice_no', 'recipient_display', 'attribution_type', 'attribution_method', 'related_order_no', 'tax_status', 'tax_rate', 'product_type',
-  'freight_platform_name', 'freight_amount',
+  'freight_platform_name', 'express_no', 'freight_amount',
   'reason', 'return_reason', 'remark', 'amount', 'total_amount', 'actual_total', 'current_actual_total', 'paid_amount', 'unpaid_amount',
   'refund_amount', 'change_amount', 'signed_amount', 'base_gross_profit', 'gross_profit_amount', 'sales_gross_profit', 'sales_amount', 'sales_settlement_cost',
   'adjustment_type', 'review_comment', 'reviewer_name', 'review_time', 'attachment_url', 'source_no', 'payee_name', 'payment_status'

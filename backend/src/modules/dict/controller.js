@@ -889,7 +889,10 @@ async function getAllSupplementItems(ctx) {
     where: { is_active: 1 },
     order: [['sort_order', 'ASC']]
   });
-  ctx.body = { code: 0, data: rows };
+  const { isFreightSupplement } = require('../finance/freightService');
+  ctx.body = { code: 0, data: rows.map(row => ({
+    ...(row.toJSON ? row.toJSON() : row), isFreight: isFreightSupplement(row.name)
+  })) };
 }
 
 async function createSupplementItem(ctx) {

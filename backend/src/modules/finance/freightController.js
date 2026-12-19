@@ -33,7 +33,9 @@ async function getPlatforms(ctx) {
   const includeDisabled = String(ctx.query.includeDisabled || '') === '1';
   const where = includeDisabled ? {} : { status: 1 };
   const rows = await FreightPlatform.findAll({ where, order: [['sort_order', 'ASC'], ['platform_name', 'ASC']] });
-  ctx.body = { code: 0, data: rows };
+  ctx.body = { code: 0, data: rows.map(row => ({
+    ...(row.toJSON ? row.toJSON() : row), requiresExpressNo: require('./freightService').requiresExpressNo(row)
+  })) };
 }
 
 async function createPlatform(ctx) {
@@ -70,6 +72,7 @@ async function deletePlatform(ctx) {
 
 function filtersFromQuery(query) {
   return {
+    expressNo: String(query.expressNo || query.express_no || '').trim(),
     startDate: query.startDate || query.start_date,
     endDate: query.endDate || query.end_date,
     storeId: query.storeId || query.store_id,
@@ -100,13 +103,14 @@ async function exportRecords(ctx) {
   const rows = await getFreightExportRows({ filters: filtersFromQuery(ctx.query), user: currentUser(ctx) });
   const exportRows = [];
   rows.forEach(row => {
-    const json = row.toJSON();
+    const json = row.toJSON ? row.toJSON() : row;
     const items = Array.isArray(json.items) && json.items.length ? json.items : [{}];
     items.forEach(item => exportRows.push({
       运费记录号: json.freight_id,
-      来源类型: json.source_type === 'purchase' ? '采购申请' : '调拨申请',
+      来源类型: json.source_type === 'purchase' ? '采购申请' : json.source_type === 'supplement' ? '销售补录' : '调拨申请',
       来源单号: json.source_no,
       配送平台: json.platform_name || '',
+      快递单号: json.express_no || '',
       运费金额: json.amount,
       关联销售订单: Array.isArray(json.related_order_nos) ? json.related_order_nos.join('、') : '',
       商品ID: item.product_id || '',

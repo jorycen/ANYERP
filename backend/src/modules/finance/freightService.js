@@ -3,6 +3,7 @@ const {
   FreightPlatform,
   FreightRecord,
   FreightRecordItem,
+  OrderSupplement,
   Order,
   OrderItem,
   OrderGrossProfit,
@@ -63,10 +64,56 @@ function allocateAmount(totalAmount, items) {
   });
 }
 
+function requiresExpressNo(platform) {
+  return !!platform && platform.platform_id !== 'platform_other' && String(platform.platform_name).trim() !== '其他';
+}
+
+function isFreightSupplement(name) {
+  return /运费|提货费用/.test(String(name || ''));
+}
+
+async function shipment({ platformId, platformName, amount, expressNo, draft = false, transaction }) {
+  const platform = await resolvePlatform(platformId, platformName, transaction);
+  const number = String(expressNo ?? '').trim();
+  const reject = message => { throw Object.assign(new Error(message), { status: 400 }); };
+  if (!platform && (Number(amount) > 0 || number)) reject('请选择配送平台');
+  if (!draft && requiresExpressNo(platform) && !number) reject('请填写快递单号');
+  if (number.length > 128) reject('快递单号不能超过128个字符');
+  return {
+    freight_platform_id: platform?.platform_id || null,
+    freight_platform_name: platform?.platform_name || null,
+    express_no: number || null
+  };
+}
+
+async function applySupplementShipping(normalized, supplements, currentSupplements, transaction) {
+  const unchanged = new Map(currentSupplements.map(row => [String(row.supplement_id), row]));
+  for (const [index, row] of normalized.entries()) {
+    if (!isFreightSupplement(row.item_name)) continue;
+    const input = supplements[index];
+    const key = String(input.supplementId || input.supplement_id || '');
+    const previous = unchanged.get(key);
+    unchanged.delete(key);
+    const platformId = input.freightPlatformId || input.freight_platform_id || '';
+    const expressNo = String(input.expressNo ?? input.express_no ?? '').trim();
+    // Editing another supplement must not force a retrospective waybill or erase a saved one.
+    if (previous && previous.item_id === row.item_id && Number(previous.amount) === row.amount &&
+        (previous.content || '') === row.content && (previous.proof_photo_url || '') === row.proof_photo_url &&
+        ((!platformId && !expressNo) || (previous.freight_platform_id === platformId && previous.express_no === expressNo))) {
+      row.freight_platform_id = previous.freight_platform_id;
+      row.freight_platform_name = previous.freight_platform_name;
+      row.express_no = previous.express_no;
+    } else {
+      Object.assign(row, await shipment({ platformId, expressNo, amount: row.amount, transaction }));
+    }
+  }
+}
+
 async function syncFreightRecord({
   sourceType,
   sourceId,
   sourceNo,
+  expressNo,
   platformId,
   platformName,
   amount,
@@ -95,6 +142,7 @@ async function syncFreightRecord({
     source_type: sourceType,
     source_id: sourceId,
     source_no: sourceNo || '',
+    express_no: expressNo || null,
     platform_id: platform?.platform_id || null,
     platform_name: platform?.platform_name || String(platformName || '').trim() || null,
     amount: numericAmount,
@@ -145,8 +193,9 @@ async function setFreightRecordStatus(sourceType, sourceId, status, user, transa
   return record;
 }
 
-function buildFreightWhere({ startDate, endDate, storeId, platformId, sourceType } = {}) {
+function buildFreightWhere({ startDate, endDate, storeId, platformId, sourceType, expressNo } = {}) {
   const where = {};
+  if (expressNo) where.express_no = expressNo;
   if (sourceType) where.source_type = sourceType;
   if (platformId) where.platform_id = platformId;
   if (storeId) {
@@ -232,10 +281,35 @@ async function attachRelatedSalesOrders(rows) {
   return rows;
 }
 
+// Supplement charges remain on the sales order. Never create a second cost allocation.
+async function supplementRows(filters, user, offset, limit) {
+  const ids = (user?.accessibleStoreIds || []).map(String);
+  const orderWhere = { is_deleted: 0 };
+  if (!ids.includes('*')) orderWhere.store_id = { [Op.in]: ids };
+  if (filters.storeId) orderWhere[Op.and] = [{ store_id: filters.storeId }];
+  const where = { is_deleted: 0, freight_platform_id: filters.platformId || { [Op.ne]: null } };
+  if (filters.expressNo) where.express_no = filters.expressNo;
+  const dates = buildFreightWhere(filters).create_time;
+  if (dates) where.create_time = dates;
+  const query = {
+    where, include: [{ model: Order, required: true, where: orderWhere,
+      attributes: ['order_id','order_no','store_id'], include: [{model: Store, attributes:['name']}] }],
+    order: [['create_time','DESC'],['supplement_id','DESC']]
+  };
+  const result = limit === undefined ? { rows: await OrderSupplement.findAll(query) }
+    : await OrderSupplement.findAndCountAll({ ...query, offset, limit });
+  return { count: result.count, rows: result.rows.map(row => ({
+    freight_id: row.supplement_id, source_type:'supplement', source_no:row.Order.order_no,
+    platform_name:row.freight_platform_name, express_no:row.express_no, amount:row.amount,
+    related_order_nos:[row.Order.order_no], store_name:row.Order.Store?.name || row.Order.store_id,
+    status:'active', create_user:row.create_user, create_time:row.create_time
+  })) };
+}
+
 async function listFreightRecords({ filters = {}, user, page = 1, pageSize = 20 } = {}) {
   const where = buildFreightWhere(filters);
   const accessibleStoreIds = user?.accessibleStoreIds || [];
-  if (!accessibleStoreIds.includes('*') && accessibleStoreIds.length) {
+  if (!accessibleStoreIds.includes('*')) {
     const scope = { [Op.or]: accessibleStoreIds.flatMap(id => [
       { store_id: id }, { from_store_id: id }, { to_store_id: id }
     ]) };
@@ -243,6 +317,8 @@ async function listFreightRecords({ filters = {}, user, page = 1, pageSize = 20 
   }
   const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 200);
   const currentPage = Math.max(Number(page) || 1, 1);
+  const offset = (currentPage - 1) * limit;
+  if (filters.sourceType === 'supplement') return supplementRows(filters, user, offset, limit);
   const result = await FreightRecord.findAndCountAll({
     where,
     include: [{ model: FreightRecordItem, as: 'items', attributes: ['item_id', 'product_id', 'sn_id', 'sn_code', 'quantity', 'allocated_amount', 'unit_amount'] }],
@@ -252,29 +328,37 @@ async function listFreightRecords({ filters = {}, user, page = 1, pageSize = 20 
     distinct: true
   });
   await attachRelatedSalesOrders(result.rows);
+  if (filters.expressNo && !filters.sourceType) {
+    const sales = await supplementRows(filters, user, Math.max(0, offset - result.count), limit);
+    result.count += sales.count;
+    result.rows.push(...sales.rows.slice(0, limit - result.rows.length));
+  }
   return result;
 }
 
 async function getFreightExportRows({ filters = {}, user } = {}) {
   const where = buildFreightWhere(filters);
   const accessibleStoreIds = user?.accessibleStoreIds || [];
-  if (!accessibleStoreIds.includes('*') && accessibleStoreIds.length) {
+  if (!accessibleStoreIds.includes('*')) {
     where[Op.and] = [...(where[Op.and] || []), {
       [Op.or]: accessibleStoreIds.flatMap(id => [
         { store_id: id }, { from_store_id: id }, { to_store_id: id }
       ])
     }];
   }
+  if (filters.sourceType === 'supplement') return (await supplementRows(filters, user)).rows;
   const rows = await FreightRecord.findAll({
     where,
     include: [{ model: FreightRecordItem, as: 'items', attributes: ['product_id', 'sn_code', 'quantity', 'allocated_amount', 'unit_amount'] }],
     order: [['create_time', 'DESC'], ['freight_id', 'DESC']]
   });
   await attachRelatedSalesOrders(rows);
+  if (filters.expressNo && !filters.sourceType) rows.push(...(await supplementRows(filters, user)).rows);
   return rows;
 }
 
 module.exports = {
+  requiresExpressNo, shipment, isFreightSupplement, applySupplementShipping,
   toMoney,
   syncFreightRecord,
   setFreightRecordStatus,

@@ -8,13 +8,18 @@
             <el-date-picker v-model="filters.dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" />
             <el-select v-model="filters.storeId" clearable filterable placeholder="全部门店" style="width: 180px"><el-option v-for="store in stores" :key="store.store_id" :label="store.name" :value="store.store_id" /></el-select>
             <el-select v-model="filters.platformId" clearable placeholder="全部平台" style="width: 160px"><el-option v-for="platform in platforms" :key="platform.platform_id" :label="platform.platform_name" :value="platform.platform_id" /></el-select>
-            <el-button type="primary" @click="loadRecords">查询</el-button>
+            <el-select v-model="filters.sourceType" clearable :placeholder="filters.expressNo ? '全部来源' : '采购与调拨'" style="width:150px">
+              <el-option value="purchase" label="采购申请" /><el-option value="transfer" label="调拨申请" /><el-option value="supplement" label="销售补录" />
+            </el-select>
+            <el-input v-model.trim="filters.expressNo" maxlength="128" clearable placeholder="完整快递单号，可扫码" style="width:230px" @keyup.enter="searchRecords" />
+            <el-button type="primary" @click="searchRecords">查询</el-button>
             <el-button @click="resetFilters">重置</el-button>
             <el-button type="success" @click="exportRecords">导出全部记录</el-button>
           </div>
           <el-table :data="records" v-loading="loading" border>
             <el-table-column prop="source_no" label="来源单号" min-width="170" />
-            <el-table-column label="来源类型" width="110"><template #default="{ row }">{{ row.source_type === 'purchase' ? '采购申请' : '调拨申请' }}</template></el-table-column>
+            <el-table-column label="来源类型" width="110"><template #default="{ row }">{{ row.source_type === 'purchase' ? '采购申请' : row.source_type === 'supplement' ? '销售补录' : '调拨申请' }}</template></el-table-column>
+            <el-table-column prop="express_no" label="快递单号" min-width="165" />
             <el-table-column prop="platform_name" label="配送平台" width="120" />
             <el-table-column prop="amount" label="运费金额" width="120"><template #default="{ row }">¥{{ money(row.amount) }}</template></el-table-column>
             <el-table-column label="关联销售订单" min-width="190"><template #default="{ row }">{{ (row.related_order_nos || []).join('、') || '-' }}</template></el-table-column>
@@ -57,12 +62,12 @@ const pageSize = ref(20)
 const stores = ref([])
 const platforms = ref([])
 const platformsAll = ref([])
-const filters = reactive({ dates: [], storeId: '', platformId: '' })
+const filters = reactive({ sourceType:'', expressNo:'', dates: [], storeId: '', platformId: '' })
 const dialogVisible = ref(false)
 const platformForm = reactive({ id: '', name: '', sortOrder: 0, status: true })
 
 const money = value => Number(value || 0).toFixed(2)
-const queryParams = () => ({ startDate: filters.dates?.[0], endDate: filters.dates?.[1], storeId: filters.storeId || undefined, platformId: filters.platformId || undefined, page: page.value, pageSize: pageSize.value })
+const queryParams = () => ({ expressNo:filters.expressNo, sourceType:filters.sourceType, startDate: filters.dates?.[0], endDate: filters.dates?.[1], storeId: filters.storeId || undefined, platformId: filters.platformId || undefined, page: page.value, pageSize: pageSize.value })
 
 async function loadRecords () {
   loading.value = true
@@ -72,7 +77,8 @@ async function loadPlatforms () {
   const [active, all, storeRes] = await Promise.all([api.getFreightPlatforms(), api.getFreightPlatforms({ includeDisabled: 1 }), api.getStoreList({ page: 1, pageSize: 500 })])
   platforms.value = active.data || []; platformsAll.value = all.data || []; stores.value = storeRes.data?.list || []
 }
-function resetFilters () { filters.dates = []; filters.storeId = ''; filters.platformId = ''; page.value = 1; loadRecords() }
+function searchRecords () { page.value = 1; loadRecords() }
+function resetFilters () { filters.expressNo = ''; filters.sourceType = ''; filters.dates = []; filters.storeId = ''; filters.platformId = ''; page.value = 1; loadRecords() }
 function openPlatform (row = null) { Object.assign(platformForm, { id: row?.platform_id || '', name: row?.platform_name || '', sortOrder: row?.sort_order || 0, status: row ? !!row.status : true }); dialogVisible.value = true }
 async function savePlatform () { if (!platformForm.name.trim()) return ElMessage.warning('请输入平台名称'); const data = { platformName: platformForm.name.trim(), sortOrder: platformForm.sortOrder, status: platformForm.status ? 1 : 0 }; platformForm.id ? await api.updateFreightPlatform(platformForm.id, data) : await api.createFreightPlatform(data); ElMessage.success('保存成功'); dialogVisible.value = false; await loadPlatforms(); await loadRecords() }
 async function disablePlatform (row) { await ElMessageBox.confirm(`确定停用“${row.platform_name}”？`, '提示', { type: 'warning' }); await api.deleteFreightPlatform(row.platform_id); ElMessage.success('已停用'); await loadPlatforms() }

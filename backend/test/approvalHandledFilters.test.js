@@ -21,3 +21,25 @@ test('product lookup correlates business identity and searches only named JSON f
  assert.equal(productFilter(M,registry,'sn',''),null);
  assert.throws(()=>productFilter(M,registry,'sn','x'.repeat(129)));
 });
+
+test('我的审批金额按原单批量读取，区分零、负数和无金额业务', async () => {
+  const { attachAmounts } = require('../src/modules/approval/handledFilters');
+  const rows = [
+    { business_type:'expense', business_id:'e1' },
+    { business_type:'purchase_expense', business_id:'e2' },
+    { business_type:'expense', business_id:'missing' },
+    { business_type:'profit_adjustment', business_id:'p' },
+    { business_type:'unknown', business_id:'u' }
+  ];
+  let calls=0;
+  await attachAmounts(rows, {
+    Expense:{findAll:async q=>{
+      calls++;
+      assert.deepEqual(q.where.expense_id,['e1','e2','missing']);
+      return [{expense_id:'e1',amount:'12.30'},{expense_id:'e2',amount:0}];
+    }},
+    Adjustment:{findAll:async()=>[{id:'p',signed_amount:'-10.50'}]}
+  }, {purchase_expense:{model:'Expense',id:'expense_id'},profit_adjustment:{model:'Adjustment',id:'id'}});
+  assert.equal(calls,1);
+  assert.deepEqual(rows.map(r=>r.approval_amount),['12.30',0,null,'-10.50',null]);
+});

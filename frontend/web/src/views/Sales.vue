@@ -494,6 +494,8 @@
                 </el-tag>
               </template>
             </el-table-column>
+            <el-table-column prop="freight_platform_name" label="配送平台" width="110" />
+            <el-table-column prop="express_no" label="快递单号" min-width="165" />
             <el-table-column prop="content" label="补录内容" min-width="220" show-overflow-tooltip>
               <template #default="{ row }">{{ row.content || '-' }}</template>
             </el-table-column>

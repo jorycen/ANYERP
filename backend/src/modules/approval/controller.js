@@ -255,10 +255,15 @@ async function listTasks(ctx) {
   const expenseIds = tasks.filter(task => ['expense', 'purchase_expense', 'expense_attribution'].includes(task.Instance?.business_type)).map(task => String(task.Instance.business_id || '')).filter(Boolean);
   const expenses = expenseIds.length ? await Expense.findAll({
     where: { expense_id: expenseIds, is_deleted: 0 },
-    attributes: ['expense_id', 'expense_no', 'expense_type', 'expense_party', 'amount', 'accounting_month', 'affects_store_profit', 'payment_method', 'has_invoice', 'invoice_type', 'invoice_no', 'expense_date', 'attribution_type', 'attribution_method', 'attribution_details_json', 'attachment_urls', 'recipient_snapshot_json', 'applicant_staff_id', 'applicant_name', 'operator_name', 'submit_user', 'source_type', 'source_no', 'related_order_no', 'remark', 'create_time'],
+    attributes: ['expense_id', 'expense_no', 'expense_type', 'expense_items_json', 'expense_party', 'amount', 'accounting_month', 'affects_store_profit', 'payment_method', 'has_invoice', 'invoice_type', 'invoice_no', 'expense_date', 'attribution_type', 'attribution_method', 'attribution_details_json', 'attachment_urls', 'recipient_snapshot_json', 'applicant_staff_id', 'applicant_name', 'operator_name', 'submit_user', 'source_type', 'source_no', 'related_order_no', 'remark', 'create_time'],
     include: [{ model: Store, attributes: ['store_id', 'name'], required: false }]
   }) : [];
-  const expenseMap = new Map(expenses.map(row => [String(row.expense_id), row.toJSON()]));
+  const expenseMap = new Map(expenses.map(row => {
+    const data = row.toJSON();
+    data.expense_items = require('../finance/expenseItems').display(data);
+    delete data.expense_items_json;
+    return [String(row.expense_id), data];
+  }));
   const evidenceTasks = tasks.filter(task => task.Instance?.business_type === 'monthly_indicator_evidence');
   const applicantIds = [...new Set(evidenceTasks.map(task => task.Instance.applicant_staff_id).filter(Boolean))];
   const applicants = applicantIds.length ? await Staff.findAll({ where: { staff_id: applicantIds }, attributes: ['staff_id', 'name'] }) : [];
@@ -455,6 +460,7 @@ async function listInstances(ctx) {
     }
     return data;
   });
+  if (scope === 'handled') await handledFilters.attachAmounts(list, require('../../models'), require('./businessRuntime').registry);
   ctx.body = paginated
     ? { list, total: result.count, page, pageSize, totalPages: Math.ceil(result.count / pageSize), ...(['handled', 'mine'].includes(scope) ? { businessTypes } : {}), ...(scope === 'handled' ? { applicantOptions } : {}) }
     : list;

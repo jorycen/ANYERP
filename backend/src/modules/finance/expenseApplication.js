@@ -29,6 +29,19 @@ function attachments(values, draft = false) {
     return { url, name: String(name).split('/').pop(), size: typeof value === 'object' ? Number(value.size || 0) : 0 };
   });
 }
+function applicationOptions(user, query, stores, suppliers) {
+  const allowed = (user.accessibleStoreIds || []).map(String);
+  const visible = stores.filter(s => allowed.includes('*') || allowed.includes(String(s.store_id)));
+  const source = visible.find(s => String(s.store_id) === String(query.storeId));
+  const keyword = String(query.supplierKeyword || '').trim().toLowerCase();
+  return {
+    applicantName: user.name || '',
+    submissionMonth: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7),
+    lineAllocationStores: query.storeId ? visible.filter(s => source?.distributor_id &&
+      s.store_id !== source.store_id && s.distributor_id === source.distributor_id) : visible,
+    suppliers: suppliers.filter(s => String(s.name).toLowerCase().includes(keyword))
+  };
+}
 async function options(ctx) {
   const [stores, suppliers, accounts, distributors] = await Promise.all([
     M.Store.findAll({ where: { status: 1, is_deleted: 0 }, attributes: ['store_id', 'name', 'distributor_id'], order: [['name', 'ASC']], raw: true }),
@@ -38,8 +51,10 @@ async function options(ctx) {
   ]);
   const names = new Map(distributors.map(row => [row.distributor_id, row.name]));
   const allocationStores = stores.map(row => ({ ...row, distributor_name: names.get(row.distributor_id) || row.distributor_id }));
-  const accessible = (ctx.state.user.accessibleStoreIds || []).map(String);
-  ctx.body = { allocationStores, lineAllocationStores: allocationStores.filter(row => accessible.includes('*') || accessible.includes(String(row.store_id))), suppliers: suppliers.map(row => ({ ...row, accounts: accounts.filter(account => account.supplier_id === row.supplier_id) })) };
+  const result = applicationOptions(ctx.state.user, ctx.query || {}, allocationStores, suppliers);
+  ctx.body = { ...result, allocationStores, suppliers: result.suppliers.map(row => ({
+    ...row, accounts: accounts.filter(account => account.supplier_id === row.supplier_id && String(account.account_number || '').trim())
+  })) };
 }
 async function validateTargets(attribution, month, transaction) {
   if (attribution.type !== 'STORE') return;
@@ -53,4 +68,4 @@ async function validateTargets(attribution, month, transaction) {
     await require('./expenseAccountingController').assertPeriodOpen(id, month, transaction);
   }
 }
-module.exports = { recipient, attachments, options, validateTargets };
+module.exports = { applicationOptions, recipient, attachments, options, validateTargets };

@@ -3195,9 +3195,14 @@ async function getInboundList(ctx) {
     await attachPurchaseInitiatorNames(rows);
     const sourceNos = rows.map(row => row.source_no).filter(Boolean);
     if (sourceNos.length) {
-      const requests = await PurchaseRequest.findAll({ where: { request_no: { [Op.in]: sourceNos } }, attributes: ['request_no'], include: [{ model: Supplier, attributes: ['name'] }] });
-      const supplierMap = new Map(requests.map(request => [request.request_no, request.Supplier?.name || '']));
-      rows.forEach(row => { row.dataValues.supplier_name = supplierMap.get(row.source_no) || ''; });
+      const requests = await PurchaseRequest.findAll({ where: { request_no: { [Op.in]: sourceNos } }, attributes: ['request_no','express_no','freight_platform_name'], include: [{ model: Supplier, attributes: ['name'] }] });
+      const byNumber = new Map(requests.map(request => [request.request_no, request]));
+      rows.forEach(row => {
+        const request = byNumber.get(row.source_no);
+        row.dataValues.supplier_name = request?.Supplier?.name || '';
+        row.dataValues.express_no = request?.express_no || null;
+        row.dataValues.freight_platform_name = request?.freight_platform_name || null;
+      });
     }
 
     const allProductIds = [];
@@ -4709,6 +4714,10 @@ async function transfer(ctx) {
     const normalizedFreightAmount = Number.isFinite(Number(rawFreightAmount))
       ? Math.max(0, Number(Number(rawFreightAmount).toFixed(2)))
       : 0;
+    const shipping = await require('../finance/freightService').shipment({
+      platformId: normalizedFreightPlatformId, platformName: normalizedFreightPlatformName, amount: normalizedFreightAmount,
+      expressNo: ctx.request.body.expressNo ?? ctx.request.body.express_no, transaction: t
+    });
     const rawItems = Array.isArray(ctx.request.body.items) ? ctx.request.body.items : [];
     const items = rawItems.map(normalizeTransferItem);
 
@@ -4794,8 +4803,7 @@ async function transfer(ctx) {
       transfer_no: transferNo,
       from_store_id: fromStoreId,
       to_store_id: toStoreId,
-      freight_platform_id: normalizedFreightPlatformId || null,
-      freight_platform_name: normalizedFreightPlatformName || null,
+      ...shipping,
       freight_amount: normalizedFreightAmount,
       total_quantity: totalQuantity,
       outbound_quantity: 0,
@@ -4846,8 +4854,9 @@ async function transfer(ctx) {
       sourceType: 'transfer',
       sourceId: transferId,
       sourceNo: transferNo,
-      platformId: normalizedFreightPlatformId,
-      platformName: normalizedFreightPlatformName,
+      platformId: shipping.freight_platform_id,
+      platformName: shipping.freight_platform_name,
+      expressNo: shipping.express_no,
       amount: normalizedFreightAmount,
       fromStoreId,
       toStoreId,

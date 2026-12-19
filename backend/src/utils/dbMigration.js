@@ -3919,6 +3919,11 @@ async function runMigrations() {
         KEY idx_freight_source (SOURCE_TYPE, SOURCE_ID)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='采购及调拨运费记录'
     `);
+    for (const table of ['T_TRANSFER', 'T_ORDER_SUPPLEMENT', 'T_FREIGHT_RECORD']) {
+      await checkAndAddColumn(table, 'EXPRESS_NO', 'VARCHAR(128) COMMENT "快递单号"');
+    }
+    await checkAndAddColumn('T_ORDER_SUPPLEMENT', 'FREIGHT_PLATFORM_ID', 'VARCHAR(32)');
+    await checkAndAddColumn('T_ORDER_SUPPLEMENT', 'FREIGHT_PLATFORM_NAME', 'VARCHAR(64)');
     await checkAndCreateTable('T_FREIGHT_RECORD_ITEM', `
       CREATE TABLE T_FREIGHT_RECORD_ITEM (
         ITEM_ID BIGINT(20) NOT NULL AUTO_INCREMENT,
@@ -3940,6 +3945,11 @@ async function runMigrations() {
       INSERT INTO T_FREIGHT_PLATFORM (PLATFORM_ID, PLATFORM_NAME, SORT_ORDER, STATUS)
       VALUES ('platform_shansong', '闪送', 1, 1), ('platform_sf', '顺丰', 2, 1), ('platform_other', '其他', 3, 1)
       ON DUPLICATE KEY UPDATE STATUS = VALUES(STATUS), SORT_ORDER = VALUES(SORT_ORDER)
+    `);
+    await sequelize.query(`
+      INSERT INTO T_FREIGHT_PLATFORM (PLATFORM_ID, PLATFORM_NAME, SORT_ORDER, STATUS)
+      SELECT 'platform_jd', '京东', 3, 1 FROM DUAL
+      WHERE NOT EXISTS (SELECT 1 FROM T_FREIGHT_PLATFORM WHERE PLATFORM_NAME = '京东' OR PLATFORM_ID = 'platform_jd')
     `);
     await sequelize.query(`
       UPDATE T_ORDER_GROSS_PROFIT

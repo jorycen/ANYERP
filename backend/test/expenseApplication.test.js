@@ -228,3 +228,43 @@ test('最终审批付款使用本单冻结账户，不使用当前供应商账�
   assert.equal(JSON.parse(settlement.supplier_account_snapshot).accountNumber, manualText);
   assert.equal(settlement.payee_name, '费用单位');
 });
+
+test('本人报销查询同时覆盖公司及员工，不混入采购和其他人员', async t => {
+  const request = ctx();
+  request.query = { scope: 'my', myPayments: '1' };
+  t.mock.method(M.Store, 'findAll', async () => [{store_id:'S1'}]);
+  let where;
+  t.mock.method(M.Expense, 'findAndCountAll', async args => { where=args.where; return { rows:[], count:0 }; });
+  await C.getExpenseList(request);
+  assert.equal(where.applicant_staff_id, 1);
+  assert.equal(where.source_type, 'expense');
+  assert.deepEqual(where.payment_method[require('sequelize').Op.in], ['PERSONAL_ADVANCE','CORPORATE','CORPORATE_OTHER']);
+});
+
+test('报销选项按名称查询合作伙伴，其他门店取同经销商和权限交集', () => {
+  const stores = ['D1','D1','D2','D1'].map((distributor_id,i)=>({distributor_id,store_id:'S'+i}));
+  const data = A.applicationOptions({name:'员工', accessibleStoreIds:['S0','S1','S2']},
+    {storeId:'S0',supplierKeyword:' 办公 '}, stores, [{name:'办公用品'},{name:'物流'}]);
+  assert.deepEqual(data.lineAllocationStores, [stores[1]]);
+  assert.deepEqual(data.suppliers,[{name:'办公用品'}]);
+  assert.equal(data.applicantName, '员工');
+});
+
+test('申请明细拒绝跨经销商，员工收款名称取申请人', async t => {
+  const f = fixtures(t);
+  const request = ctx({storeId:'S1', paymentMethod:'PERSONAL_ADVANCE', expenseParty:'其他人',
+    expenseDate:'2026-12-18', invoiceType:'无发票', attachmentUrls:[file], attributionType:'STORE',
+    expenseItems:[{expenseTypeId:'TYPE', amount:100, attribution:{storeIds:['S2'],startMonth:'2026-12',endMonth:'2027-01'}}]});
+  t.mock.method(Date,'now',()=>Date.parse('2026-12-18T00:00:00+08:00'));
+  request.state.user.accessibleStoreIds=['S1','S2'];
+  await assert.rejects(C.createExpense(request),/同经销商/);
+  t.mock.method(M.sequelize, 'query', async (sql, options) => {
+    assert.match(sql, /SELECT MONTH_KEY FROM T_FINANCIAL_PROFIT_PERIOD/);
+    assert.deepEqual(options.replacements.months, ['2026-12','2027-01']);
+    return [];
+  });
+  request.request.body.expenseItems[0].attribution.storeIds=['S1'];
+  await C.createExpense(request);
+  assert.equal(f.created[0].expense_party, '申请员工');
+  assert.equal(JSON.parse(f.created[0].expense_items_json)[0].attribution.endMonth,'2027-01');
+});

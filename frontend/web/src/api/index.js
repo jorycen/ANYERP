@@ -605,7 +605,7 @@ export default {
   createDirectSettlementPayment: (data) => api.post('/finance/settlement-payment/direct', data),
   getSettlementPaymentBatches: (params) => api.get('/finance/settlement-payment/batches', { params }),
   getPaidSettlementPaymentDetails: (params) => api.get('/finance/settlement-payment/paid-details', { params }),
-  getExpenseFormOptions: () => api.get('/finance/expense/form-options'),
+  getExpenseFormOptions: params => api.get('/finance/expense/form-options', { params }),
   exportSettlementPaymentBatches: (params) => exportPaymentWorkbook('/finance/settlement-payment/batches/export', params, '付款批次.xlsx'),
   exportPaidSettlementPaymentDetails: (params) => exportPaymentWorkbook('/finance/settlement-payment/paid-details/export', params, '已付款明细.xlsx'),
   getSettlementPaymentBatchDetail: (id) => api.get(`/finance/settlement-payment/batch/${id}`),
