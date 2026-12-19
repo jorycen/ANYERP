@@ -304,7 +304,9 @@ test('Koa public catalog, customer isolation, staff roles and admin scope', asyn
   assert.equal(p.list[0].skus, undefined);
   await assert.rejects(http('/shop/orders'), { status: 401 });
   await assert.rejects(http('/shop/orders', { roles: ['staff'] }), { status: 403 });
-  await assert.rejects(http('/shop/orders', { roles: ['admin'], accessibleStoreIds: [] }), { status: 403 });
+  const onlineOnly = { roles: ['admin'], accessibleStoreIds: [] };
+  assert.equal((await http('/shop/orders', onlineOnly)).total, 3);
+  await assert.rejects(http('/shop/qr', onlineOnly), { status: 403 });
   const admin = await http('/shop/orders', boss);
   assert.equal(admin.total, 3);
   const own = await http('/shop/orders', S.sign(buyer));
@@ -716,16 +718,29 @@ test('web menus preserve custom sorting, disabled status and revocations on star
   await assert.rejects(http('/shop/orders', admin), { status: 403 });
   const menus = rows.map(r => ({path:r.PATH}));
   const scoped = await visibleMenus(menus, { roles: ['operator'], accessibleStoreIds: ['unknown'] });
-  assert.deepEqual(scoped.map(m => m.path), [null, '/reports/care-credit']);
+  assert.deepEqual(scoped.map(m => m.path), [null, '/shop', '/reports/care-credit']);
 });
 
-test('independent shop and referral authorizations require full store access and expire immediately', async () => {
+test('shop grants work independently of offline scope, referrals still require all stores and grants expire immediately', async () => {
   const shop = { staffId: '30', roles: ['operator'], accessibleStoreIds: ['*'] };
   const referral = { staffId: '40', roles: ['referrer'], accessibleStoreIds: ['*'] };
   await assert.rejects(http('/shop/orders', shop), { status: 403 });
   await sequelize.query("INSERT INTO T_ROLE_MENU SELECT '3', MENU_ID FROM T_MENU WHERE PATH='/shop'");
   await sequelize.query("INSERT INTO T_ROLE_MENU SELECT '4', MENU_ID FROM T_MENU WHERE PATH='/customer-ops/referrals'");
-  await assert.rejects(http('/shop/orders', { ...shop, accessibleStoreIds: ['unknown'] }), { status: 403 });
+  const scoped = { ...shop, roles: ['manager', 'operator', 'referrer'], accessibleStoreIds: ['s'] };
+  await db.Store.create({ store_id: 'other', name: '另一家门店', distributor_id: 'd', ...active });
+  await http('/shop/orders', scoped);
+  await http('/shop/overview', scoped);
+  await http('/shop/goods', scoped);
+  await assert.rejects(http('/shop/referrals', scoped), { status: 403 });
+  await assert.rejects(http('/shop/referral-rules', scoped, {}), { status: 403 });
+  const settings = await http('/shop/config', scoped);
+  assert.equal('rate' in settings, false);
+  const previous = await http('/shop/referral-rules', referral);
+  const { options, ...payload } = settings;
+  await http('/shop/config', scoped, { ...payload, rate: previous.rate + 1 });
+  assert.equal((await http('/shop/referral-rules', referral)).rate, previous.rate);
+  assert.deepEqual(scoped.accessibleStoreIds, ['s']);
   await assert.rejects(http('/shop/referrals', shop), { status: 403 });
   await assert.rejects(http('/shop/referral-rules', shop, {}), { status: 403 });
   await assert.rejects(http('/shop/config', referral), { status: 403 });

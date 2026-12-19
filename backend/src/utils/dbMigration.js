@@ -297,6 +297,20 @@ async function ensureDepositProductSchema() {
   await sequelize.query('SELECT RESERVED_PRODUCT FROM T_DEPOSIT_ORDER LIMIT 0');
 }
 
+// Existing installations run the startup compatibility path, not the full seed.
+async function ensureWaybillSchema() {
+  for (const table of ['T_TRANSFER', 'T_ORDER_SUPPLEMENT', 'T_FREIGHT_RECORD']) {
+    await checkAndAddColumn(table, 'EXPRESS_NO', 'VARCHAR(128) NULL COMMENT "快递单号"');
+  }
+  await checkAndAddColumn('T_ORDER_SUPPLEMENT', 'FREIGHT_PLATFORM_ID', 'VARCHAR(32) NULL');
+  await checkAndAddColumn('T_ORDER_SUPPLEMENT', 'FREIGHT_PLATFORM_NAME', 'VARCHAR(64) NULL');
+
+  // checkAndAddColumn logs DDL errors. Do not mark the schema ready if a column is still missing.
+  await sequelize.query('SELECT EXPRESS_NO FROM T_TRANSFER LIMIT 0');
+  await sequelize.query('SELECT EXPRESS_NO FROM T_FREIGHT_RECORD LIMIT 0');
+  await sequelize.query('SELECT EXPRESS_NO, FREIGHT_PLATFORM_ID, FREIGHT_PLATFORM_NAME FROM T_ORDER_SUPPLEMENT LIMIT 0');
+}
+
 async function runSchemaMigrations() {
   await ensureProductPurchaseAllowedSchema();
   await checkAndCreateTable('T_SERVICE_PROVIDER_QUARTER_TARGET', `
@@ -360,6 +374,7 @@ async function runSchemaMigrations() {
   await ensureExpenseRecipientSchema();
   await ensureExpenseAmortizationSchema();
   await ensureExpenseItemsSchema();
+  await ensureWaybillSchema();
   await checkAndAddColumn('T_RESOURCE_RIGHT_CHANGE_ORDER', 'REWARD_SNAPSHOT_JSON', 'TEXT COMMENT "销售归档冻结的权益奖励规则及金额"');
   // All change-order model reads include this column; fail readiness if DDL failed.
   await sequelize.query('SELECT REWARD_SNAPSHOT_JSON FROM T_RESOURCE_RIGHT_CHANGE_ORDER LIMIT 0');
@@ -3920,11 +3935,7 @@ async function runMigrations() {
         KEY idx_freight_source (SOURCE_TYPE, SOURCE_ID)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='采购及调拨运费记录'
     `);
-    for (const table of ['T_TRANSFER', 'T_ORDER_SUPPLEMENT', 'T_FREIGHT_RECORD']) {
-      await checkAndAddColumn(table, 'EXPRESS_NO', 'VARCHAR(128) COMMENT "快递单号"');
-    }
-    await checkAndAddColumn('T_ORDER_SUPPLEMENT', 'FREIGHT_PLATFORM_ID', 'VARCHAR(32)');
-    await checkAndAddColumn('T_ORDER_SUPPLEMENT', 'FREIGHT_PLATFORM_NAME', 'VARCHAR(64)');
+    await ensureWaybillSchema();
     await checkAndCreateTable('T_FREIGHT_RECORD_ITEM', `
       CREATE TABLE T_FREIGHT_RECORD_ITEM (
         ITEM_ID BIGINT(20) NOT NULL AUTO_INCREMENT,
@@ -5165,6 +5176,7 @@ async function seedPermissionData() {
 module.exports = {
   ensureProductPurchaseAllowedSchema,
   ensureExpenseItemsSchema,
+  ensureWaybillSchema,
   ensureInventoryFoundationSchema,
   ensureProfitAdjustmentCorrectionSchema,
   ensureExpenseAmortizationSchema,

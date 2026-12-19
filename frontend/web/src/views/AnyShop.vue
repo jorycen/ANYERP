@@ -414,6 +414,11 @@ async function submit(p, data) {
   if (busy.value) return;
   busy.value = true;
   try {
+    if (p === 'config') {
+      // 自提门店只提交所选的 stores，完整选项列表仅供页面展示。
+      const { options, qrUrl, bannerUrls, ...settings } = data;
+      data = settings;
+    }
     const result = await request('post', '/shop/' + p, data);
     dialog.value = false;
     ElMessage.success(result.state || '已保存');

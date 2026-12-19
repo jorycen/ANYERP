@@ -187,12 +187,9 @@ function admin(staff) {
   const { requireMenu, allStores, hasMenu } = require('../../utils/webMenuAccess');
   const shopMenu = requireMenu('/shop');
   const referralsMenu = requireMenu('/customer-ops/referrals');
-  staff.use('/shop', async (ctx, next) => {
-    if (!await allStores(ctx.state.user)) S.fail(403, '公司商城要求全部门店权限');
-    await next();
-  });
-  const adminOnly = (ctx, next) => {
+  const adminOnly = async (ctx, next) => {
     S.admin(ctx.state.user);
+    if (!await allStores(ctx.state.user)) S.fail(403, '员工推广码要求全部门店权限');
     return next();
   };
   staff.get(

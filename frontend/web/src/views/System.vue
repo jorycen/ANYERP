@@ -926,7 +926,7 @@
     <el-dialog v-model="menuDialogVisible" title="菜单权限" width="400px">
       <el-form label-width="100px">
         <el-form-item label="角色">{{ currentRole?.name }}</el-form-item>
-        <el-alert type="info" :closable="false" title="商城管理、推荐管理还需全部门店权限。库存经营阈值仅限管理员和老板。" />
+        <el-alert type="info" :closable="false" title="商城管理可独立授权，不增加线下门店权限。推荐管理仍需全部门店权限。库存经营阈值仅限管理员和老板。" />
         <el-form-item label="菜单权限">
           <el-tree
             ref="menuTreeRef"

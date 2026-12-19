@@ -36,9 +36,10 @@ async function allStores(user) {
 }
 
 async function visibleMenus(menus, user) {
-  const shop = ['/shop', '/customer-ops/referrals'];
-  const showShop = menus.some(m => shop.includes(m.path)) && await allStores(user);
-  return menus.filter(m => (!shop.includes(m.path) || showShop)
+  // The online shop has its own catalog, inventory and orders. Referral data remains company-wide.
+  const referrals = '/customer-ops/referrals';
+  const showReferrals = menus.some(m => m.path === referrals) && await allStores(user);
+  return menus.filter(m => (m.path !== referrals || showReferrals)
     && (m.path !== '/inventory/thresholds' || user.roles.some(role => managers.includes(role))));
 }
 
@@ -49,7 +50,8 @@ async function hasMenu(user, path) {
     JOIN T_ROLE_MENU rm ON rm.MENU_ID=m.MENU_ID JOIN T_ROLE r ON r.ROLE_ID=rm.ROLE_ID
     WHERE m.PATH=? AND m.STATUS=1 AND r.STATUS=1 AND r.ROLE_CODE IN (?) LIMIT 1`,
     { replacements: [path, user.roles] });
-  return rows.length > 0;
+  if (!rows.length) return false;
+  return path !== '/customer-ops/referrals' || await allStores(user);
 }
 
 const requireMenu = path => async (ctx, next) => {
