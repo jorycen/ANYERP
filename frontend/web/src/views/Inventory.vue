@@ -4099,7 +4099,7 @@ const goToOrder = async (row) => {
       if (saleEvents.length > 0 && saleEvents[0].ref_id) {
         goToOrderFromTrace(saleEvents[0].ref_id, { trace: true })
       } else {
-        ElMessage.info('未找到关联的销售订单')
+        ElMessage.info(saleEvents.length ? '该销售单不在当前账号的查看范围内' : '未找到关联的销售订单')
       }
     }
   } catch (err) {

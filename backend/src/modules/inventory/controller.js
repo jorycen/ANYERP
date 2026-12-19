@@ -1,3 +1,4 @@
+const { scopeRoles } = require('../../utils/roleScope');
 const { assertPurchasableService } = require('../../utils/inspectionRepair');
 const { findInboundSnByIdentity } = require('../../utils/snIdentity');
 const { recordDatabaseStage } = require('../../utils/databaseTiming');
@@ -184,11 +185,10 @@ async function assertTransferSnOutbound(sn, toStoreId, transaction) {
 }
 
 const CLERK_TRANSFER_ROLE_CODES = new Set(['clerk', 'staff']);
-const MANAGER_TRANSFER_ROLE_CODES = new Set(['manager', 'store_manager']);
+const MANAGER_TRANSFER_ROLE_CODES = new Set(['manager', 'store_manager', 'store_admin']);
 const STORE_ONLY_ROLE_CODES = new Set([
   ...CLERK_TRANSFER_ROLE_CODES,
-  ...MANAGER_TRANSFER_ROLE_CODES,
-  'store_admin'
+  ...MANAGER_TRANSFER_ROLE_CODES
 ]);
 const TRANSFER_REQUEST_STATUSES = new Set(['pending', 'requested', 'applied', 'shipping']);
 
@@ -201,6 +201,7 @@ function getSnStatusLabel(status) {
     out_stock: '已出库',
     transferring: '调拨中',
     return_pending: '退货待入库',
+    returned: '已退库',
     voided: '已作废'
   };
   return labels[String(status || '').trim()] || String(status || '未知');
@@ -224,7 +225,7 @@ const TRANSFER_PARTICIPANT_FIELDS = [
 ];
 
 function getTransferVisibilityLevel(user) {
-  const roles = getUserRoles(user);
+  const roles = scopeRoles(getUserRoles(user));
   if (roles.includes('boss')) return 'all';
   if (roles.some(role => !CLERK_TRANSFER_ROLE_CODES.has(role) && !MANAGER_TRANSFER_ROLE_CODES.has(role))) return 'distributor';
   if (roles.some(role => MANAGER_TRANSFER_ROLE_CODES.has(role))) return 'store';
@@ -232,7 +233,7 @@ function getTransferVisibilityLevel(user) {
 }
 
 function isDistributorAccount(user) {
-  const roles = getUserRoles(user);
+  const roles = scopeRoles(getUserRoles(user));
   return roles.some(role => !STORE_ONLY_ROLE_CODES.has(role));
 }
 
@@ -2543,7 +2544,7 @@ async function snTrace(ctx) {
 
     const timeline = [];
     const timelineKeys = new Set();
-    const initiatorByReference = new Map();
+    const { traceLogs } = require('../../utils/snTraceEvents');
     const traceUser = ctx.state.user || {};
     const emptyFilterValue = '__sn_trace_empty__';
     const uniqueValues = values => [...new Set((values || [])
@@ -2564,10 +2565,15 @@ async function snTrace(ctx) {
       const canView = options.dealerOnly
         ? isDealerTraceAccount(traceUser) && canViewSnTraceReference(traceUser, reference)
         : canViewSnTraceReference(traceUser, reference);
-      if (!canView) return;
+      if (!canView && !options.summary) return;
       const key = `${event.type}:${reference.ref_id}`;
       if (timelineKeys.has(key)) return;
       timelineKeys.add(key);
+      if (!canView) {
+        timeline.push({ type: event.type, label: event.label, time: event.time,
+          description: options.summary, can_view_order: false });
+        return;
+      }
       timeline.push({ ...event, ref_type: reference.ref_type, ref_no: reference.ref_no,
         ref_id: reference.ref_id, can_view_order: true });
     };
@@ -2595,7 +2601,6 @@ async function snTrace(ctx) {
        WHERE sn.IS_DELETED = 0
          AND ${snMatch('sn', 'SN_ID', 'SN_CODE')}
          ${requestedSnId ? 'AND sn.SN_ID = :requestedSnId' : ''}
-         ${!requestedSnId ? 'AND UPPER(TRIM(sn.SN_CODE)) LIKE CONCAT(:requestedSnCode, \'%\')' : ''}
          ${requestedPnCode ? 'AND TRIM(sn.PN_CODE) = :pnCode' : ''}
        ORDER BY (sn.STATUS = 'in_stock') DESC, sn.INBOUND_TIME DESC, sn.SN_ID DESC`,
       {
@@ -2618,46 +2623,59 @@ async function snTrace(ctx) {
       return;
     }
 
-    const snIds = uniqueValues([...initialSnIds, ...snRows.map(row => row.sn_id)]);
-    const snCodes = uniqueValues([...initialSnCodes, ...snRows.map(row => row.sn_code)]);
-    const replacements = replacementsFor(snIds, snCodes);
+    const selected = snRows[0];
+    if ((requestedSnId || requestedPnCode) && !selected) ctx.throw(404, '未找到对应商品的序列号');
+    if (requestedSnId && normalizeSnCode(selected.sn_code) !== requestedSnCode &&
+        !initialLogs.some(row => String(row.sn_id) === String(selected.sn_id))) {
+      ctx.throw(404, '该序列号与所选档案不匹配');
+    }
+    const relevantLogs = initialLogs.filter(row => !selected || !row.sn_id || String(row.sn_id) === String(selected.sn_id));
+    const snIds = selected ? [selected.sn_id] : initialSnIds;
+    const snCodes = uniqueValues([requestedSnCode, selected?.sn_code, ...relevantLogs.flatMap(row => [row.sn_code, row.old_sn_code])]);
+    const replacements = { ...replacementsFor(snIds, snCodes), productId: selected?.product_id || null,
+      selectedId: selected?.sn_id || null, selectedPn: selected?.pn_code || null };
+    // Prefer the stable identity. Only fall back to text for legacy rows without an SN id.
+    const productMatch = alias => !(selected?.product_id) ? '1=1'
+      : `(${alias}.product_id = :productId AND (:selectedPn IS NULL OR NULLIF(TRIM(${alias}.pn_code), '') IS NULL OR TRIM(${alias}.pn_code) = :selectedPn))`;
+    const lineMatch = alias => selected
+      ? `(${alias}.sn_id = :selectedId OR (NULLIF(${alias}.sn_id, '') IS NULL AND ${productMatch(alias)}
+        AND HEX(CAST(UPPER(TRIM(${alias}.sn_code)) AS BINARY)) IN (:snCodesHex)))`
+      : snMatch(alias, 'sn_id', 'sn_code');
 
     const traces = await sequelize.query(
-      `SELECT log_id, sn_id, sn_code, old_sn_code, action, remark, create_user, create_time
+      `SELECT log_id, sn_id, sn_code, old_sn_code, action, remark, create_time,
+              (SELECT name FROM T_STORE WHERE store_id = T_SN_LOG.store_id) AS store_name
        FROM T_SN_LOG
-       WHERE ${snMatch('T_SN_LOG', 'sn_id', 'sn_code')}
-          ${requestedSnId ? '' : 'OR BINARY HEX(CAST(UPPER(TRIM(old_sn_code)) AS BINARY)) IN (:snCodesHex)'}
+       WHERE (sn_id = :selectedId OR ((:selectedId IS NULL OR (NULLIF(sn_id, '') IS NULL AND product_id = :productId))
+         AND (HEX(CAST(UPPER(TRIM(sn_code)) AS BINARY)) IN (:snCodesHex)
+           OR HEX(CAST(UPPER(TRIM(old_sn_code)) AS BINARY)) IN (:snCodesHex))))
        ORDER BY create_time ASC`,
       { replacements, type: sequelize.QueryTypes.SELECT }
     );
-    for (const row of traces) {
-      timeline.push({
-        id: row.log_id,
-        type: row.action,
-        label: row.action === 'modify_sn' ? '\u5e8f\u5217\u53f7\u4fee\u6539' : row.action,
-        description: row.remark || '',
-        user: row.create_user || '-',
-        time: row.create_time,
-        oldSnCode: row.old_sn_code || null,
-        _snLog: true
-      });
-    }
+    const logs = traceLogs(traces);
 
     const inboundItems = await sequelize.query(
       `SELECT ii.sn_id, ii.sn_code, ii.pn_code, i.inbound_no, i.inbound_id,
               i.store_id, i.purchase_request_id, i.source_type, i.source_no,
-              s.distributor_id, i.create_time, i.create_user, i.receive_time
+              s.distributor_id, s.name AS store_name, i.create_time, i.create_user, i.status,
+              COALESCE(ii.receive_time, i.receive_time) AS receive_time
        FROM T_INBOUND_ITEM ii
         JOIN T_INBOUND i ON BINARY ii.inbound_id = BINARY i.inbound_id
         LEFT JOIN T_STORE s ON BINARY i.store_id = BINARY s.store_id
-       WHERE ${snMatch('ii', 'sn_id', 'sn_code')}
-          OR EXISTS (
+       WHERE i.status IN ('completed','returned')
+         AND (EXISTS (SELECT 1 FROM T_INBOUND_ITEM_SN link WHERE link.inbound_item_id = ii.item_id
+              AND link.inbound_id = ii.inbound_id
+              AND (link.sn_id = :selectedId OR (:selectedId IS NULL AND
+                HEX(CAST(UPPER(TRIM(link.sn_code)) AS BINARY)) IN (:snCodesHex))))
+          OR (NOT EXISTS (SELECT 1 FROM T_INBOUND_ITEM_SN linked
+              WHERE linked.inbound_item_id = ii.item_id AND linked.inbound_id = ii.inbound_id)
+            AND (${lineMatch('ii')} OR (${productMatch('ii')} AND EXISTS (
             SELECT 1 FROM JSON_TABLE(
               CASE WHEN JSON_VALID(ii.received_sn_codes) THEN ii.received_sn_codes ELSE JSON_ARRAY() END,
               '$[*]' COLUMNS (sn_code VARCHAR(128) PATH '$')
             ) AS received_sn
             WHERE BINARY HEX(CAST(UPPER(TRIM(received_sn.sn_code)) AS BINARY)) IN (:snCodesHex)
-          )`,
+          )))))`,
       { replacements, type: sequelize.QueryTypes.SELECT }
     );
 
@@ -2712,24 +2730,28 @@ async function snTrace(ctx) {
       const inboundEventType = isTransferInbound ? 'transfer_inbound' : (isPurchaseInbound ? 'purchase_inbound' : 'inbound');
       const inboundLabel = isTransferInbound ? '\u8c03\u62e8\u5165\u5e93' : (isPurchaseInbound ? '\u91c7\u8d2d\u5165\u5e93' : '\u5165\u5e93');
       const inboundDescriptionLabel = isTransferInbound ? '\u8c03\u62e8\u5165\u5e93\u5355\u53f7' : (isPurchaseInbound ? '\u91c7\u8d2d\u5165\u5e93\u5355\u53f7' : '\u5165\u5e93\u5355\u53f7');
-      if (inbound.inbound_no) initiatorByReference.set(String(inbound.inbound_no), initiator);
-      if (inbound.source_no) initiatorByReference.set(String(inbound.source_no), initiator);
+      const isSalesReturn = inboundSourceType === 'SALES_RETURN';
+      const receiptLog = logs.take(['stock_cycle_reentry', 'inbound', 'batch_inbound'], inbound.inbound_no);
+      const returnReceipt = isSalesReturn && logs.take(['inbound'], inbound.source_no);
+      const transferLog = isTransferInbound && logs.take(['transfer_in_confirm'], inbound.source_no);
+      const label = isSalesReturn ? '销售退货入库'
+        : receiptLog?.action === 'stock_cycle_reentry' ? (isPurchaseInbound ? '再次采购入库' : '再次入库') : inboundLabel;
+      const store = inbound.store_name || '入库完成';
       appendReferenceEvent({
         id: `inbound-${inbound.inbound_id}`,
         type: inboundEventType,
-        label: inboundLabel,
-        description: `${inboundDescriptionLabel}: ${inbound.inbound_no}${inbound.pn_code ? `; PN: ${inbound.pn_code}` : ''}`,
+        label,
+        description: `${store} · ${inboundDescriptionLabel}: ${inbound.inbound_no}${inbound.pn_code ? `; PN: ${inbound.pn_code}` : ''}`,
         user: initiator,
-        time: inbound.receive_time || inbound.create_time
+        time: inbound.receive_time || transferLog?.create_time || receiptLog?.create_time || returnReceipt?.create_time || inbound.create_time
       }, {
         ref_type: 'inbound', ref_no: inbound.inbound_no, ref_id: inbound.inbound_id,
         store_id: inbound.store_id, distributor_id: inbound.distributor_id,
         creator_names: [initiator]
-      }, { dealerOnly: true });
+      }, { dealerOnly: true, summary: store });
 
       if (request) {
         const requestInitiator = purchaseInitiatorName(request) || initiator;
-        initiatorByReference.set(String(request.request_no), requestInitiator);
         appendReferenceEvent({
           id: `purchase-${request.request_id}`,
           type: 'purchase',
@@ -2747,84 +2769,107 @@ async function snTrace(ctx) {
 
     const orderItems = await sequelize.query(
       `SELECT oi.order_id AS item_order_id, oi.sn_id, oi.sn_code, o.order_no, o.order_id,
-              o.store_id, s.distributor_id, o.create_time, o.create_user
+              o.store_id, s.distributor_id, s.name AS store_name, o.archive_time, o.create_time, o.create_user,
+              sr.return_no AS sales_return_no, sr.status AS sales_return_status, sr.update_time AS sales_return_time
        FROM T_ORDER_ITEM oi
        JOIN T_ORDER o ON BINARY oi.order_id = BINARY o.order_id
        LEFT JOIN T_STORE s ON BINARY o.store_id = BINARY s.store_id
-       WHERE ${snMatch('oi', 'sn_id', 'sn_code')}`,
+       LEFT JOIN T_SALES_RETURN_REQUEST_ITEM sri ON sri.order_item_id = oi.item_id
+       LEFT JOIN T_SALES_RETURN_REQUEST sr ON sr.return_id = sri.return_id AND sr.order_id = o.order_id
+         AND sr.status IN ('approved','completed')
+       WHERE ${lineMatch('oi')} AND o.is_deleted = 0
+         AND o.order_status NOT IN ('draft','voided','已作废','cancelled','rejected')
+         AND (o.archive_time IS NOT NULL OR o.order_status IN ('已归档','completed','archived','returned','return_pending','return_inbound','已发起退单申请'))`,
       { replacements, type: sequelize.QueryTypes.SELECT }
     );
     for (const order of orderItems) {
       const initiator = String(order.create_user || '').trim() || '-';
-      if (order.order_no) initiatorByReference.set(String(order.order_no), initiator);
+      const store = order.store_name || '销售完成';
+      logs.take(['sale'], order.order_no);
       appendReferenceEvent({
-        id: `sale-${order.order_id}`, type: 'sale', label: '\u5df2\u9500\u552e',
-        description: `\u9500\u552e\u8ba2\u5355\u53f7: ${order.order_no}`,
-        user: initiator, time: order.create_time
+        id: `sale-${order.order_id}`, type: 'sale', label: '已销售',
+        description: `${store} · 销售单号：${order.order_no}`,
+        user: initiator, time: order.archive_time || order.create_time
       }, {
         ref_type: 'sales_order', ref_no: order.order_no, ref_id: order.order_id,
-        store_id: order.store_id, distributor_id: order.distributor_id,
-        creator_names: [initiator]
-      });
+        store_id: order.store_id, distributor_id: order.distributor_id, creator_names: [initiator]
+      }, { summary: store });
+      if (order.sales_return_no && !timelineKeys.has('refund:' + order.sales_return_no)) {
+        timelineKeys.add('refund:' + order.sales_return_no);
+        const approval = logs.take(['return'], order.sales_return_no);
+        const receipt = inboundItems.find(i => i.source_no === order.sales_return_no);
+        const time = approval?.create_time || receipt?.create_time || order.sales_return_time;
+        if (time) timeline.push({ type: 'sales_return', label: approval || receipt || order.sales_return_status === 'approved'
+          ? '销售退货审批通过' : '销售退货完成', description: order.store_name || '', time, can_view_order: false });
+      }
     }
 
     const returnItems = await sequelize.query(
       `SELECT ri.sn_id, ri.sn_code, rs.return_no, rs.return_id, rs.store_id,
-              s.distributor_id, rs.create_time, rs.create_user
+              s.distributor_id, s.name AS store_name, rs.execute_time, rs.create_time, rs.create_user
        FROM T_RETURN_STOCK_ITEM ri
        JOIN T_RETURN_STOCK rs ON BINARY ri.return_id = BINARY rs.return_id
        LEFT JOIN T_STORE s ON BINARY rs.store_id = BINARY s.store_id
-       WHERE ${snMatch('ri', 'sn_id', 'sn_code')}`,
+       WHERE ${lineMatch('ri')} AND rs.status = 'completed'`,
       { replacements, type: sequelize.QueryTypes.SELECT }
     );
     for (const row of returnItems) {
       const initiator = String(row.create_user || '').trim() || '-';
-      if (row.return_no) initiatorByReference.set(String(row.return_no), initiator);
+      const log = logs.take(['return'], row.return_no);
+      const store = row.store_name || '退库完成';
       appendReferenceEvent({
-        id: `return-${row.return_id}`, type: 'return', label: '\u9000\u5e93',
-        description: `\u9000\u5e93\u5355\u53f7: ${row.return_no}`,
-        user: initiator, time: row.create_time
+        id: `return-${row.return_id}`, type: 'return', label: '采购退库',
+        description: `${store} · 退库单号：${row.return_no}`,
+        user: initiator, time: row.execute_time || log?.create_time || row.create_time
       }, {
         ref_type: 'return_stock', ref_no: row.return_no, ref_id: row.return_id,
-        store_id: row.store_id, distributor_id: row.distributor_id,
-        creator_names: [initiator]
-      });
+        store_id: row.store_id, distributor_id: row.distributor_id, creator_names: [initiator]
+      }, { summary: store });
     }
 
     const transferItems = await sequelize.query(
       `SELECT ti.sn_id, ti.sn_code, t.transfer_no, t.transfer_id, t.from_store_id,
               t.to_store_id, fs.name AS from_store_name, ts.name AS to_store_name,
               COALESCE(t.distributor_id, fs.distributor_id, ts.distributor_id) AS distributor_id,
-              t.apply_user, t.create_time, t.status AS transfer_status
+              t.apply_user, t.create_time, t.shipping_time, t.receiving_time, t.status AS transfer_status
        FROM T_TRANSFER_ITEM ti
        JOIN T_TRANSFER t ON BINARY ti.transfer_id = BINARY t.transfer_id
        LEFT JOIN T_STORE fs ON BINARY t.from_store_id = BINARY fs.store_id
        LEFT JOIN T_STORE ts ON BINARY t.to_store_id = BINARY ts.store_id
-       WHERE ${snMatch('ti', 'sn_id', 'sn_code')}`,
+       WHERE ${lineMatch('ti')}`,
       { replacements, type: sequelize.QueryTypes.SELECT }
     );
     for (const row of transferItems) {
       const initiator = String(row.apply_user || '').trim() || '-';
-      if (row.transfer_no) initiatorByReference.set(String(row.transfer_no), initiator);
-      appendReferenceEvent({
-        id: `transfer-${row.transfer_id}`, type: 'transfer', label: '\u8c03\u62e8',
-        description: `${row.from_store_name || row.from_store_id} -> ${row.to_store_name || row.to_store_id}; \u5355\u53f7: ${row.transfer_no}`,
-        user: initiator, time: row.create_time
-      }, {
+      const route = [row.from_store_name, row.to_store_name].filter(Boolean).join(' → ') || '门店调拨';
+      const ref = {
         ref_type: 'transfer_order', ref_no: row.transfer_no, ref_id: row.transfer_id,
         from_store_id: row.from_store_id, to_store_id: row.to_store_id,
         distributor_id: row.distributor_id, creator_names: [initiator]
-      });
+      };
+      const transferStep = (type, label, time) => {
+        if (!time) return;
+        appendReferenceEvent({
+          id: `${type}-${row.transfer_id}`, type, label,
+          description: `${route} · 调拨单号：${row.transfer_no}`, user: initiator, time
+        }, ref, { summary: route });
+      };
+      const out = logs.take(['transfer_out_confirm', 'transfer_out'], row.transfer_no);
+      const received = logs.take(['transfer_in_confirm'], row.transfer_no);
+      const returned = logs.take(['transfer_return'], row.transfer_no);
+      transferStep('transfer_out_confirm', '调拨出库', out?.create_time || row.shipping_time);
+      if (!inboundItems.some(i => i.source_no === row.transfer_no && String(i.source_type).toUpperCase() === 'TRANSFER')) {
+        transferStep('transfer_in_confirm', '调拨入库', received?.create_time || row.receiving_time);
+      }
+      if (returned) transferStep('transfer_return', '调拨退回', returned.create_time);
+      if (!out && !row.shipping_time && !received && !row.receiving_time && !returned) {
+        transferStep('transfer', '调拨申请', row.create_time);
+      }
     }
-
-    timeline.forEach(event => {
-      if (!event._snLog) return;
-      event.user = resolveSnTraceLogUser(event, initiatorByReference);
-      delete event._snLog;
-    });
+    timeline.push(...logs.remaining());
 
     const snData = snRows[0] || null;
-    if (snData && !inboundItems.length && snData.inbound_time) {
+    if (snData && !inboundItems.length && !timeline.length && snData.inbound_time) {
       timeline.push({
         id: `sn-record-${snData.sn_id}`,
         type: 'stock_record',

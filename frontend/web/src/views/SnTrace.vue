@@ -7,16 +7,32 @@
         size="large"
         clearable
         style="width: 400px"
-        @keyup.enter="doSearch"
+        @keyup.enter="doSearch()"
       >
         <template #prepend>SN码</template>
       </el-input>
-      <el-button type="primary" size="large" @click="doSearch" :loading="loading" style="margin-left: 12px;">
+      <el-button type="primary" size="large" @click="doSearch()" :loading="loading" style="margin-left: 12px;">
         <el-icon><Search /></el-icon> 查询
       </el-button>
     </div>
 
-    <div v-if="hasResult" class="result-area">
+    <el-card v-if="candidates.length" shadow="never" class="result-area">
+      <template #header>该 SN 关联多个商品，请选择要查看的档案</template>
+      <el-table :data="candidates">
+        <el-table-column prop="productName" label="商品" min-width="180" />
+        <el-table-column prop="pnCode" label="PN" min-width="125" />
+        <el-table-column prop="storeName" label="门店" min-width="105" />
+        <el-table-column label="入库时间" width="175">
+          <template #default="{ row }">{{ formatDateTime(row.inboundTime) }}</template>
+        </el-table-column>
+        <el-table-column width="90">
+          <template #default="{ row }">
+            <el-button link type="primary" :disabled="loading" @click="doSearch(row)">查看追踪</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+    <div v-else-if="hasResult" class="result-area">
       <el-card class="info-card" shadow="hover">
         <el-descriptions title="SN信息" :column="4" border>
           <el-descriptions-item label="SN码">
@@ -54,9 +70,8 @@
               <div v-if="event.oldSnCode" class="event-extra">
                 <span style="color: #e6a23c;">原SN: {{ event.oldSnCode }}</span>
               </div>
-              <div class="event-footer">
+              <div v-if="event.user || event.can_view_order" class="event-footer">
                 <span class="event-user">{{ event.user || '-' }}</span>
-                <span class="event-time">{{ formatDateTime(event.time) }}</span>
                 <el-button
                   v-if="event.can_view_order && event.ref_id && canOpenReference(event)"
                   size="small"
@@ -128,11 +143,13 @@ const statusText = computed(() => {
   if (s === 'returned') return '已退库'
   if (s === 'return_pending') return '退库待入库'
   if (s === 'transferring') return '调拨中'
-  return s || '-'
+  return traceData.value.currentStatusLabel || '-'
 })
 
-const doSearch = async () => {
-  const code = snCode.value.trim()
+const candidates = ref([])
+const doSearch = async (candidate) => {
+  if (loading.value) return
+  const code = candidate?.snCode || snCode.value.trim()
   if (!code) {
     ElMessage.warning('请输入SN码')
     return
@@ -141,7 +158,10 @@ const doSearch = async () => {
   loading.value = true
   searched.value = true
   try {
-    const res = await api.snTrace(code)
+    const res = await api.snTrace(code, candidate ? { snId: candidate.snId, pnCode: candidate.pnCode } : {})
+    candidates.value = res.data?.candidates || []
+    if (candidates.value.length) return
+    snCode.value = code
     if (res.code === 0) {
       traceData.value = res.data || { snCode: code, currentStatus: '', productName: '', pnCode: '', storeId: '', storeName: '', timeline: [] }
     } else {
@@ -157,17 +177,17 @@ const doSearch = async () => {
 }
 
 const eventColor = (type) => {
-  const map = { inbound: '#67C23A', purchase_inbound: '#67C23A', transfer_inbound: '#3498DB', sale: '#F56C6C', return: '#E6A23C', modify_sn: '#409EFF', transfer: '#9B59B6', transfer_out: '#9B59B6', transfer_out_confirm: '#8E44AD', transfer_in_confirm: '#3498DB' }
+  const map = { inbound: '#67C23A', purchase_inbound: '#67C23A', transfer_inbound: '#3498DB', sale: '#F56C6C', return: '#E6A23C', sales_return: '#E6A23C', modify_sn: '#409EFF', transfer: '#9B59B6', transfer_out: '#9B59B6', transfer_out_confirm: '#8E44AD', transfer_in_confirm: '#3498DB' }
   return map[type] || '#909399'
 }
 
 const timelineType = (type) => {
-  const map = { inbound: 'success', purchase_inbound: 'success', transfer_inbound: '', sale: 'danger', return: 'warning', modify_sn: 'primary', transfer: '', transfer_out: '', transfer_out_confirm: '', transfer_in_confirm: '' }
+  const map = { inbound: 'success', purchase_inbound: 'success', transfer_inbound: '', sale: 'danger', return: 'warning', sales_return: 'warning', modify_sn: 'primary', transfer: '', transfer_out: '', transfer_out_confirm: '', transfer_in_confirm: '' }
   return map[type] || ''
 }
 
 const tagType = (type) => {
-  const map = { inbound: 'success', purchase_inbound: 'success', transfer_inbound: '', sale: 'danger', return: 'warning', modify_sn: '', transfer: '', transfer_out: '', transfer_out_confirm: '', transfer_in_confirm: '' }
+  const map = { inbound: 'success', purchase_inbound: 'success', transfer_inbound: '', sale: 'danger', return: 'warning', sales_return: 'warning', modify_sn: '', transfer: '', transfer_out: '', transfer_out_confirm: '', transfer_in_confirm: '' }
   return map[type] || 'info'
 }
 
@@ -242,6 +262,8 @@ const goToReference = (event) => {
 }
 
 .event-desc {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: #606266;
   font-size: 14px;
 }
@@ -263,9 +285,7 @@ const goToReference = (event) => {
   color: #909399;
 }
 
-.event-time {
-  margin-left: 16px;
-}
+.event-footer .el-button { margin-left: auto; }
 
 .empty-state,
 .hint-state {

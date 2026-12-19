@@ -1,3 +1,4 @@
+const { scopeRoles } = require('../utils/roleScope');
 /**
  * RBAC 权限中间件
  * 
@@ -42,7 +43,7 @@ const TRANSFER_OPERATION_PATHS = new Set([
 ]);
 
 function isDealerAccount(user) {
-  return getUserRoles(user).some(role => !STORE_ONLY_ROLE_CODES.has(role));
+  return scopeRoles(getUserRoles(user)).some(role => !STORE_ONLY_ROLE_CODES.has(role));
 }
 
 function requireDistributorAccount() {

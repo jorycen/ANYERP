@@ -26,11 +26,7 @@ export function isSalesQueryOnly(user = getUserInfo()) {
 }
 
 export function getStoreId() {
-  const roles = getRoleCodes()
-  const storeOnlyRoles = new Set(['clerk', 'staff', 'manager', 'store_manager', 'store_admin'])
-  return roles.length > 0 && roles.every(role => storeOnlyRoles.has(role))
-    ? (getUserInfo().storeId || '')
-    : ''
+  return isStoreUser() ? (getUserInfo().storeId || '') : ''
 }
 
 export function getStoreName() {
@@ -38,13 +34,14 @@ export function getStoreName() {
 }
 
 export function isStoreUser() {
-  const roles = getRoleCodes()
+  const user = getUserInfo()
+  if (user.scopeType) return user.scopeType === 'store'
+  const roles = getRoleCodes().filter(role => !role.startsWith('role_'))
   return roles.length > 0 && roles.every(role => ['clerk', 'staff', 'manager', 'store_manager', 'store_admin'].includes(role))
 }
 
 export function isDistributorAccount() {
-  const storeOnlyRoles = new Set(['clerk', 'staff', 'manager', 'store_manager', 'store_admin'])
-  return getRoleCodes().some(role => !storeOnlyRoles.has(role))
+  return !isSalesQueryOnly() && getRoleCodes().length > 0 && !isStoreUser()
 }
 
 export function hasRole(roles) {

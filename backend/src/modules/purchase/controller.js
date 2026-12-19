@@ -1,3 +1,4 @@
+const { scopeRoles } = require('../../utils/roleScope');
 const { PRODUCT_CODE: inspectionRepairCode, assertPurchasableService } = require('../../utils/inspectionRepair');
 const { normalizeSnCode } = require('../../utils/snCode');
 /**
@@ -176,7 +177,7 @@ function assertCanAdjustPurchase(ctx, request) {
   const roles = getUserRoles(user);
   if (roles.some(role => ['purchaser', 'admin', 'boss'].includes(role))) return;
   const storeRoles = new Set(['clerk', 'staff', 'manager', 'store_manager', 'store_admin']);
-  const isStoreAccount = roles.length > 0 && roles.every(role => storeRoles.has(role));
+  const isStoreAccount = roles.length > 0 && scopeRoles(roles).every(role => storeRoles.has(role));
   if (!isStoreAccount) ctx.throw(403, '仅采购、管理员、BOSS 或采购申请所属门店账号可以办理退单/数量调整');
 
   const staffId = user.staffId || user.id;

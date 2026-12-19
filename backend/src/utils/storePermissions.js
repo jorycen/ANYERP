@@ -1,3 +1,4 @@
+const { scopeRoles } = require('./roleScope');
 const { Op } = require('sequelize');
 const { StaffStorePermission, Region, Store } = require('../models');
 const { resolveStaffDistributorIds } = require('./distributorScope');
@@ -20,7 +21,7 @@ function normalizeRoleCodes(roleCodes = []) {
  * 经销商级账号和 BOSS 的组织归属分别是经销商/系统，不再绑定当前门店。
  */
 function isStoreScopedAccount(roleCodes = []) {
-  const roles = normalizeRoleCodes(roleCodes);
+  const roles = scopeRoles(normalizeRoleCodes(roleCodes));
   return roles.length > 0 && roles.every(roleCode => STORE_ONLY_ROLE_CODES.has(roleCode));
 }
 
@@ -35,7 +36,7 @@ function isStoreManagerAccount(roleCodes = []) {
 
 // 仅普通店员角色的经营报表必须限定为本人业绩；兼任店长或经销商角色时保留其更高权限。
 function isSelfOnlyReportUser(user = {}) {
-  const roles = normalizeRoleCodes(user.roles || user.roleCode || []);
+  const roles = scopeRoles(normalizeRoleCodes(user.roles || user.roleCode || []));
   return roles.length > 0 && roles.every(role => SELF_ONLY_REPORT_ROLE_CODES.has(role));
 }
 

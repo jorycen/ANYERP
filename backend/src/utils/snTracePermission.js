@@ -1,3 +1,4 @@
+const { scopeRoles } = require('./roleScope');
 const STORE_ONLY_ROLES = new Set(['clerk', 'staff', 'manager', 'store_manager', 'store_admin']);
 
 function normalizeRoles(user = {}) {
@@ -16,7 +17,7 @@ function isBoss(user = {}) {
 
 function isDealerTraceAccount(user = {}) {
   if (isBoss(user)) return true;
-  return normalizeRoles(user).some((role) => !STORE_ONLY_ROLES.has(role));
+  return scopeRoles(normalizeRoles(user)).some((role) => !STORE_ONLY_ROLES.has(role));
 }
 
 function includesValue(values, target) {
