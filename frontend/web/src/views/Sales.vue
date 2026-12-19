@@ -340,7 +340,11 @@
                   <el-select :model-value="couponMethod(pm)?.name || ''" placeholder="选择配置方案" style="width: 260px" @change="name => selectCouponPlan(pm, name)">
                     <el-option v-for="scheme in couponSchemes(pm)" :key="scheme.method_id" :label="scheme.coupon_entry.label" :value="scheme.name" :disabled="!scheme.coupon_entry.available" />
                   </el-select>
-                  <span v-if="couponMethod(pm)">抵扣金额：¥{{ paymentAmounts[pm] }}</span>
+                  <el-input v-if="couponMethod(pm)?.coupon_entry.manual" v-model="paymentAmounts[pm]"
+                    inputmode="decimal" placeholder="实际抵扣金额" style="width: 178px" clearable>
+                    <template #prefix>¥</template>
+                  </el-input>
+                  <span v-else-if="couponMethod(pm)">抵扣金额：¥{{ paymentAmounts[pm] }}</span>
                 </div>
                 <div v-else-if="isDepositPaymentName(pm)" class="deposit-payment-row">
                   <el-select
@@ -738,7 +742,7 @@ const selectCouponPlan = (previous, name) => {
   if (!method?.coupon_entry.available) return
   selectedPayments.value = selectedPayments.value.map(p => p === previous ? name : p)
   if (previous !== name) delete paymentAmounts[previous]
-  paymentAmounts[name] = method.coupon_entry.amount
+  if (previous !== name || !method.coupon_entry.manual) paymentAmounts[name] = method.coupon_entry.amount ?? ''
 }
 
 const tableData = ref([])
@@ -2067,6 +2071,11 @@ const handleSubmit = async () => {
   const paymentTotal = selectedPayments.value.reduce((sum, pm) => sum + (Number(paymentAmounts[pm]) || 0), 0)
   if (selectedPayments.value.some(pm => couponGroup(pm) && !couponMethod(pm))) {
     ElMessage.warning('请选择优惠券方案')
+    return
+  }
+  if (selectedPayments.value.some(pm => couponMethod(pm)?.coupon_entry.manual &&
+    (!/^\d+(?:\.\d{1,2})?$/.test(String(paymentAmounts[pm] ?? '')) || Number(paymentAmounts[pm]) <= 0))) {
+    ElMessage.warning('请填写大于 0 的实际抵扣金额，最多两位小数')
     return
   }
   if (Math.abs(paymentTotal - actualPayment.value) > 0.01) {
