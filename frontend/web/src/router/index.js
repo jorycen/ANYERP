@@ -1,3 +1,4 @@
+import { menuPaths } from '../utils/webMenus'
 import { createRouter, createWebHistory } from 'vue-router'
 import { isSalesQueryOnly } from '../utils/user'
 
@@ -25,8 +26,8 @@ const routes = [
     path: '/',
     component: () => import('../views/Layout.vue'),
     children: [
-      { path: 'shop', name: 'AnyShop', component: () => import('../views/AnyShop.vue'), meta: { roles: ['admin','boss'] } },
-      { path: 'customer-ops/referrals', name: 'ShopReferrals', component: () => import('../views/AnyShop.vue'), meta: { roles: ['admin','boss'], referrals:true } },
+      { path: 'shop', name: 'AnyShop', component: () => import('../views/AnyShop.vue'), meta: { requireMenu: true } },
+      { path: 'customer-ops/referrals', name: 'ShopReferrals', component: () => import('../views/AnyShop.vue'), meta: { requireMenu: true, referrals:true } },
       { path: 'customer-ops/members', name: 'CustomerOps-members',
         component: () => import('../views/CustomerOperations.vue'), meta: { roles: ['admin', 'boss'], tab: 'members' } },
       { path: 'customer-ops/points', name: 'CustomerOps-points',
@@ -68,7 +69,7 @@ const routes = [
         path: 'inventory/thresholds',
         name: 'InventoryThresholds',
         component: () => import('../views/InventoryThresholds.vue'),
-        meta: { roles: ['admin', 'boss'] }
+        meta: { requireMenu: true, roles: ['admin', 'boss'] }
       },
       {
         path: 'inventory/sn-inventory',
@@ -276,7 +277,7 @@ const routes = [
         path: 'reports/care-credit',
         name: 'ReportsCareCredit',
         component: () => import('../views/Reports.vue'),
-        meta: { tab: 'care-credit' }
+        meta: { requireMenu: true, tab: 'care-credit' }
       },
       {
         path: 'reports/employee-profit-summary',
@@ -379,10 +380,10 @@ const queryMirrorPaths = new Set([
   '/system/users'
 ])
 
-router.beforeEach((to, from, next) => {
+router.beforeEach(async (to, from, next) => {
   const token = localStorage.getItem('token')
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}')
-  const userRoles = Array.isArray(userInfo.roles) && userInfo.roles.length
+  let userRoles = Array.isArray(userInfo.roles) && userInfo.roles.length
     ? userInfo.roles
     : String(userInfo.roleCode || '').split(',').map(role => role.trim()).filter(Boolean)
 
@@ -399,6 +400,20 @@ router.beforeEach((to, from, next) => {
   if (token && isSalesQueryOnly(userInfo)) {
     next(queryMirrorPaths.has(to.path) ? undefined : '/sales/order')
     return
+  }
+
+  if (to.meta.requireMenu) {
+    try {
+      const { default: api } = await import('../api')
+      const result = await api.getUserInfo()
+      const current = result?.code === 0 ? result.data : result
+      if (!Array.isArray(current?.menus) || localStorage.getItem('token') !== token) return next('/')
+      if (Array.isArray(current.roles)) userRoles = current.roles
+      localStorage.setItem('userInfo', JSON.stringify(current))
+      if (!menuPaths(current.menus).includes(to.path) || isSalesQueryOnly(current)) return next('/')
+    } catch {
+      return next('/')
+    }
   }
 
   const isTraceRoute = String(to.query.trace || '') === '1' && Boolean(to.query.requestId)

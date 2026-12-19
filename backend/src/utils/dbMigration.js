@@ -423,6 +423,7 @@ async function runSchemaMigrations() {
   await ensureFinancialProfitFeatureSchema();
   await ensureFinancialReportMenu();
   await ensureApprovalHandledMenu();
+  await require('./webMenuAccess').ensureWebMenus(sequelize);
   await require('./employeeProfitMenu').ensureEmployeeProfitMenu(sequelize);
   console.log('[DB Schema] startup schema compatibility check completed');
 }

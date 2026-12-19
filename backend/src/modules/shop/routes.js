@@ -184,23 +184,47 @@ function privateRoutes(customer) {
   );
 }
 function admin(staff) {
+  const { requireMenu, allStores, hasMenu } = require('../../utils/webMenuAccess');
+  const shopMenu = requireMenu('/shop');
+  const referralsMenu = requireMenu('/customer-ops/referrals');
   staff.use('/shop', async (ctx, next) => {
-    const u = ctx.state.user;
-    S.admin(u);
-    if (!u.roles?.includes('boss') && !u.accessibleStoreIds?.includes('*')) {
-      const excluded = await Store.count({
-        where: { ...active, store_id: { [Op.notIn]: u.accessibleStoreIds || [] } },
-      });
-      if (!u.accessibleStoreIds?.length || excluded) S.fail(403, '公司商城仅向有全部门店权限的管理员开放');
-    }
+    if (!await allStores(ctx.state.user)) S.fail(403, '公司商城要求全部门店权限');
     await next();
   });
+  const adminOnly = (ctx, next) => {
+    S.admin(ctx.state.user);
+    return next();
+  };
+  staff.get(
+    '/shop/referral-rules',
+    referralsMenu,
+    get(async () => {
+      const { version, data: { days, rate, cap } } = await Config.findByPk('main');
+      return { version, days, rate, cap };
+    }),
+  );
+  staff.post(
+    '/shop/referral-rules',
+    referralsMenu,
+    ok(b => V.transaction(async t => {
+      const row = await Config.findByPk('main', V.lock(t));
+      check(b.version === row.version, '设置已更新，请刷新');
+      const data = { ...row.data, days: C.int(b.days, 1, 3650), rate: C.int(b.rate, 0, 1000), cap: C.int(b.cap, 0, 1000000000) };
+      await row.update({ version: row.version + 1, data }, { transaction: t });
+      return { saved: true };
+    })),
+  );
   staff.get(
     '/shop/config',
-    get(async () => {
+    shopMenu,
+    get(async (_, member, ctx) => {
       const row = await Config.findByPk('main');
+      const data = { ...row.data };
+      if (!await hasMenu(ctx.state.user, '/customer-ops/referrals')) {
+        for (const key of ['rate', 'days', 'cap']) delete data[key];
+      }
       return {
-        ...row.data,
+        ...data,
         tree: T.tree(row.data),
         version: row.version,
         options: await stores(),
@@ -211,10 +235,15 @@ function admin(staff) {
   );
   staff.post(
     '/shop/config',
-    ok((b) => V.transaction((t) => C.saveConfig(b, t))),
+    shopMenu,
+    ok(async (b, _, ctx) => {
+      const canEditRules = await hasMenu(ctx.state.user, '/customer-ops/referrals');
+      return V.transaction(t => C.saveConfig(b, t, canEditRules));
+    }),
   );
   staff.get(
     '/shop/overview',
+    shopMenu,
     get(async () => ({
       online: await Goods.count({ where: { online: true } }),
       pending: await Orders.count({ where: { state: '待联系' } }),
@@ -224,15 +253,18 @@ function admin(staff) {
   );
   staff.get(
     '/shop/pn',
+    shopMenu,
     get(async (q) => ({ match: P.resolve(await P.lookup([text(q.pn)]), q.pn) })),
   );
   const actor = (ctx) => text(String(ctx.state.user.staffId || ''));
   staff.post(
     '/shop/import/preview',
+    shopMenu,
     ok((b, m, ctx) => B.preview(b, actor(ctx))),
   );
   staff.post(
     '/shop/import/commit',
+    shopMenu,
     ok(async (b, m, ctx) => {
       const rows = [];
       for (const input of C.list(b.entries, 20)) {
@@ -247,30 +279,37 @@ function admin(staff) {
   );
   staff.post(
     '/shop/publish',
+    shopMenu,
     ok((b, m, ctx) => B.publish(b, actor(ctx))),
   );
   staff.get(
     '/shop/import/history',
+    shopMenu,
     get((q) => B.history(q)),
   );
   staff.get(
     '/shop/export',
+    shopMenu,
     get(() => B.exportGoods()),
   );
   staff.get(
     '/shop/goods',
+    shopMenu,
     get((q) => C.catalog(q, true)),
   );
   staff.post(
     '/shop/goods',
+    shopMenu,
     ok((b) => V.transaction((t) => C.save(b, t))),
   );
   staff.get(
     '/shop/orders',
+    shopMenu,
     get((q) => O.orders(q)),
   );
   staff.post(
     '/shop/state',
+    shopMenu,
     ok((b, m, ctx) => {
       check(b.state !== '已超时');
       return O.change(text(b.id), text(b.state), String(ctx.state.user.staffId), b.note);
@@ -278,10 +317,12 @@ function admin(staff) {
   );
   staff.get(
     '/shop/referrals',
+    referralsMenu,
     get((q) => report(q)),
   );
   staff.get(
     '/shop/qr',
+    adminOnly,
     get(async (q) => {
       const row = await Qr.findOne({ where: { staff: text(q.staff) } });
       return { url: await url(row?.image), member: row?.member || '' };
@@ -289,6 +330,7 @@ function admin(staff) {
   );
   staff.post(
     '/shop/qr',
+    adminOnly,
     ok(async (b) => {
       const staff = text(String(b.staff));
       check(await Staff.count({ where: { staff_id: staff, ...active } }), '员工不存在或已停用');

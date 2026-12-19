@@ -185,7 +185,7 @@ async function getRoles(ctx) {
   if (!ctx.state.user.roles.includes('boss')) where.role_code = { [Op.ne]: 'boss' };
   const roles = await Role.findAll({
     where,
-    attributes: ['role_id', 'name', 'description', 'is_system', 'status'],
+    attributes: ['role_id', 'role_code', 'name', 'description', 'is_system', 'status'],
     order: [['role_id', 'ASC']]
   });
   ctx.body = { code: 0, data: roles };
@@ -355,9 +355,12 @@ async function assignMenus(ctx) {
   if (!Array.isArray(menuIds)) ctx.throw(400, '菜单权限格式不正确');
   const uniqueMenuIds = [...new Set(menuIds.map(id => String(id || '').trim()).filter(Boolean))];
   const validMenus = uniqueMenuIds.length > 0
-    ? await Menu.findAll({ where: { menu_id: uniqueMenuIds, status: 1 }, attributes: ['menu_id'] })
+    ? await Menu.findAll({ where: { menu_id: uniqueMenuIds, status: 1 }, attributes: ['menu_id', 'path'] })
     : [];
   if (validMenus.length !== uniqueMenuIds.length) ctx.throw(400, '菜单权限中存在无效菜单');
+  if (role.role_code !== 'admin' && validMenus.some(menu => menu.path === '/inventory/thresholds')) {
+    ctx.throw(400, '库存经营阈值仅限管理员和老板');
+  }
 
   await sequelize.transaction(async transaction => {
     await RoleMenu.destroy({ where: { role_id: roleId }, transaction });

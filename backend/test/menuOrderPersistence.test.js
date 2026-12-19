@@ -26,3 +26,14 @@ test('menu seeding preserves administrator-managed hierarchy and order', () => {
     /INSERT INTO T_MENU \(MENU_ID, MENU_CODE, NAME, PARENT_ID, MENU_TYPE, PATH, ICON, SORT_ORDER, STATUS\)/
   );
 });
+
+test('Web navigation checks nested grants and flags only missing page routes', async () => {
+  const { missingMenuPaths, menuPaths } = await import('../../frontend/web/src/utils/webMenus.js');
+  const menus = [{ path: '/customer-ops/members', children: [{ path: '/customer-ops/referrals' }] }];
+  const routes = [{ path: 'customer-ops/referrals' }, { path: 'shop' }, { path: 'old', redirect: '/shop' },
+    { path: 'record/:id' }, { path: 'hidden', meta: { hidden: true } }];
+  assert.deepEqual(missingMenuPaths(routes, menus), ['/shop']);
+  menus.push({ path: '/shop' });
+  assert.deepEqual(missingMenuPaths(routes, menus), []);
+  assert.equal(menuPaths(menus).includes('/customer-ops/referrals'), true);
+});

@@ -120,6 +120,12 @@ test.before(async () => {
     M.Binding,
   ])
     await model.sync();
+  await sequelize.query('CREATE TABLE T_MENU (MENU_ID TEXT PRIMARY KEY, MENU_CODE TEXT UNIQUE, NAME TEXT, PARENT_ID TEXT, MENU_TYPE TEXT, PATH TEXT, ICON TEXT, SORT_ORDER INTEGER, STATUS INTEGER)');
+  await sequelize.query('CREATE TABLE T_ROLE (ROLE_ID TEXT PRIMARY KEY, ROLE_CODE TEXT, STATUS INTEGER)');
+  await sequelize.query('CREATE TABLE T_ROLE_MENU (ROLE_ID TEXT, MENU_ID TEXT, PRIMARY KEY(ROLE_ID,MENU_ID))');
+  await sequelize.query("INSERT INTO T_ROLE VALUES ('1','boss',1),('2','admin',1),('3','operator',1),('4','referrer',1),('5','staff',1)");
+  await sequelize.query("INSERT INTO T_MENU (MENU_ID,MENU_CODE,SORT_ORDER,STATUS) VALUES ('parent','customer_ops',9,1)");
+  await require('../src/utils/webMenuAccess').ensureWebMenus(sequelize);
   await A.migrate();
   await db.Product.bulkCreate(['p1', 'p2'].map((product_id) => ({ product_id, ...active })));
   await db.ProductPn.bulkCreate(
@@ -689,4 +695,91 @@ test('legacy product retains ID and configuration without inferred PN on repeate
   assert.ok(row.skus.every((s) => !s.pn));
   assert.equal(row.skus.length, prev.skus.length);
   assert.ok((await http('/shop/goods', boss, row)).id);
+});
+
+test('web menus preserve custom sorting, disabled status and revocations on startup', async () => {
+  const { ensureWebMenus, hasMenu, visibleMenus } = require('../src/utils/webMenuAccess');
+  const admin = { roles: ['admin'], accessibleStoreIds: ['*'] };
+  const [before] = await sequelize.query("SELECT * FROM T_MENU WHERE PATH='/customer-ops/referrals'");
+  assert.equal(before[0].PARENT_ID, 'parent');
+  assert.equal(await hasMenu(admin, '/inventory/thresholds'), true);
+  assert.equal(await hasMenu({ roles: ['staff'] }, '/reports/care-credit'), true);
+  await sequelize.query("UPDATE T_MENU SET PARENT_ID='parent', SORT_ORDER=33, STATUS=0 WHERE PATH='/inventory/thresholds'");
+  await sequelize.query("DELETE FROM T_ROLE_MENU WHERE ROLE_ID='2' AND MENU_ID IN (SELECT MENU_ID FROM T_MENU WHERE PATH='/shop')");
+  await ensureWebMenus(sequelize);
+  const [rows] = await sequelize.query('SELECT * FROM T_MENU');
+  assert.equal(rows.length, 5);
+  const thresholds = rows.find(r => r.PATH === '/inventory/thresholds');
+  assert.equal(thresholds.SORT_ORDER, 33);
+  assert.equal(thresholds.PARENT_ID, 'parent');
+  assert.equal(await hasMenu(admin, '/inventory/thresholds'), false);
+  await assert.rejects(http('/shop/orders', admin), { status: 403 });
+  const menus = rows.map(r => ({path:r.PATH}));
+  const scoped = await visibleMenus(menus, { roles: ['operator'], accessibleStoreIds: ['unknown'] });
+  assert.deepEqual(scoped.map(m => m.path), [null, '/reports/care-credit']);
+});
+
+test('independent shop and referral authorizations require full store access and expire immediately', async () => {
+  const shop = { staffId: '30', roles: ['operator'], accessibleStoreIds: ['*'] };
+  const referral = { staffId: '40', roles: ['referrer'], accessibleStoreIds: ['*'] };
+  await assert.rejects(http('/shop/orders', shop), { status: 403 });
+  await sequelize.query("INSERT INTO T_ROLE_MENU SELECT '3', MENU_ID FROM T_MENU WHERE PATH='/shop'");
+  await sequelize.query("INSERT INTO T_ROLE_MENU SELECT '4', MENU_ID FROM T_MENU WHERE PATH='/customer-ops/referrals'");
+  await assert.rejects(http('/shop/orders', { ...shop, accessibleStoreIds: ['unknown'] }), { status: 403 });
+  await assert.rejects(http('/shop/referrals', shop), { status: 403 });
+  await assert.rejects(http('/shop/referral-rules', shop, {}), { status: 403 });
+  await assert.rejects(http('/shop/config', referral), { status: 403 });
+  await assert.rejects(http('/shop/goods', referral, {}), { status: 403 });
+  await assert.rejects(http('/shop/qr', referral), { status: 403 });
+  await http('/shop/orders', shop);
+  await http('/shop/referrals', referral);
+  const both = { ...shop, roles: ['operator','referrer'] };
+  await http('/shop/referrals', both);
+  const cfg = await http('/shop/config', shop);
+  assert.equal('cap' in cfg, false);
+  const initial = await http('/shop/referral-rules', referral);
+  await http('/shop/config', shop, { ...cfg, cap: initial.cap + 1 });
+  const rules = await http('/shop/referral-rules', referral);
+  assert.equal(rules.cap, initial.cap);
+  await http('/shop/referral-rules', referral, { ...rules, cap: rules.cap + 1, minutes: 999 });
+  assert.equal((await http('/shop/config', shop)).minutes, cfg.minutes);
+  assert.equal((await http('/shop/referral-rules', referral)).cap, initial.cap + 1);
+  await assert.rejects(http('/shop/referral-rules', referral, rules), /设置已更新/);
+  await sequelize.query("DELETE FROM T_ROLE_MENU WHERE ROLE_ID='4'");
+  await assert.rejects(http('/shop/referrals', both), { status: 403 });
+  await http('/shop/orders', both);
+});
+
+test('system menu tree can move, grant and revoke a shop page using existing APIs', async () => {
+  const model = (tableName, keys, fields) => sequelize.define(tableName, Object.fromEntries(fields.map(key =>
+    [key, { field: key.toUpperCase(), type: ['status','sort_order'].includes(key) ? D.INTEGER : D.STRING,
+      primaryKey: keys.includes(key) }])), { tableName, timestamps: false });
+  db.Menu = model('T_MENU', ['menu_id'], ['menu_id','menu_code','name','parent_id','menu_type','path','icon','sort_order','status']);
+  db.Role = model('T_ROLE', ['role_id'], ['role_id','role_code','status']);
+  db.RoleMenu = model('T_ROLE_MENU', ['role_id','menu_id'], ['role_id','menu_id']);
+  const system = require('../src/modules/system/controller');
+  const ctx = { query: {}, params: { roleId: '4' }, request: { body: {} },
+    throw(status, message) { throw Object.assign(new Error(message), { status }); } };
+  await system.getMenus(ctx);
+  const menu = ctx.body.data.find(row => row.path === '/shop');
+  assert.equal(menu.name, '商城管理');
+  const thresholds = await db.Menu.findOne({ where: { path: '/inventory/thresholds' } });
+  await thresholds.update({ status: 1 });
+  ctx.request.body.menuIds = [thresholds.menu_id];
+  await assert.rejects(system.assignMenus(ctx), { status: 400 });
+  ctx.request.body.menuIds = [menu.menuId];
+  await system.assignMenus(ctx);
+  ctx.request.body.items = [{ menuId: menu.menuId, parentId: 'parent', sortOrder: 88 }];
+  await system.reorderMenus(ctx);
+  await require('../src/utils/webMenuAccess').ensureWebMenus(sequelize);
+  await system.getMenus(ctx);
+  const parent = ctx.body.data.find(row => row.menuId === 'parent');
+  assert.equal(parent.children.find(row => row.menuId === menu.menuId).sortOrder, 88);
+  await system.getRoleMenus(ctx);
+  assert.deepEqual(ctx.body.data, [menu.menuId]);
+  const user = { roles: ['referrer'], accessibleStoreIds: ['*'] };
+  await http('/shop/orders', user);
+  ctx.request.body.menuIds = [];
+  await system.assignMenus(ctx);
+  await assert.rejects(http('/shop/orders', user), { status: 403 });
 });

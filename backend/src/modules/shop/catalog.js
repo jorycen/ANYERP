@@ -40,9 +40,10 @@ const list = (x, max = 60) => {
   return x;
 };
 const names = (x) => [...new Set(list(x).map((v) => text(v)))];
-async function saveConfig(b, t) {
+async function saveConfig(b, t, canEditRules = true) {
   const row = await Config.findByPk('main', V.lock(t));
   check(b.version === row.version, '设置已更新，请刷新');
+  if (!canEditRules) b = { ...b, days: row.data.days, rate: row.data.rate, cap: row.data.cap };
   const stores = names(b.stores);
   check(
     (await Store.count({ where: { store_id: stores, ...active }, transaction: t })) === stores.length,

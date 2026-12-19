@@ -12,7 +12,7 @@
           <BusinessDashboard />
         </el-tab-pane>
 
-        <el-tab-pane label="CARE卡可用金" name="care-credit" lazy>
+        <el-tab-pane v-if="canSeeCare" label="CARE卡可用金" name="care-credit" lazy>
           <CareCreditReport />
         </el-tab-pane>
 
@@ -551,6 +551,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { menuPaths } from '../utils/webMenus'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as echarts from 'echarts'
 import api from '../api'
@@ -561,6 +562,10 @@ import EmployeeProfitSummary from '../components/EmployeeProfitSummary.vue'
 import CareCreditReport from '../components/CareCreditReport.vue'
 
 const route = useRoute()
+const canSeeCare = computed(() => {
+  const page = route.path
+  return page === '/reports/care-credit' || menuPaths(JSON.parse(localStorage.getItem('userInfo') || '{}').menus).includes('/reports/care-credit')
+})
 const activeTab = ref(String(route.meta.tab || 'dashboard'))
 const syncTabFromRoute = () => {
   const tab = String(route.meta.tab || 'dashboard')

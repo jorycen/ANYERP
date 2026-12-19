@@ -1,3 +1,4 @@
+const { visibleMenus } = require('../../utils/webMenuAccess');
 /**
  * 认证控制器
  */
@@ -110,7 +111,7 @@ async function login(ctx) {
       regionCodes: configuredRegions.codes,
       regionIds: configuredRegions.ids,
       storeIds: assignedStoreIds,
-      menus: buildMenuTree(menus)
+      menus: buildMenuTree(await visibleMenus(menus, { roles: roleCodes, accessibleStoreIds: assignedStoreIds }))
     }
   };
 }
@@ -184,7 +185,7 @@ async function getUserInfo(ctx) {
     regionCodes: configuredRegions.codes,
     regionIds: configuredRegions.ids,
     storeIds: assignedStoreIds,
-    menus: buildMenuTree(menus)
+    menus: buildMenuTree(await visibleMenus(menus, { roles: roleCodes, accessibleStoreIds: assignedStoreIds }))
   };
 }
 

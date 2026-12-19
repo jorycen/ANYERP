@@ -1,3 +1,4 @@
+const { requireMenu } = require('../../utils/webMenuAccess');
 /**
  * 库房管理路由
  */
@@ -34,8 +35,8 @@ router.get('/secondary-quotes/candidates', quotes.candidates);
 router.put('/secondary-quotes/:id/confirm', quotes.confirm);
 router.get('/secondary-quotes/comparison', compare);
 router.get('/secondary-quotes/history', history);
-router.get('/threshold-config', thresholdConfig.list);
-router.post('/threshold-config', requireRole('admin', 'boss'), thresholdConfig.save);
+router.get('/threshold-config', requireRole('admin', 'boss'), requireMenu('/inventory/thresholds'), thresholdConfig.list);
+router.post('/threshold-config', requireRole('admin', 'boss'), requireMenu('/inventory/thresholds'), thresholdConfig.save);
 router.get('/list/export', exportList);
 router.get('/summary-export-ticket', createSummaryExportTicket);
 router.get('/summary-export', exportSummaryList);

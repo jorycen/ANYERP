@@ -96,6 +96,8 @@
             :closable="false"
             class="menu-order-alert"
           />
+          <el-alert v-if="unregisteredMenus.length" type="warning" :closable="false"
+            :title="'以下页面尚未注册到后台菜单，暂时无法授权：' + unregisteredMenus.join('、')" />
           <el-tree
             :data="menuData"
             :props="{ label: 'name', children: 'children' }"
@@ -924,11 +926,12 @@
     <el-dialog v-model="menuDialogVisible" title="菜单权限" width="400px">
       <el-form label-width="100px">
         <el-form-item label="角色">{{ currentRole?.name }}</el-form-item>
+        <el-alert type="info" :closable="false" title="商城管理、推荐管理还需全部门店权限。库存经营阈值仅限管理员和老板。" />
         <el-form-item label="菜单权限">
           <el-tree
             ref="menuTreeRef"
             :data="roleMenuData"
-            :props="{ label: 'name', children: 'children' }"
+            :props="{ label: 'name', children: 'children', disabled: menuDisabledForRole }"
             show-checkbox
             check-strictly
             node-key="menuId"
@@ -947,7 +950,8 @@
 <script setup>
 import CouponPlansEditor from '../components/CouponPlansEditor.vue'
 import { ref, reactive, computed, onMounted, nextTick, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { missingMenuPaths } from '../utils/webMenus'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
 import StaffShopQr from '../components/StaffShopQr.vue'
@@ -966,6 +970,8 @@ const syncTabFromRoute = () => {
 const userData = ref([])
 const roleData = ref([])
 const menuData = ref([])
+const menuRoutes = useRouter().options.routes.find(r => r.path === '/')?.children || []
+const unregisteredMenus = ref([])
 const menuReorderDirty = ref(false)
 const menuReorderSaving = ref(false)
 const stores = ref([])
@@ -1320,6 +1326,7 @@ const loadMenus = async () => {
   try {
     const res = await api.getMenus()
     menuData.value = Array.isArray(res) ? res : (res.code === 0 ? res.data || [] : [])
+    unregisteredMenus.value = missingMenuPaths(menuRoutes, menuData.value)
     menuReorderDirty.value = false
   } catch (err) { ElMessage.error('加载菜单失败') }
 }
@@ -1554,6 +1561,9 @@ const handleAssignScope = async (row) => {
   }
   storeDialogVisible.value = true
 }
+
+const menuDisabledForRole = menu => menu.path === '/inventory/thresholds'
+  && !['admin', 'boss'].includes(currentRole.value?.role_code)
 
 const handleRoleMenus = async (row) => {
   const request = ++roleMenuRequest

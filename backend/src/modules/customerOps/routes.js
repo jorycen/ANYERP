@@ -248,7 +248,8 @@ staff.post('/orders/:id/claim-code', async ctx => {
   const command = Buffer.concat([Buffer.from([0x1d,0x76,0x30,0,stride & 255,stride >> 8,png.height & 255,png.height >> 8]),raster]);
   ctx.body = { ...data, eligible: true, image: `data:image/png;base64,${PNG.sync.write(png).toString('base64')}`, printBase64: command.toString('base64') };
 });
-// Management pages are restricted to admins in phase one; staff only get redemption APIs.
+// Shop routes enforce their own menu and company-wide scope before the admin-only routes below.
+shop.admin(staff);
 staff.use(async (ctx, next) => {
   S.admin(ctx.state.user);
   const scopeId = ctx.query.distributor_id || ctx.request.body?.distributor_id;
@@ -430,5 +431,4 @@ staff.post('/claims/:id/approve', async ctx => {
     return { approved: true };
   });
 });
-shop.admin(staff);
 module.exports = { customer, staff };

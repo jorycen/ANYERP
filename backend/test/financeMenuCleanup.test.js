@@ -19,6 +19,6 @@ test('费用菜单统一为费用报销管理并停用独立报销结算菜单',
   assert.match(financeView, /label="费用\/报销管理" name="expense"/);
   assert.doesNotMatch(financeView, /<el-tab-pane label="报销结算"/);
   assert.match(layout, /'\/finance\/expense': '费用\/报销管理'/);
-  assert.match(router, /path: 'finance\/reimbursement'[\s\S]*redirect: '\/finance\/expense'/);
+  assert.match(router, /path: 'finance\/reimbursement'[\s\S]*redirect: '\/finance\/expense\?view=reimbursement-query'/);
   assert.match(miniPage, /费用\/报销管理/);
 });

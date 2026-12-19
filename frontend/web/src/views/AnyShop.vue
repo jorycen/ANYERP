@@ -200,7 +200,7 @@
         ></el-form-item
       >
       <el-form-item
-        ><el-button type="primary" @click="submit('config', cfg)">保存设置</el-button></el-form-item
+        ><el-button type="primary" @click="submit(referrals ? 'referral-rules' : 'config', cfg)">保存设置</el-button></el-form-item
       ></el-form
     >
     <el-dialog v-model="dialog" title="编辑商城商品" width="min(1280px,96vw)" destroy-on-close>
@@ -366,7 +366,7 @@ async function load() {
   error.value = '';
   try {
     const [settings, summary, data] = await Promise.all([
-      get('config'),
+      get(referrals.value ? 'referral-rules' : 'config'),
       referrals.value ? {} : get('overview'),
       table.value
         ? get(referrals.value ? 'referrals' : tab.value, {

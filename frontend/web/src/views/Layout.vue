@@ -190,6 +190,7 @@ const pageTitles = {
   '/sales/subsidy-photos': '国补照片',
   '/inventory/summary': '库存汇总',
   '/inventory/sn-inventory': 'SN库存清单',
+  '/inventory/thresholds': '库存经营阈值',
   '/shop': '商城管理',
   '/customer-ops/referrals': '推荐管理',
   '/inventory/batch-maintenance': '批量维护',
@@ -282,15 +283,6 @@ async function refreshUserMenus() {
   menuTree.value = isSalesQueryOnly(userInfo)
     ? getManagerMirrorMenus()
     : buildMenuTree(menus)
-  ensureCareCreditMenu(userInfo, menuTree.value)
-  const roles = userInfo.roles?.length ? userInfo.roles : String(userInfo.roleCode || '').split(',')
-  if (!isSalesQueryOnly(userInfo) && roles.some(r=>['boss','admin'].includes(r))) {
-    menuTree.value.push({ menuCode:'anyshop', name:'商城管理', path:'/shop', icon:'Goods' })
-    const refMenu = { menuCode:'shop-referrals', name:'推荐管理', path:'/customer-ops/referrals' }
-    const group = menuTree.value.find(item=>item.children?.some(child=>child.path?.startsWith('/customer-ops/')))
-    if (group) group.children.push(refMenu)
-    else menuTree.value.push({ menuCode:'shop-members', name:'会员中心', children:[refMenu] })
-  }
 }
 
 onMounted(() => {
@@ -298,24 +290,6 @@ onMounted(() => {
   refreshUserMenus()
 })
 onUnmounted(() => window.removeEventListener('role-menu-permissions-saved', refreshUserMenus))
-
-function ensureCareCreditMenu(userInfo, menuTree) {
-  const roles = Array.isArray(userInfo.roles) && userInfo.roles.length
-    ? userInfo.roles
-    : String(userInfo.roleCode || '').split(',')
-  const supportedRoles = new Set(['admin', 'boss', 'finance', 'purchaser', 'manager', 'store_manager', 'clerk', 'staff'])
-  if (!roles.some(role => supportedRoles.has(String(role).trim().toLowerCase()))) return
-
-  let reportsMenu = menuTree.find(menu => menu.menuCode === 'reports' || menu.path === '/reports')
-  if (!reportsMenu) {
-    reportsMenu = { menuCode: 'reports', name: '报表统计', path: '/reports', icon: 'DataAnalysis', children: [] }
-    menuTree.push(reportsMenu)
-  }
-  reportsMenu.children ||= []
-  if (!reportsMenu.children.some(menu => menu.path === '/reports/care-credit' || menu.menuCode === 'reports_care_credit')) {
-    reportsMenu.children.push({ menuCode: 'reports_care_credit', name: 'CARE卡可用金', path: '/reports/care-credit' })
-  }
-}
 
 function getManagerMirrorMenus() {
   return [
