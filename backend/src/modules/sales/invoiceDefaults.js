@@ -1,4 +1,4 @@
-const { isMallCoupon, mallCouponTax } = require('./mallCouponTax');
+const { isMallCoupon } = require('./mallCouponTax');
 // Form defaults only: never rewrites submitted invoice choices or historical orders.
 function corporateInvoiceDefaults(body = {}) {
   const payments = Array.isArray(body.payments) ? body.payments : [];
@@ -35,7 +35,7 @@ function salesInvoiceDefaults(body = {}) {
   }
   if (!national && !education && !lenovoCoupons.length && !mallCoupon && !recovery) return corporateInvoiceDefaults(body);
   const couponAmount = lenovoCoupons.reduce((sum, row) => sum + cents(row.amount), 0);
-  const amount = Math.max(0, cents(body.totalAmount) - cents(body.discountAmount) - education - couponAmount - cents(mallCouponTax(payments).faceAmount));
+  const amount = Math.max(0, cents(body.totalAmount) - cents(body.discountAmount) - education - couponAmount);
   const corporate = payments.some(row => method(row) === '对公转账');
   return {
     applies: true,

@@ -238,7 +238,8 @@ function calculateGrossProfitValues({
       return {
         ...item,
         amount,
-        ...(includeMallCouponTax && isMallCoupon(item) ? { mallCouponVatIncluded: true } : {}),
+        // Explicit false distinguishes current sales from unmarked historical payments.
+        ...(isMallCoupon(item) ? { mallCouponVatIncluded: includeMallCouponTax || item.mallCouponVatIncluded === true } : {}),
         taxRate
       };
     });
@@ -1073,7 +1074,7 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
       payments: paymentDetails
     }).invoiceAmount;
     if (maximum != null && roundMoney(order.invoice_amount) > Number(maximum)) {
-      throw Object.assign(new Error(`商品开票金额须扣除商场券面额，最高可开 ¥${maximum}`), { status: 400 });
+      throw Object.assign(new Error(`商品开票金额超过可开票上限，最高可开 ¥${maximum}`), { status: 400 });
     }
   }
   // Final snapshots keep commercial inputs frozen, but their embedded tax
@@ -1146,7 +1147,7 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
     freightCostDetails,
     invoiceAmount: order.invoice_amount,
     invoiceStatus: order.invoice_status,
-    includeMallCouponTax: !frozenInputs || parseJsonArray(existing.payment_fee_details).some(item => item.mallCouponVatIncluded),
+    includeMallCouponTax: frozenInputs && parseJsonArray(existing.payment_fee_details).some(item => item.mallCouponVatIncluded),
     formulaVersion,
     externalAdjustmentEligible: productPricingDetails.some(item => item.externalAdjustmentEligible)
   }); } catch (error) {

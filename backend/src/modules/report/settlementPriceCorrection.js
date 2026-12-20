@@ -167,7 +167,7 @@ async function select(ctx, orderId, input = null, transaction = null, includeInv
   const frozenPayments = json(snapshot.payment_fee_details, []);
   const historicalMallCouponAvailable = order.invoice_status === '不开票'
     && Array.isArray(frozenPayments) && mallCouponTax(frozenPayments).taxAmount > 0
-    && !frozenPayments.some(row => row.mallCouponVatIncluded);
+    && !frozenPayments.some(row => row.mallCouponVatIncluded != null);
   if (!input) return { options: optionsList, historicalMallCouponAvailable, invoiceAmount: snapshot.invoice_amount === null || snapshot.invoice_amount === undefined ? null : Number(snapshot.invoice_amount), invoiceStatus: order.invoice_status };
   if (isInvoiceCorrection(input.type)) {
     const historicalTax = input.type === HISTORICAL_TAX_TYPE;
