@@ -25,7 +25,7 @@
     </div>
 
     <el-alert
-      title="这里记录已上账返利。可在本页批量选择返利单并关联待下账返利池明细；关联仅勾稽两边金额，不重复增加返利余额。"
+      title="关联仅核对金额，不会重复增加返利余额。"
       type="info"
       :closable="false"
       show-icon

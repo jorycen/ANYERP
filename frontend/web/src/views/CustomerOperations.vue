@@ -71,13 +71,13 @@
             <el-button :loading="imageUploading">{{ imageUploading ? '上传中…' : '选择图片' }}</el-button>
           </el-upload>
           <el-image v-if="rewardImageUrl" :src="rewardImageUrl" fit="contain" style="width: 120px; height: 120px; margin-top: 8px; border: 1px solid #e5e7eb;" />
-          <div class="form-help">图片会自动上传到云存储，保存时只记录文件地址。</div>
+
         </el-form-item>
         <el-form-item label="简短介绍"><el-input v-model="reward.description" type="textarea" :rows="2" /></el-form-item>
         <el-form-item label="参考价值（元）"><el-input v-model="reward.original_price" /></el-form-item>
         <el-form-item label="兑换方式"><el-radio-group v-model="exchangeMode"><el-radio value="points" label="points">纯积分</el-radio><el-radio value="mixed" label="mixed" :disabled="reward.kind==='coupon'">积分＋现金</el-radio></el-radio-group></el-form-item>
         <el-form-item label="所需积分"><el-input v-model="reward.points" placeholder="例如800" /></el-form-item>
-        <el-form-item v-if="exchangeMode==='mixed'" label="到店支付（元）"><el-input v-model="reward.cash_required" placeholder="例如39" /><div class="form-help">门店线下收款，member小程序只展示金额，不发起在线支付。</div></el-form-item>
+        <el-form-item v-if="exchangeMode==='mixed'" label="到店支付（元）"><el-input v-model="reward.cash_required" placeholder="例如39" /><div class="form-help">请在门店线下收款，小程序不支持在线支付。</div></el-form-item>
         <el-form-item label="小程序展示"><el-tag size="large">{{reward.points || '0'}}积分{{exchangeMode==='mixed'?' + ¥'+(reward.cash_required || '0'):''}}</el-tag><span v-if="exchangeMode==='mixed'">现金到店支付</span></el-form-item>
         <el-form-item label="展示优先级"><el-input-number v-model="reward.sort" :min="-1000000" :max="1000000" /><span>同等可兑条件下，数值越大越靠前</span></el-form-item>
         <el-form-item label="兑换开始"><el-date-picker v-model="reward.valid_start_time" type="datetime" placeholder="不限" /></el-form-item>

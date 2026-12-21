@@ -312,6 +312,9 @@ async function ensureWaybillSchema() {
 }
 
 async function runSchemaMigrations() {
+  await checkAndAddColumn('T_PURCHASE_REQUEST', 'DISPLAY_SALE', 'JSON NULL COMMENT "铺货归档关联销售单及锁定SN"', 'REQUEST_NO');
+  // The ORM selects this column on every purchase request, including non-display orders.
+  await sequelize.query('SELECT DISPLAY_SALE FROM T_PURCHASE_REQUEST LIMIT 0');
   await ensureProductPurchaseAllowedSchema();
   await checkAndCreateTable('T_SERVICE_PROVIDER_QUARTER_TARGET', `
     CREATE TABLE T_SERVICE_PROVIDER_QUARTER_TARGET (

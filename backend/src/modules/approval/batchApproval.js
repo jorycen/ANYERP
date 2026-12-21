@@ -75,6 +75,7 @@ async function resolve(item, user) {
   if (!runtime.visible(user, await runtime.context(type, row))) throw new Error('无权审批该门店或经销商的单据');
   let zeroCostNotice;
   if (type === 'purchase_request') {
+    if (row.display_sale) throw new Error('铺货转采购请进入详情确认供应商与单价');
     const items = await M.PurchaseRequestItem.findAll({ where: { request_id: id } });
     zeroCostNotice = require('../purchase/zeroCost').zeroCostNotice(items);
     if (items.some(item => Number(item.is_used_product) === 1 && !item.product_id)) throw new Error('请进入详情确认新建商品类别');

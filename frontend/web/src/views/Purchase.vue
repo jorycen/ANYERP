@@ -356,7 +356,7 @@
             <el-tag :type="getStatusType(currentRequest.display_status || currentRequest.status)">{{ getStatusText(currentRequest.display_status || currentRequest.status) }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="供应商">{{ currentRequest.supplier_name }}</el-descriptions-item>
-          <el-descriptions-item label="毛利成本口径">按每个采购商品明细的选择写入商品标签</el-descriptions-item>
+
           <el-descriptions-item label="付款方式">{{ getPaymentMethodText(currentRequest.payment_method) }}</el-descriptions-item>
           <el-descriptions-item label="采购凭证类型">{{ currentRequest.invoice_type || '-' }}</el-descriptions-item>
           <el-descriptions-item label="配送平台">{{ currentRequest.freight_platform_name || '-' }}</el-descriptions-item>
@@ -385,7 +385,7 @@
 
         <h4 class="mt-20">关联单据流</h4>
         <el-alert
-          title="可从采购申请、入库单、采购退单/调整单和实际退库单相互追溯；数量和金额保留业务正负方向。"
+          title="可追溯采购、入库及退库单据，正负数表示业务方向。"
           type="info"
           :closable="false"
           show-icon
@@ -672,7 +672,7 @@
     <el-dialog v-model="approveDialogVisible" title="审批采购申请" width="760px">
       <PurchaseApprovalEditor v-model="purchaseApprovalEdit" />
       <el-form :model="approveForm" label-width="100px">
-        <el-form-item label="毛利成本口径">各商品按申请明细中选择的口径写入商品标签</el-form-item>
+
         <el-form-item label="审批结果">
           <el-radio-group v-model="approveForm.action">
             <el-radio value="approved">通过</el-radio>
@@ -842,7 +842,7 @@ import api from '../api'
 import DocumentRemarkEditor from '../components/DocumentRemarkEditor.vue'
 import { mergePurchaseProductOptions } from '../utils/purchaseProducts'
 import PurchaseApprovalEditor from '../components/PurchaseApprovalEditor.vue'
-import { purchaseApprovalForm, purchaseApprovalPayload } from '../utils/purchaseApproval'
+import { displayPurchasePayload, purchaseApprovalForm, purchaseApprovalPayload } from '../utils/purchaseApproval'
 import { saveDraft, loadDraft, clearDraft, cloneDraft } from '../utils/draft'
 import { getUserInfo, hasRole, isStoreUser } from '../utils/user'
 
@@ -1577,7 +1577,7 @@ const handleApproveSubmit = async () => {
     const res = await api.approvePurchaseRequest(currentRequest.value.request_id, {
       status: approveForm.action,
       comment: approveForm.comment,
-      ...(approveForm.action === 'approved' && purchaseApprovalEdit.value ? { purchaseEdits: purchaseApprovalPayload(purchaseApprovalEdit.value) } : {})
+      ...(approveForm.action === 'approved' && purchaseApprovalEdit.value ? { ...displayPurchasePayload(purchaseApprovalEdit.value), purchaseEdits: purchaseApprovalPayload(purchaseApprovalEdit.value) } : {})
     })
     if (res.code === 0) {
       ElMessage.success('审批成功')

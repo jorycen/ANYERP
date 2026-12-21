@@ -41,32 +41,30 @@ function roundMoney(value) {
   return Math.round((toNumber(value) + Number.EPSILON) * 100) / 100;
 }
 
-const EXTERNAL_FEE_EXEMPT_CATEGORIES = new Set(['选件', '配件', '电脑配件', '售后']);
+// Only classify fresh pricing lines. Archived lines keep their original exemption flag.
+const COMPUTER_CATEGORY = /^(?:商用|家用|游戏|二手)?(?:笔记本|台机|台式机|台式|一体机)(?:电脑)?$/;
+const EXCLUDED_CATEGORY = /手机|平板|ipad|iphone|配件|选件|维修|售后|耗材|服务|内存|硬盘|显示器/i;
 
 function isExternalFeeExemptProduct(product, categoryById = new Map()) {
+  const path = [];
   let node = categoryById.get(String(product.category_id || ''));
-  const hasCatalogCategory = Boolean(node);
   const visited = new Set();
   while (node && !visited.has(node.category_id)) {
-    if (EXTERNAL_FEE_EXEMPT_CATEGORIES.has(String(node.name || '').trim())) return true;
+    path.push(node.name);
     visited.add(node.category_id);
     node = categoryById.get(String(node.parent_id || ''));
   }
-  if (hasCatalogCategory) return false;
-  return String(product.category || '').split('/').some(part => EXTERNAL_FEE_EXEMPT_CATEGORIES.has(part.trim()));
+  if (!path.length) path.push(product.category_path_legacy || product.category || '');
+  const parts = path.flatMap(name => String(name || '').split('/')).map(part => part.trim());
+  return parts.some(part => EXCLUDED_CATEGORY.test(part)) || !parts.some(part => COMPUTER_CATEGORY.test(part));
 }
 
 function isExternalAdjustmentEligibleProduct(item = {}) {
-  if (Object.prototype.hasOwnProperty.call(item, 'externalAdjustmentEligible')) {
-    return item.externalAdjustmentEligible === true;
-  }
-  if (Object.prototype.hasOwnProperty.call(item, 'external_adjustment_eligible')) {
-    return item.external_adjustment_eligible === true;
-  }
-  const { category = '', productName = '', accessoryType = '' } = item;
-  const text = `${category} ${productName} ${accessoryType}`.toLowerCase();
-  if (/配件|维修|服务|安装|保养|耗材/.test(text)) return false;
-  return /电脑|笔记本|台式机|台机|一体机|主机|平板|ipad|手机|iphone/.test(text);
+  if (item.externalAdjustmentExempt === true) return false;
+  if (item.externalAdjustmentEligible !== undefined) return item.externalAdjustmentEligible === true;
+  if (item.external_adjustment_eligible !== undefined) return item.external_adjustment_eligible === true;
+  if (item.isServiceProvider === true) return false;
+  return !isExternalFeeExemptProduct({category:item.category || item.productName});
 }
 
 function isPurchasePricedLine(item = {}) {
@@ -716,12 +714,7 @@ async function buildProductPricingDetails(orderId, transaction) {
     };
     const quantity = Number(row.quantity || 1);
     const externalAdjustmentExempt = isExternalFeeExemptProduct(product, categoryById);
-    const externalAdjustmentEligible = !externalAdjustmentExempt && !effectivePricing.isCompanyPriced && effectivePricing.grossProfitUpliftAmount > 0 &&
-      isExternalAdjustmentEligibleProduct({
-        category: product.category,
-        productName: row.product_name || product.name,
-        accessoryType: product.accessory_type
-      });
+    const externalAdjustmentEligible = !externalAdjustmentExempt && !effectivePricing.isCompanyPriced && effectivePricing.grossProfitUpliftAmount > 0;
     const policy = salesCostPolicy(row.pn_code, product, categoryById);
     return applySalesCostPolicy({
       ...(policy ? { salesCostPolicy: policy } : {}),

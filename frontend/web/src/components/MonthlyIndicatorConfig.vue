@@ -63,7 +63,7 @@
   </el-dialog>
 
   <el-dialog v-model="definitionsVisible" title="指标配置" width="820px">
-    <el-alert title="这里定义指标和考核口径。门店和目标值在月度任务主页面下发时填写。" type="info" :closable="false" />
+    <el-alert title="门店和目标值在下发任务时填写。" type="info" :closable="false" />
     <el-button type="primary" style="margin: 12px 0" @click="openDefinition()">新增指标定义</el-button>
     <el-table :data="data.definitions" stripe border>
       <el-table-column prop="name" label="指标名称" />
@@ -251,7 +251,7 @@ async function load() {
   try {
     const response = await api.getMonthlyIndicators({ monthKey: monthKey.value, ...filters })
     if (id !== request) return
-    if (!Array.isArray(response.data?.groupedOverview)) throw new Error('请部署支持公司指标总览的后台版本')
+    if (!Array.isArray(response.data?.groupedOverview)) throw new Error('公司指标总览暂不可用。')
     data.value = response.data
     if(storeGroup.value)storeGroup.value=data.value.groupedOverview.find(r=>r.id===storeGroup.value.id)||null
     if(!storeGroup.value)storesVisible.value=false

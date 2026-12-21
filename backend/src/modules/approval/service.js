@@ -26,11 +26,13 @@ function parseJson(value, fallback = {}) {
   try { return value ? JSON.parse(value) : fallback; } catch (error) { return fallback; }
 }
 
+const routes = require('./applicantRoutes');
 function normalizeFlowConfig(config) {
   const input = parseJson(config, {});
   const nodes = Array.isArray(input.nodes) ? input.nodes : [];
   if (nodes.length === 0) throw new Error('审批流程至少需要一个审批节点');
   return {
+    ...(input.applicantRoutes===undefined ? {} : {applicantRoutes:routes.validate(input.applicantRoutes)}),
     nodes: nodes.map((node, index) => {
       const signMode = node.signMode || node.sign_mode || 'serial';
       if (!['serial', 'or'].includes(signMode)) throw new Error(`第${index + 1}个节点的签批方式无效`);
@@ -172,7 +174,9 @@ async function resolveApprovers(node, instance, transaction, { allowEmpty = fals
   const supervisorDistributorIds = new Set();
   for (const rule of node.approvers || []) {
     if (rule.type === 'fixed_user' && rule.staffId) fixedUserIds.add(Number(rule.staffId));
-    const resolvedIds = await resolveRule(rule, subject, transaction);
+    const target = rule.type==='store_manager' && instance.managerStoreId!==undefined
+      ? {...subject,store_id:instance.managerStoreId} : subject;
+    const resolvedIds = await resolveRule(rule, target, transaction);
     if (rule.type === 'direct_supervisor') {
       const scopeIds = rule.scope === 'subject_distributor' ? supervisorDistributorIds : supervisorStoreIds;
       resolvedIds.forEach(id => scopeIds.add(Number(id)));
@@ -282,11 +286,11 @@ async function createNodeTasks(instance, config, nodeIndex, roundNo, transaction
   const canSkipManager = managerRules.length && (config.skipApplicantStoreManager || roundNo > 0);
   const managed = parseJson(instance.payload_json, {}).managedBusiness;
   let activeNode = node;
-  if (canSkipManager && (remainingRules.length || config.nodes[nodeIndex + 1] || !managed)) {
-    const managerIds = await resolveApprovers({ ...node, approvers: managerRules }, instance, transaction, { allowEmpty: true });
+  if (canSkipManager && (remainingRules.length || config.nodes[nodeIndex + 1] || !managed || instance.business_type==='sale_share')) {
+    const managerIds = await resolveApprovers({ ...node, approvers: managerRules }, {subject_staff_id:instance.subject_staff_id,store_id:instance.store_id,distributor_id:instance.distributor_id,managerStoreId:config.managerStoreId}, transaction, { allowEmpty: true });
     if (!managerIds.length || managerIds.includes(requester)) {
       await writeLog(instance.instance_id, null, 'skip_store_manager', actor || { staffId: requester },
-        managerIds.length ? '申请人是单据所属门店店长，跳过店长审批' : '单据所属门店无可用店长，跳过店长审批',
+        managerIds.length ? '发起人本人是所属门店店长，跳过店长审批' : '发起人所属门店无可用店长，跳过店长审批',
         { nodeIndex, nodeName: node.name, staffId: requester }, transaction);
       if (!remainingRules.length) {
         return createNodeTasks(instance, config, nodeIndex + 1, roundNo, transaction, actor, completionComment);
@@ -294,7 +298,7 @@ async function createNodeTasks(instance, config, nodeIndex, roundNo, transaction
       activeNode = { ...node, approvers: remainingRules };
     }
   }
-  const assigneeIds = await resolveApprovers(activeNode, instance, transaction);
+  const assigneeIds = await resolveApprovers(activeNode, {subject_staff_id:instance.subject_staff_id,store_id:instance.store_id,distributor_id:instance.distributor_id,managerStoreId:config.managerStoreId}, transaction);
   const rows = assigneeIds.map((staffId, index) => ({
     task_id: generateUUID(),
     instance_id: instance.instance_id,
@@ -321,9 +325,14 @@ async function startInstance(input, actor, transaction) {
     transaction
   });
   if (!flow) throw new Error('没有找到已发布的审批流程');
-  const config = normalizeFlowConfig(flow.config_json);
+  const definition = normalizeFlowConfig(routes.configFor(flow,parseJson(flow.config_json)));
+  const config = routes.select(definition,input.historical ? null : actor.staffId);
   const subjectStaffId = asStaffId(input.subjectStaffId) || Number(actor.staffId);
   const subject = await getSubject(subjectStaffId, transaction);
+  if (!input.historical && config.nodes.some(n=>n.approvers.some(r=>r.type==='store_manager'))) {
+    const applicant=Number(actor.staffId)===Number(subjectStaffId)?subject:await getSubject(actor.staffId,transaction);
+    config.managerStoreId=applicant.store_id || null;
+  }
   if (!input.payload?.managedBusiness && actor.distributorId && subject.distributor_id !== actor.distributorId && !actor.roles?.includes('boss')) {
     throw new Error('审批主题员工不在当前经销商范围内');
   }
@@ -364,7 +373,7 @@ async function getConfiguredFlowNodeApprovers({ flowCode, businessType, subjectS
     transaction
   });
   if (!flow) return null;
-  const config = normalizeFlowConfig(flow.config_json);
+  const config = routes.select(normalizeFlowConfig(routes.configFor(flow,parseJson(flow.config_json))),subjectStaffId);
   const node = config.nodes[Number(nodeIndex)];
   if (!node) return [];
   return resolveApprovers(node, { subject_staff_id: subjectStaffId }, transaction);

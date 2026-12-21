@@ -9,7 +9,7 @@
         <div class="brand-message">
           <p class="brand-kicker">连锁经营管理平台</p>
           <h1>让门店经营数据<br>清晰、准确、可追溯</h1>
-          <p class="brand-description">统一管理销售、库存、采购、财务与经营分析，帮助团队更快完成每天的关键工作。</p>
+
         </div>
         <div class="brand-points">
           <span>多门店协同</span>
@@ -27,7 +27,7 @@
         <div class="login-header">
           <p>欢迎回来</p>
           <h2>登录 ANY-ERP</h2>
-          <span>使用你的员工账号进入系统</span>
+
         </div>
         <el-form ref="formRef" :model="form" :rules="rules" class="login-form" label-position="top">
           <el-form-item prop="phone" label="手机号">

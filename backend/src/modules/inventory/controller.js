@@ -195,6 +195,7 @@ const TRANSFER_REQUEST_STATUSES = new Set(['pending', 'requested', 'applied', 's
 function getSnStatusLabel(status) {
   const labels = {
     in_stock: '在库',
+    display_hold: '待采购确认',
     reserved: '已占用',
     occupied: '已占用',
     sold: '已销售',
@@ -210,7 +211,7 @@ function getSnStatusLabel(status) {
 function getSnInventoryStatusFilter(status) {
   const filters = {
     in_stock: ['in_stock'],
-    occupied: ['reserved', 'occupied'],
+    occupied: ['reserved', 'occupied', 'display_hold'],
     sold: ['sold']
   };
   return filters[String(status || '').trim()] || [];
@@ -542,7 +543,7 @@ function buildSnListBusinessOrder(db = sequelize) {
   const sortPrioritySql = `CASE
     WHEN \`ProductSn\`.\`status\` = 'in_stock' AND \`ProductSn\`.\`inventory_type\` = 'normal_qty' THEN 10
     WHEN \`ProductSn\`.\`status\` = 'in_stock' AND \`ProductSn\`.\`inventory_type\` = 'display_qty' THEN 20
-    WHEN \`ProductSn\`.\`status\` IN ('reserved', 'occupied')
+    WHEN \`ProductSn\`.\`status\` IN ('reserved', 'occupied', 'display_hold')
       OR (\`ProductSn\`.\`status\` = 'in_stock' AND \`ProductSn\`.\`inventory_type\` = 'pending_qty') THEN 30
     WHEN \`ProductSn\`.\`status\` = 'in_stock' AND \`ProductSn\`.\`inventory_type\` = 'demo_qty' THEN 40
     WHEN \`ProductSn\`.\`status\` = 'in_stock' AND \`ProductSn\`.\`inventory_type\` = 'rental_demo_qty' THEN 50
@@ -550,7 +551,7 @@ function buildSnListBusinessOrder(db = sequelize) {
     WHEN \`ProductSn\`.\`status\` = 'sold' THEN 90
     ELSE 99
   END`;
-  const currentInventorySql = `(\`ProductSn\`.\`status\` IN ('reserved', 'occupied')
+  const currentInventorySql = `(\`ProductSn\`.\`status\` IN ('reserved', 'occupied', 'display_hold')
     OR (\`ProductSn\`.\`status\` = 'in_stock' AND \`ProductSn\`.\`inventory_type\` IN (
       'normal_qty', 'display_qty', 'pending_qty', 'demo_qty', 'rental_demo_qty', 'unsellable_qty'
     )))`;
@@ -628,7 +629,7 @@ async function getSnInventoryList(ctx) {
   }
 
   const where = [
-    "sn.STATUS IN ('in_stock', 'reserved', 'occupied', 'sold')",
+    "sn.STATUS IN ('in_stock', 'reserved', 'occupied', 'display_hold', 'sold')",
     'sn.IS_DELETED = 0',
     'p.IS_DELETED = 0',
     'p.STATUS = 1',

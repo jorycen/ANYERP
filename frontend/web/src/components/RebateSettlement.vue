@@ -34,13 +34,7 @@
       <el-button @click="resetQuery">重置</el-button>
     </div>
 
-    <el-alert
-      title="这里汇总等待关联已上账返利的应收明细。可从本页选择待下账返利关联已上账单，也可从已上账返利页反向选择待下账明细。"
-      type="info"
-      :closable="false"
-      show-icon
-      class="page-alert"
-    />
+    <details style="margin:6px 0 10px;font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)"><summary style="cursor:pointer;color:var(--el-color-primary)">返利关联说明</summary><div style="padding:6px 0">这里汇总等待关联已上账返利的应收明细。可从本页选择待下账返利关联已上账单，也可从已上账返利页反向选择待下账明细。</div></details>
 
     <el-table :data="rows" border stripe v-loading="loading" @selection-change="handleSelectionChange">
       <el-table-column

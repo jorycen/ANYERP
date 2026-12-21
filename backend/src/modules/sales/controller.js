@@ -1144,6 +1144,7 @@ function exportAuxiliaryAmounts(value, primaryName, totalAmount) {
 
 function getOrderExportArchiveStatus(status) {
   const normalizedStatus = String(status || '').trim();
+  if (normalizedStatus==='待采购确认') return normalizedStatus;
   if (isArchiveStatus(normalizedStatus)) return '已归档';
   if (['voided', '作废', '已作废'].includes(normalizedStatus)) return '已作废';
   if (['cancelled', 'canceled', '已取消'].includes(normalizedStatus)) return '已取消';
@@ -3657,6 +3658,85 @@ async function reject(ctx) {
 /**
  * 更新订单
  */
+const displaySale = require('../purchase/displaySale');
+
+async function runArchive(order, transaction, user, data) {
+  let archivedNow=false, archivePendingApproval=false, archiveGrossProfitAmount=null;
+  // 归档点击阶段先完成库存和资源权益校验。负毛利订单还要预占库存、锁定权益，
+  // 校验通过后才能进入审批，避免审批期间库存或国补资格被其他订单占用。
+  const alreadyReserved = Number(order.inventory_reserved || 0) === 1;
+  await validateAndDeductInventoryForArchive(order, transaction, { deduct: false, inventoryReserved: alreadyReserved });
+  await require('./lateReceipt').reconcile(order, salesStock, transaction, { archive: true });
+  const archiveItems = await OrderItem.findAll({ where: { order_id: order.order_id }, transaction });
+  await alignOrderSubsidyRights(order, archiveItems, transaction);
+  await lockSaleRights(order, archiveItems, transaction);
+  const grossProfitSnapshot = await calculateAndSaveOrderGrossProfit(order.order_id, {
+    transaction,
+    calculatedBy: user?.name || 'system',
+    force: true,
+    final: false,
+    requireComplete: true
+  });
+  archiveGrossProfitAmount = Number(grossProfitSnapshot?.gross_profit_amount || 0);
+
+  if (archiveGrossProfitAmount < 0) {
+    if (Number(order.inventory_reserved || 0) !== 1) {
+      await reserveInventoryForOrder(order, transaction);
+      order.inventory_reserved = 1;
+    }
+    data.order_status = SALES_APPROVAL_STATUSES.store;
+    data.status = SALES_APPROVAL_STATUSES.store;
+    data.inventory_reserved = 1;
+    data.approve_user = null;
+    data.approve_time = null;
+    data.approve_comment = null;
+    archivePendingApproval = true;
+  } else {
+    await archiveSalesOrderEffects(order, transaction, { inventoryAlreadyReserved: alreadyReserved });
+    data.order_status = '已归档';
+    data.status = '已归档';
+    data.archive_time = new Date();
+    data.inventory_reserved = 0;
+    archivedNow = true;
+  }
+  return {archivedNow,archivePendingApproval,archiveGrossProfitAmount};
+}
+
+async function finishArchive(order, transaction, user) {
+  const orderId=order.order_id;
+  await require('../customerOps/service').snapshotOrder(order, transaction);
+  await calculateAndSaveOrderGrossProfit(order.order_id, {
+    transaction,
+    calculatedBy: user?.name || 'system',
+    force: true,
+    final: true
+  });
+  await activateOrderCareCredit(order, transaction);
+  await createProductSettlementOrder({
+    orderId: order.order_id,
+    transaction,
+    createdBy: user?.name || user?.phone || 'system'
+  });
+}
+
+async function resumeDisplaySale(order,user,transaction) {
+  if (order.order_status!==displaySale.WAIT) throw new Error('订单没有待确认的铺货采购');
+  await order.update({order_status:'未归档'},{transaction});
+  const data={update_time:new Date()};
+  const result=await runArchive(order,transaction,user,data);
+  delete data.status;
+  await order.update(data,{transaction});
+  await require('../customerOps/service').reconcileOrder(order,transaction);
+  await recordBusinessAction({businessType:'sales_order',businessId:order.order_id,businessNo:order.order_no,
+    action:result.archivedNow?'archived':'archive_pending_approval',fromStatus:displaySale.WAIT,
+    toStatus:order.order_status,user,transaction});
+  if (result.archivedNow) {
+    await finishArchive(order,transaction,user);
+    transaction.afterCommit(()=>{syncToDailyStatement(order.order_id,order.store_id).catch(err=>console.error('[DailySync]',err.message));});
+  }
+  return order.order_status;
+}
+
 async function update(ctx) {
   if (isMallReportViewer(getUserRoles(ctx.state.user))) {
     ctx.throw(403, '商场查询账号只读，不能修改订单');
@@ -3686,6 +3766,7 @@ async function update(ctx) {
     };
     return;
   }
+  if (data.order_status===displaySale.WAIT || data.status===displaySale.WAIT) ctx.throw(400,'待采购确认仅可由归档流程触发');
   const previousRemark = order.remark || '';
   if (data.saveContract !== 1 && isSalesApprovalPendingStatus(order.order_status)) {
     ctx.throw(400, '待审批订单不能直接修改或归档，请先审批或拒绝');
@@ -3728,6 +3809,7 @@ async function update(ctx) {
     saveToken = await saveContract.begin(saveModels, order, ctx.request.body || {}, ctx.state.user, transaction);
     if (saveToken?.replay) { savedResponse = saveToken.replay; replayed = true; return; }
     if (isSalesApprovalPendingStatus(order.order_status)) ctx.throw(400, '待审批订单不能直接修改，请先审批或拒绝');
+    if (order.order_status===displaySale.WAIT) ctx.throw(409,'铺货采购审批中，暂不能编辑或重复归档');
     if (order.order_status !== previousStatus) ctx.throw(409, '订单状态已变化，请刷新后重试');
     const profitInputs=require('./grossProfitInputs');
     const previousProfitInputs=profitInputs.hasPayload(data,hasItemsPayload)?await profitInputs.capture(order,transaction):null;
@@ -3792,43 +3874,14 @@ async function update(ctx) {
       delete archiveOrderFields.order_status;
       await order.update(archiveOrderFields, { transaction });
 
-      // 归档点击阶段先完成库存和资源权益校验。负毛利订单还要预占库存、锁定权益，
-      // 校验通过后才能进入审批，避免审批期间库存或国补资格被其他订单占用。
-      const alreadyReserved = Number(order.inventory_reserved || 0) === 1;
-      await validateAndDeductInventoryForArchive(order, transaction, { deduct: false, inventoryReserved: alreadyReserved });
-      await require('./lateReceipt').reconcile(order, salesStock, transaction, { archive: true });
-      const archiveItems = await OrderItem.findAll({ where: { order_id: order.order_id }, transaction });
-      await alignOrderSubsidyRights(order, archiveItems, transaction);
-      await lockSaleRights(order, archiveItems, transaction);
-      const grossProfitSnapshot = await calculateAndSaveOrderGrossProfit(order.order_id, {
-        transaction,
-        calculatedBy: ctx.state.user?.name || 'system',
-        force: true,
-        final: false,
-        requireComplete: true
-      });
-      archiveGrossProfitAmount = Number(grossProfitSnapshot?.gross_profit_amount || 0);
-
-      if (archiveGrossProfitAmount < 0) {
-        if (Number(order.inventory_reserved || 0) !== 1) {
-          await reserveInventoryForOrder(order, transaction);
-          order.inventory_reserved = 1;
-        }
-        data.order_status = SALES_APPROVAL_STATUSES.store;
-        data.status = SALES_APPROVAL_STATUSES.store;
-        data.inventory_reserved = 1;
-        data.approve_user = null;
-        data.approve_time = null;
-        data.approve_comment = null;
-        archivePendingApproval = true;
-      } else {
-        await archiveSalesOrderEffects(order, transaction, { inventoryAlreadyReserved: alreadyReserved });
-        data.order_status = '已归档';
-        data.status = '已归档';
-        data.archive_time = new Date();
-        data.inventory_reserved = 0;
-        archivedNow = true;
+      const purchaseNo=await displaySale.start(order,ctx.state.user,transaction);
+      if (purchaseNo) {
+        await order.update({order_status:displaySale.WAIT,update_time:new Date()},{transaction});
+        savedResponse=await saveContract.finish(saveModels,order,ctx.request.body || {},ctx.state.user,transaction,saveToken,
+          {status:displaySale.WAIT,pendingPurchase:true,purchaseNo,message:'已发起铺货采购，等待审批'});
+        return;
       }
+      ({archivedNow,archivePendingApproval,archiveGrossProfitAmount}=await runArchive(order,transaction,ctx.state.user,data));
     } else if (isCancelStatus(nextStatus) && !isCancelStatus(order.order_status)) {
       if (order.inventory_reserved && !releasedReservedOrderItems) {
         await releaseReservedInventoryForOrder(order, transaction);
@@ -3878,19 +3931,7 @@ async function update(ctx) {
       });
     }
     if (archivedNow) {
-      await require('../customerOps/service').snapshotOrder(order, transaction);
-      await calculateAndSaveOrderGrossProfit(order.order_id, {
-        transaction,
-        calculatedBy: ctx.state.user?.name || 'system',
-        force: true,
-        final: true
-      });
-      await activateOrderCareCredit(order, transaction);
-      await createProductSettlementOrder({
-        orderId: order.order_id,
-        transaction,
-        createdBy: ctx.state.user?.name || ctx.state.user?.phone || 'system'
-      });
+      await finishArchive(order,transaction,ctx.state.user);
     } else {
       const affectsGrossProfit = previousProfitInputs!==null&&(!isArchiveStatus(order.order_status)||previousProfitInputs!==await profitInputs.capture(order,transaction));
       const existingGrossProfit = affectsGrossProfit
@@ -3912,7 +3953,7 @@ async function update(ctx) {
       { status: order.order_status, pendingApproval: archivePendingApproval, negativeGrossProfit: archivePendingApproval,
         grossProfitAmount: archiveGrossProfitAmount, message: '订单已保存' });
   });
-  if (replayed) { ctx.body = savedResponse; return; }
+  if (replayed || savedResponse?.pendingPurchase) { ctx.body = savedResponse; return; }
   if (archivedNow) {
     syncToDailyStatement(orderId, order.store_id).catch(err => console.error('[DailySync] archive error:', err.message));
   }
@@ -4011,6 +4052,7 @@ async function updateSupplements(ctx) {
       lock: transaction.LOCK.UPDATE
     });
     if (!lockedOrder) ctx.throw(404, '订单不存在');
+    if (lockedOrder.order_status===displaySale.WAIT) ctx.throw(409,'铺货采购审批中，不能修改补录');
     await assertNoPendingOrderAdjustment(ctx, order.order_id, transaction);
     const currentSupplements = await OrderSupplement.findAll({
       where: { order_id: order.order_id, is_deleted: 0 },
@@ -4097,6 +4139,7 @@ async function updateOrderItems(ctx) {
   let results = [];
   await sequelize.transaction(async (transaction) => {
     await order.reload({ transaction, lock: transaction.LOCK.UPDATE });
+    if (order.order_status===displaySale.WAIT) ctx.throw(409,'铺货采购审批中，不能修改销售明细');
     // 该接口也被历史 orderItemRepair 兼容调用用于单行库存 ID 修复，
     // 不能把单行请求误当成整个页面商品列表而删除其他明细。
     results = await syncOrderItemsFromPayload(order, data, transaction, { replaceAll: false });
@@ -4542,7 +4585,7 @@ async function getProductSns(ctx) {
     store_id: storeId,
     status: 'in_stock',
     is_deleted: 0,
-    inventory_type: 'normal_qty'
+    inventory_type: { [Op.in]: ['normal_qty','display_qty'] }
   };
   if (pnCode) {
     where.pn_code = pnCode;
@@ -4557,7 +4600,8 @@ async function getProductSns(ctx) {
   const saleableSnRecords = [];
   for (const sn of snRecords) {
     const state = eligibility.get(String(sn.sn_id));
-    if (state?.locationValid && state.location.type === 'normal_qty' && !state.restricted) saleableSnRecords.push(sn);
+    if (state?.locationValid && ((state.location.type === 'normal_qty' && !state.restricted) ||
+        (state.location.type === 'display_qty' && sn.inventory_type === 'display_qty'))) saleableSnRecords.push(sn);
   }
 
   const store = await Store.findOne({
@@ -4597,6 +4641,7 @@ async function getProductSns(ctx) {
         sn_code: s.sn_code,
         pn_code: s.pn_code,
         inventory_type: s.inventory_type,
+        requires_display_purchase: s.inventory_type === 'display_qty',
         supplier_id: s.supplier_id || '',
         supplier_name: s.supplier_name || '',
         unified_sale_price: unifiedSalePrice,
@@ -6574,6 +6619,7 @@ async function previewSaleStock(order,lines,transaction) {
 }
 const salesStock = { buildSalesInventoryPlan, isSalesWarehouseSn, previewSaleStock };
 module.exports = {
+  resumeDisplaySale,
   salesStock,
   listOrderStoreChanges,
   changeOrderStore,

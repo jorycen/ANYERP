@@ -43,7 +43,7 @@
           <el-tab-pane v-for="[field,title] in sections" :key="field" :name="field" :label="title"/>
         </el-tabs>
         <template v-if="section==='quotes'">
-          <p>当前报价，按原比价权限查询。进货成本与内部供货价分开，不据此推断历史外调原因。</p>
+          <p>仅显示当前报价，进货成本与内部供货价分列。</p>
           <el-alert v-if="quoteError" type="warning" :title="quoteError" :closable="false"/>
           <div v-loading="quoteLoading">
             <el-descriptions v-if="quote" :column="2" border>

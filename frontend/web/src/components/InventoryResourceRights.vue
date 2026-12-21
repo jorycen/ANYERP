@@ -161,7 +161,7 @@
           <el-button @click="loadCosts">刷新</el-button>
           <el-button @click="batchRefresh">按规则刷新未售SN</el-button>
         </div>
-        <el-alert title="该配置用于采购入库生成SN权益、PO奖励、销售个人Care可用金和可选销售者毛利调整；已归档销售单不会被批量刷新改写。" type="info" :closable="false" style="margin-bottom:12px" />
+        <details style="margin:6px 0 10px;font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)"><summary style="cursor:pointer;color:var(--el-color-primary)">权益配置说明</summary><div style="padding:6px 0">该配置用于采购入库生成SN权益、PO奖励、销售个人Care可用金和可选销售者毛利调整；已归档销售单不会被批量刷新改写。</div></details>
         <el-table :data="costs" border stripe>
           <el-table-column label="商品" min-width="220"><template #default="{row}">{{ row.Product?.name || row.product_id }}</template></el-table-column>
           <el-table-column label="权益类型" width="140"><template #default="{row}">{{ resourceText(row.resource_type) }}</template></el-table-column>
@@ -329,7 +329,7 @@
       <el-alert title="模板仅包含 PN、商品名称、结算价、SO政策、PO政策、其他政策、备注；上传后即时生效。" type="info" :closable="false" style="margin-bottom:14px" />
         <div class="filter-bar" style="margin-bottom:14px">
           <el-button type="primary" plain :loading="nbPolicyTemplateDownloading" @click="downloadNbPolicyTemplate">下载产品政策表模板</el-button>
-          <span class="muted">字段：PN、商品名称、结算价、SO政策、PO政策、其他政策、备注。</span>
+
         </div>
       <input ref="nbPolicyFileInput" type="file" accept=".xlsx,.xls" style="display:none" @change="onNbPolicyFileChange" />
       <el-button :disabled="nbPolicyImporting" @click="nbPolicyFileInput?.click()">选择Excel文件</el-button>

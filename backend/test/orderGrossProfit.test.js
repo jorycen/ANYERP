@@ -278,10 +278,10 @@ test('纯配件或维修商品即使基础毛利超过500元也不扣外调费',
   assert.equal(repair.grossProfitAmount, 600);
 });
 
-test('外调费资格只接受非服务商电脑、手机或平板', () => {
+test('外调费仅限笔记本、台机及一体机', () => {
   assert.equal(isExternalAdjustmentEligibleProduct({ productName: '笔记本电脑', isServiceProvider: false }), true);
-  assert.equal(isExternalAdjustmentEligibleProduct({ productName: '手机', isServiceProvider: false }), true);
-  assert.equal(isExternalAdjustmentEligibleProduct({ productName: '平板', isServiceProvider: false }), true);
+  assert.equal(isExternalAdjustmentEligibleProduct({ productName: '手机', isServiceProvider: false }), false);
+  assert.equal(isExternalAdjustmentEligibleProduct({ productName: '平板', isServiceProvider: false }), false);
   assert.equal(isExternalAdjustmentEligibleProduct({ productName: '笔记本电脑', isServiceProvider: true }), false);
   assert.equal(isExternalAdjustmentEligibleProduct({ productName: '电脑配件', isServiceProvider: false }), false);
   assert.equal(isExternalAdjustmentEligibleProduct({ productName: '电脑维修', isServiceProvider: false }), false);
@@ -365,4 +365,17 @@ test('选件、配件及售后的冻结免外调标记优先于采购上浮额�
   assert.equal(calculate([option]), 0);
   assert.equal(calculate([base, option]), 200);
   assert.equal(calculate([base, base]), 400);
+});
+
+test('外调费按当前目录冻结，混合订单不累计手机平板额度，旧快照保留',()=>{
+  const G=require('../src/modules/sales/grossProfit');
+  const line=category=>({category,quantity:1,pricingAmount:0,isCompanyPriced:false,grossProfitUpliftAmount:200,
+    externalAdjustmentExempt:G.isExternalFeeExemptProduct({category})});
+  const fee=productPricingDetails=>G.calculateGrossProfitValues({receivableAmount:2000,formulaVersion:G.EXTERNAL_SHARE_FORMULA_VERSION,productPricingDetails}).externalAdjustmentFee;
+  const exempt=['手机/荣耀','平板/联想','平板电脑','选件/笔记本内存条','台机/显示器','售后/笔记本','其他',''].map(line);
+  assert.equal(fee(exempt),0);
+  for(const name of ['笔记本/联想','台机','台式机','商用台机','一体机']) assert.equal(fee([...exempt,line(name)]),200);
+  assert.equal(fee([{...line('手机'),externalAdjustmentExempt:false}]),200);
+  const tree=new Map([['1',{category_id:'1',name:'平板'}],['2',{category_id:'2',parent_id:'1',name:'小新'}]]);
+  assert.equal(G.isExternalFeeExemptProduct({category_id:'2',category:'笔记本'},tree),true);
 });

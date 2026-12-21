@@ -1540,7 +1540,7 @@
 
     <el-dialog v-model="conversionDialogVisible" :title="conversionForm.conversionType === 'assemble' ? '新建组装单' : '新建拆分单'" width="1180px" class="conversion-dialog" @close="resetConversionForm">
       <template #header>
-        <div class="conversion-heading"><span class="conversion-heading-icon">⇄</span><div><h2>{{ conversionForm.conversionType === 'assemble' ? '新建组装单' : '新建拆分单' }}</h2><p>选择来源商品与目标商品，完成后生成对应出入库记录。</p></div></div>
+        <div class="conversion-heading"><span class="conversion-heading-icon">⇄</span><div><h2>{{ conversionForm.conversionType === 'assemble' ? '新建组装单' : '新建拆分单' }}</h2></div></div>
       </template>
       <el-form label-width="76px" class="conversion-meta">
         <el-form-item label="转换门店">
@@ -1630,7 +1630,7 @@
               <el-option v-for="pn in (selectedConversionTargetProduct?.manufacturer_codes || [])" :key="pn" :label="pn" :value="pn" />
             </el-select>
             <el-input-number v-if="selectedConversionTargetProduct?.need_sn !== 1" v-model="conversionTargetAdd.quantity" :min="1" :precision="0" style="width: 110px" />
-            <span v-if="conversionForm.conversionType === 'assemble' && conversionForm.targetItems.length === 0" class="conversion-item-cost">成品成本由后台自动承接</span>
+            <span v-if="conversionForm.conversionType === 'assemble' && conversionForm.targetItems.length === 0" class="conversion-item-cost">成品成本自动计算。</span>
             <el-input-number v-else v-model="conversionTargetAdd.unitCost" :min="0" :precision="2" :controls="false" placeholder="请输入商品价格" style="width: 130px" />
             <el-button type="primary" @click="addConversionTargetItem">添加</el-button>
           </div>

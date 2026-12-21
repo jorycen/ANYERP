@@ -91,6 +91,14 @@ async function begin(type, row, transaction, { historical = false } = {}) {
         related_sale_order_id: row.related_sale_order_id, change_amount: row.change_amount,
         reward_snapshot_json: row.reward_snapshot_json, attachment_url: row.attachment_url } : {}) }
   }, { staffId: employee.staff_id, name: employee.name, roles: [], accessibleStoreIds: info.store_id ? [info.store_id] : [], distributorId: info.distributor_id }, transaction);
+  if (type==='sale_share' && instance.status==='approved' && !historical) {
+    const done={approval_status:'completed',reviewer_staff_id:null,reviewer_name:'系统',
+      review_time:new Date(),review_comment:'无需店长审核',remark:'晒单已完成，已跳过店长审核'};
+    const [changed]=await M.ResourceRightChangeOrder.update(done,{where:{change_id:row.change_id,
+      change_reason:'SALE_RESOURCE_TASK',approval_status:'pending_manager_review'},transaction});
+    if (changed!==1) throw new Error('晒单任务状态发生变化，请重新提交');
+    row.set(done);
+  }
   return instance;
 }
 

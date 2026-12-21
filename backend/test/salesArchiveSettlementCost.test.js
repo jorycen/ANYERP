@@ -30,6 +30,12 @@ for (const scenario of [
       sn_id: 'SN_ID', supplier_id: 'SUPPLIER1', inbound_price: 1000,
       original_pickup_price: 1000, original_inbound_time: new Date('2026-09-16T00:00:00+08:00')
     }));
+    t.mock.method(models.InventoryResourceRight,'findOne',async ({where,transaction:tx})=>{
+      assert.equal(tx,transaction);
+      assert.equal(where.sn_id,'SN_ID');
+      assert.equal(where.resource_type,'MANUFACTURER_REBATE');
+      return null;
+    });
     t.mock.method(models.ManufacturerPriceHistory, 'findOne', async () => null);
     t.mock.method(models.ManufacturerRebatePolicy, 'findAll', async () => []);
     const supplierLookup = t.mock.method(models.Supplier, 'findByPk', async (id, options) => {

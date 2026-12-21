@@ -27,6 +27,7 @@
           <el-option label="草稿" value="draft" />
           <el-option label="待审批" value="pending_approval" />
           <el-option label="未归档" value="未归档" />
+          <el-option label="待采购确认" value="待采购确认" />
           <el-option label="已归档" value="已归档" />
           <el-option label="已取消" value="cancelled" />
           <el-option label="退库处理中" value="return_pending" />
@@ -52,7 +53,7 @@
         <el-col :xs="24" :sm="8"><el-card shadow="never"><el-statistic title="订单数" :value="querySummary.orderCount" /></el-card></el-col>
         <el-col :xs="24" :sm="8"><el-card shadow="never"><el-statistic title="订单金额合计" :value="Number(querySummary.totalAmount)" :precision="2" prefix="¥" /></el-card></el-col>
         <el-col :xs="24" :sm="8"><el-card shadow="never"><el-statistic title="实付金额合计" :value="Number(querySummary.actualPayment)" :precision="2" prefix="¥" /></el-card></el-col>
-        <el-col :span="24"><p class="query-summary-note">按当前筛选条件汇总全部查询结果，金额与订单记录一致。</p></el-col>
+        <el-col :span="24"><p class="query-summary-note">合计包含所有符合筛选条件的订单。</p></el-col>
       </el-row>
       <div v-if="!traceReadonly" class="sales-table-scroll">
         <table class="sales-order-table">
@@ -253,7 +254,7 @@
                     <el-option
                       v-for="sn in (row.snList || [])"
                       :key="sn.sn_id || sn.sn_code"
-                      :label="sn.sn_code"
+                      :label="sn.requires_display_purchase ? sn.sn_code + ' · 铺货转采购' : sn.sn_code"
                       :value="sn.sn_code"
                     />
                     <el-option v-for="sn in getCurrentSnFallbacks(row)" :key="`current-${sn.sn_code}`" :label="sn.sn_code" :value="sn.sn_code" />
@@ -1301,7 +1302,8 @@ const handleArchive = async (row) => {
       { type: 'warning', confirmButtonText: '确认归档', cancelButtonText: '取消' }
     )
     const res = await api.updateSales(row.order_id, { order_status: '已归档' })
-    if (res.status === 'pending_approval' || res.pendingApproval) {
+    if (res.pendingPurchase) ElMessage.info(res.message)
+    else if (res.status === 'pending_approval' || res.pendingApproval) {
       ElMessage.warning(res.message || '订单已进入负毛利审批')
     } else if (res.status === '已归档' || res.code === 0) {
       ElMessage.success(res.message || '订单已归档')

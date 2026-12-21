@@ -337,7 +337,7 @@
             <el-button type="success" plain @click="handleCostExport" :loading="costExportLoading">成本导出</el-button>
             <el-button type="warning" @click="handlePriceImport">批量导入定价</el-button>
             <el-button type="primary" @click="inventoryFoundationVisible = true">库存基础资料（含已售）</el-button>
-            <span class="muted">库存成本进入价格管理、搜索或翻页时自动同步</span>
+
           </div>
 
           <el-table :data="priceTableData" stripe border v-loading="priceLoading" @selection-change="onPriceSelectionChange" ref="priceTableRef">
@@ -576,7 +576,7 @@
           </div>
         </el-form-item>
         <el-form-item label="厂商编码 / PN" required>
-          <div class="text-muted" style="margin-bottom: 6px;">厂商编码就是PN，商品只在这里维护。69码属于独立条码；历史厂商编码仅用于清理，不再新增。</div>
+          <div class="text-muted" style="margin-bottom: 6px;">厂商编码即 PN，69 码请单独维护。</div>
           <el-alert
             v-if="pnLoadFailed"
             type="error"
@@ -648,7 +648,7 @@
           <el-input v-model="formNewBarcode" placeholder="请输入69码" style="width: 310px" @keyup.enter="addFormBarcode" />
           <el-button type="primary" @click="addFormBarcode">添加69码</el-button>
         </div>
-        <div class="text-muted" style="margin-bottom: 8px;">厂商编码已经在上方PN区域维护。这里保留历史厂商编码，仅供删除旧数据使用。</div>
+        <div class="text-muted" style="margin-bottom: 8px;">历史厂商编码仅可删除。</div>
         <el-table :data="productForm.barcodes" stripe border size="small" max-height="200" v-if="productForm.barcodes.length > 0">
           <el-table-column label="类型" width="100">
             <template #default="{ row }">
@@ -705,7 +705,7 @@
       <div class="import-tips">
         <p>下载模板，按模板格式填写后上传。“商品分类”可填写单个分类名称，也兼容旧的一级/二级/三级/四级路径；品牌、系列、型号分别填写独立字段。分类字段列名需与“商品字段管理”中配置的<strong>字段名</strong>一致，系统会自动匹配并拼装商品名称。</p>
         <p style="color: #e6a23c;">也可以直接填写"商品名称"列，系统优先使用该值。</p>
-        <p style="color: #409eff;">提交后先校验文件格式和数据；大文件会进入后台处理，请根据任务状态查看结果。</p>
+        <p style="color: #409eff;">大文件请在任务列表查看导入结果。</p>
         <el-button type="primary" size="small" @click="downloadTemplate">下载导入模板</el-button>
       </div>
       <div class="upload-area">
@@ -727,7 +727,7 @@
       <div class="import-tips">
         <p>填写商品编码或厂商编码，二者任填一个即可。厂商编码对应多个商品时会同步更新全部商品。</p>
         <p>可更新定价、零售价和最低售价；空价格按0导入并立即生效。成本不在定价模板中维护，请使用刷新成本。</p>
-        <p style="color: #409eff;">提交后先校验文件格式，定价导入将在后台异步处理；完成后可下载失败清单。</p>
+        <p style="color: #409eff;">导入完成后可下载失败清单。</p>
         <el-button type="primary" size="small" @click="downloadPriceTemplate">下载定价模板</el-button>
       </div>
       <div class="upload-area">

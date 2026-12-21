@@ -24,7 +24,7 @@
     <div v-loading="profitLoading" class="result">
       <ProductWorkspace v-if="profit?.workspace" :data="profit.workspace" :issue="applied.issue" :store-id="applied.storeId"
         @page="p=>update({page:p})" @issue="issue=>update({issue,page:1})" @sort="(sort,direction)=>update({sort,direction,page:1})"/>
-      <el-alert v-else-if="profit" :title="profit.workspaceError || '当前后台尚未提供商品联查数据，下方仅展示原报表。'" type="warning" :closable="false"/>
+      <el-alert v-else-if="profit" :title="profit.workspaceError || '商品联查暂不可用，当前显示原报表。'" type="warning" :closable="false"/>
     </div>
     <el-card v-loading="profitLoading">
       <template #header>

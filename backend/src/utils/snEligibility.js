@@ -76,6 +76,7 @@ async function inspectSnEligibility(sns, transaction = null) {
 
 async function assertSnEligible(sn, { transaction = null, targetLocation = null, targetStoreId = null,
   movement = false, reentry = false } = {}) {
+  if (sn.status==='display_hold') fail('SN 正在等待铺货采购确认，不能重复销售或移动');
   const state = (await inspectSnEligibility([sn], transaction)).get(String(sn.sn_id));
   const targetValid = targetLocation && Number(targetLocation.status ?? 1) === 1
     && String(targetLocation.store_id) === String(targetStoreId || sn.store_id);

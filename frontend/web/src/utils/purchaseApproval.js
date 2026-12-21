@@ -1,5 +1,9 @@
 export function purchaseApprovalForm(data = {}) {
-  return { zeroCostNotice: data.zero_cost_notice, supplierName: data.supplier_name || data.Supplier?.name || '', storeName: data.store_name || data.Store?.name || '',
+  const sale = typeof data.display_sale === 'string' ? JSON.parse(data.display_sale) : data.display_sale
+  const line = sale?.lines[sale.index]
+  return { displaySale: sale ? { orderNo:sale.orderNo, sn:line.snCode, salePrice:line.salePrice,
+      supplierId:data.supplier_id || '', unitPrice:data.items?.[0]?.unit_price ?? '' } : null,
+    zeroCostNotice: data.zero_cost_notice, supplierName: data.supplier_name || data.Supplier?.name || '', storeName: data.store_name || data.Store?.name || '',
     purchaseAmount: Number(data.total_amount ?? data.totalAmount ?? 0).toFixed(2),
     expressNo: data.express_no || data.expressNo || '-',
     freightAmount: Number(data.freight_amount ?? data.freightAmount ?? 0).toFixed(2),
@@ -15,4 +19,10 @@ export function purchaseApprovalForm(data = {}) {
 export function purchaseApprovalPayload(form) {
   return { invoiceType: form.invoiceType, paymentMethod: form.paymentMethod,
     items: form.items.map(item => ({ itemId: item.itemId, grossProfitCostMode: item.grossProfitCostMode })) }
+}
+
+export function displayPurchasePayload(form) {
+  if (!form?.displaySale) return {}
+  const { supplierId, unitPrice } = form.displaySale
+  return { displayPurchase:{supplierId,unitPrice}, purchaseEdits:purchaseApprovalPayload(form) }
 }

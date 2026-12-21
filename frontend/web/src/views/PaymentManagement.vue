@@ -1016,7 +1016,7 @@ const openImmediatePayment = async (row) => {
     const res = await api.getSettlementDetail(row.settlement_id)
     if (seq !== immediatePaymentLoadSequence || !immediatePaymentVisible.value) return
     if (res.code !== 0 || !res.data) throw new Error(res.message || '申请资料加载失败')
-    if (!Array.isArray(res.data.application_attachments)) throw new Error('附件数据暂不可用，请确认后台已更新')
+    if (!Array.isArray(res.data.application_attachments)) throw new Error('附件暂不可用。')
     immediatePaymentSettlement.value = { ...row, ...res.data }
     const files = (res.data.application_attachments || []).map(file => ({ ...file, displayUrl: file.url.startsWith('cloud://') ? '' : file.url }))
     immediatePaymentAttachments.value = files

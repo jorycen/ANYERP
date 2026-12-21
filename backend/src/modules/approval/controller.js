@@ -47,7 +47,7 @@ function approvalInstanceVisibilityWhere(user) {
 
 function toFlow(row) {
   const data = row.toJSON();
-  data.config = parseJson(data.config_json, {});
+  data.config = require('./applicantRoutes').configFor(data,parseJson(data.config_json, {}));
   const bound = new Set(require('./catalog').defaultCatalog().map(item => item.flowCode));
   data.binding_status = bound.has(data.flow_code) ? 'business' : 'standalone';
   delete data.config_json;
@@ -91,6 +91,7 @@ function validateFlowBody(ctx, body) {
   if (!businessType) ctx.throw(400, '请输入业务类型');
   let config;
   try { config = normalizeFlowConfig(body.config || body); } catch (error) { bodyError(ctx, error); }
+  if (config.applicantRoutes?.length && (flowCode!=='purchase_request'||businessType!=='purchase_request')) ctx.throw(400,'专属路径仅支持采购申请');
   return { flowCode, name, businessType, subjectType: body.subjectType || body.subject_type || 'staff', config };
 }
 
@@ -144,7 +145,8 @@ async function updateFlow(ctx) {
 }
 
 async function validateFlowConfigApprovers(ctx, config) {
-  const fixedIds = config.nodes.flatMap(node => node.approvers).filter(rule => rule.type === 'fixed_user').map(rule => Number(rule.staffId));
+  const fixedIds = config.nodes.flatMap(node => node.approvers).filter(rule => rule.type === 'fixed_user').map(rule => Number(rule.staffId))
+    .concat((config.applicantRoutes||[]).flatMap(r=>[r.applicantId,...r.firstIds,r.finalId]));
   if (fixedIds.length) {
     const active = await Staff.findAll({ where: { staff_id: { [Op.in]: fixedIds }, status: 1, is_deleted: 0 }, attributes: ['staff_id'] });
     if (fixedIds.some(id => !active.some(staff => Number(staff.staff_id) === id))) ctx.throw(400, '\u6d41\u7a0b\u5305\u542b\u4e0d\u5b58\u5728\u6216\u5df2\u505c\u7528\u7684\u5ba1\u6279\u4eba\uff0c\u8bf7\u91cd\u65b0\u9009\u62e9');
@@ -162,7 +164,8 @@ async function publishFlow(ctx) {
   if (row.status !== 'draft') ctx.throw(400, '只有草稿流程可以发布');
   let config;
   try { config = normalizeFlowConfig(row.config_json); } catch (error) { bodyError(ctx, error); }
-  const fixedIds = config.nodes.flatMap(node => node.approvers).filter(rule => rule.type === 'fixed_user').map(rule => Number(rule.staffId));
+  const fixedIds = config.nodes.flatMap(node => node.approvers).filter(rule => rule.type === 'fixed_user').map(rule => Number(rule.staffId))
+    .concat((config.applicantRoutes||[]).flatMap(r=>[r.applicantId,...r.firstIds,r.finalId]));
   if (fixedIds.length) {
     const active = await Staff.findAll({ where: { staff_id: { [Op.in]: fixedIds }, status: 1, is_deleted: 0 }, attributes: ['staff_id'] });
     if (fixedIds.some(id => !active.some(staff => Number(staff.staff_id) === id))) ctx.throw(400, '流程包含不存在或已停用的审批人，请重新选择');
@@ -182,7 +185,8 @@ async function publishFlow(ctx) {
 async function validatePublishConfig(ctx, row) {
   let config;
   try { config = normalizeFlowConfig(row.config_json); } catch (error) { bodyError(ctx, error); }
-  const fixedIds = config.nodes.flatMap(node => node.approvers).filter(rule => rule.type === 'fixed_user').map(rule => Number(rule.staffId));
+  const fixedIds = config.nodes.flatMap(node => node.approvers).filter(rule => rule.type === 'fixed_user').map(rule => Number(rule.staffId))
+    .concat((config.applicantRoutes||[]).flatMap(r=>[r.applicantId,...r.firstIds,r.finalId]));
   if (fixedIds.length) {
     const active = await Staff.findAll({ where: { staff_id: { [Op.in]: fixedIds }, status: 1, is_deleted: 0 }, attributes: ['staff_id'] });
     if (fixedIds.some(id => !active.some(staff => Number(staff.staff_id) === id))) ctx.throw(400, '\u6d41\u7a0b\u5305\u542b\u4e0d\u5b58\u5728\u6216\u5df2\u505c\u7528\u7684\u5ba1\u6279\u4eba\uff0c\u8bf7\u91cd\u65b0\u9009\u62e9');

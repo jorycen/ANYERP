@@ -170,7 +170,7 @@
         </el-descriptions>
         <section v-if="expenseDeductionDetail" style="margin-bottom:16px"><el-alert :closable="false" type="warning" :title="`抵扣毛利：${expenseDeductionDetail.performanceMonth}${expenseDeductionDetail.performanceEndMonth && expenseDeductionDetail.performanceEndMonth !== expenseDeductionDetail.performanceMonth ? ' 至 ' + expenseDeductionDetail.performanceEndMonth : ''}，审批全部通过后生效，无现金付款`" /><el-table :data="expenseDeductionDetail.allocations" border><el-table-column prop="staffName" label="抵扣人员" /><el-table-column prop="amount" label="分摊抵扣金额" /></el-table></section>
         <ResourceRewardProof :data="currentInstance.moduleData || currentInstance.originalData || currentInstance.payload || {}" />
-        <PurchaseApprovalEditor v-if="purchaseApprovalEdit" :model-value="purchaseApprovalEdit" read-only style="margin-bottom:18px" />
+        <PurchaseApprovalEditor v-if="purchaseApprovalEdit" v-model="purchaseApprovalEdit" :read-only="!purchaseApprovalEdit.displaySale || !detailReviewRow" style="margin-bottom:18px" />
         <el-descriptions :column="2" border>
           <el-descriptions-item label="主题">{{ currentInstance.title }}</el-descriptions-item>
           <el-descriptions-item label="申请编号">{{ currentInstance.instance_no }}</el-descriptions-item>
@@ -411,7 +411,21 @@
         <el-form-item label="流程编码"><el-input v-model="flowForm.flowCode" :disabled="!!flowForm.definitionId" placeholder="如 expense_reimburse" /></el-form-item>
         <el-form-item label="流程名称"><el-input v-model="flowForm.name" /></el-form-item>
         <el-form-item label="业务类型"><el-input v-model="flowForm.businessType" placeholder="如 expense_reimburse" /></el-form-item>
-        <el-divider>审批节点</el-divider>
+        <template v-if="flowForm.flowCode === 'purchase_request'">
+          <el-divider>按发起人指定审批路径</el-divider>
+          <div v-for="(path,i) in flowForm.applicantRoutes" :key="i" class="node-card">
+            <div style="display:grid;grid-template-columns:1fr 1.6fr 1fr auto;gap:10px">
+              <label v-for="field in purchaseRouteFields" :key="field.key">{{ field.label }}
+                <el-select v-model="path[field.key]" filterable :multiple="field.key==='firstIds'" :placeholder="field.key==='firstIds'?'留空直接终审':'选择员工'">
+                  <el-option v-for="staff in assigneeOptions.staff" :key="staff.staff_id" :label="staff.name" :value="Number(staff.staff_id)" />
+                </el-select>
+              </label>
+              <el-button link type="danger" @click="flowForm.applicantRoutes.splice(i,1)">删除路径</el-button>
+            </div>
+          </div>
+          <el-button plain @click="flowForm.applicantRoutes.push({applicantId:null,firstIds:[],finalId:null})">添加发起人路径</el-button>
+        </template>
+        <el-divider>{{ flowForm.flowCode === 'purchase_request' ? '其他发起人的默认节点' : '审批节点' }}</el-divider>
         <div v-for="(node, nodeIndex) in flowForm.nodes" :key="nodeIndex" class="node-card">
           <div class="node-head"><el-input v-model="node.name" placeholder="节点名称" /><el-select v-model="node.signMode" style="width:150px"><el-option label="串行签批" value="serial" /><el-option label="或签（一人通过）" value="or" /></el-select><el-button link type="danger" @click="removeNode(nodeIndex)">删除节点</el-button></div>
           <div v-for="(rule, ruleIndex) in node.approvers" :key="ruleIndex" class="rule-row">
@@ -447,7 +461,7 @@ import ExpenseInvoiceDialog from '../components/ExpenseInvoiceDialog.vue'
 import PurchaseApprovalEditor from '../components/PurchaseApprovalEditor.vue'
 import ResourceRewardProof from '../components/ResourceRewardProof.vue'
 import { confirmNegativeProfitBearer } from '../utils/negativeProfitBearer'
-import { purchaseApprovalForm } from '../utils/purchaseApproval'
+import { purchaseApprovalForm, displayPurchasePayload } from '../utils/purchaseApproval'
 
 const activeTab = ref('tasks')
 const route = useRoute()
@@ -580,7 +594,8 @@ const roleCodes = computed(() => {
 })
 const canReviewSales = computed(() => roleCodes.value.some(role => ['boss', 'admin', 'manager', 'store_manager', 'store_admin'].includes(role)))
 const canConfigure = computed(() => roleCodes.value.some(role => ['admin', 'boss'].includes(role)))
-const flowForm = reactive({ definitionId: '', flowCode: '', name: '', businessType: '', nodes: [] })
+const purchaseRouteFields = [{key:'applicantId',label:'发起人'},{key:'firstIds',label:'初审（任一人通过）'},{key:'finalId',label:'终审'}]
+const flowForm = reactive({ applicantRoutes: [], definitionId: '', flowCode: '', name: '', businessType: '', nodes: [] })
 const taskFilters = reactive({ applicant: '', supplier: '', type: '' })
 const mergedTasks = computed(() => {
   const genericTasks = tasks.value.map(row => ({ ...row, isSalesApproval: false }))
@@ -1464,6 +1479,13 @@ async function openOriginalFromRow(row) {
 async function reviewFromDetail(action) {
   const row = detailReviewRow.value
   if (!row) return
+  if (action==='approve' && purchaseApprovalEdit.value?.displaySale) {
+    const form=purchaseApprovalEdit.value
+    if (!form.displaySale.supplierId || !(Number(form.displaySale.unitPrice)>0) || !form.invoiceType) {
+      ElMessage.warning('请填写供应商、采购单价和票种')
+      return
+    }
+  }
   if (action === 'approve' && row.moduleType === 'product_application' && !validateProductApplicationEditor()) return
   if (row.isSalesApproval) await reviewSales(row.salesRow, action)
   else if (row.isModuleApproval) await reviewModule(row, action)
@@ -1497,6 +1519,8 @@ async function reviewModule(row, action) {
   if (row.moduleType === 'sales_order_negative_gross_profit') return reviewSales(row.moduleRow, action)
   if (row.manualPath) { await router.push(row.manualPath); return }
   const isPurchaseRequest = ['purchase', 'purchase_request'].includes(row.moduleType)
+  if (action==='approve' && isPurchaseRequest && row.moduleRow?.display_sale && !detailVisible.value) return openModule(row)
+  const displayPayload = isPurchaseRequest && detailVisible.value && action==='approve' ? displayPurchasePayload(purchaseApprovalEdit.value) : {}
   let rebateAmount = null
   let receiptCosts = null
   if (action === 'approve' && row.moduleType === 'sales_component_recovery') {
@@ -1548,12 +1572,12 @@ async function reviewModule(row, action) {
     : []
   try {
     if (row.managedBusiness) {
-      const result = await api.actionBusinessApproval(row.moduleType, id, { action, comment, businessData: { newProductCategories, ...(editedProductPayload ? { payload: editedProductPayload } : {}), ...(rebateAmount !== null ? { rebateAmount } : {}), ...(receiptCosts ? { costs: receiptCosts } : {}) } })
+      const result = await api.actionBusinessApproval(row.moduleType, id, { action, comment, businessData: { ...displayPayload, newProductCategories, ...(editedProductPayload ? { payload: editedProductPayload } : {}), ...(rebateAmount !== null ? { rebateAmount } : {}), ...(receiptCosts ? { costs: receiptCosts } : {}) } })
       ElMessage.success(result.message || '审批已记录')
       await reload()
       return
     }
-    if (isPurchaseRequest && !row.managedBusiness) await api.approvePurchaseRequest(id, { status: approved, comment, newProductCategories })
+    if (isPurchaseRequest && !row.managedBusiness) await api.approvePurchaseRequest(id, { status: approved, comment, newProductCategories, ...displayPayload })
     else if (row.moduleType === 'expense') await api.reviewExpense(id, { action: approved, comment })
     else if (row.moduleType === 'product') await api.reviewProductApplication(id, { action: approved, comment })
     else if (row.moduleType === 'return') await api.approveReturn({ returnId: id, storeId: moduleRow.store_id || moduleRow.storeId || '', action: approved, comment })
@@ -1600,11 +1624,12 @@ async function editExpenseInvoice(row) {
 }
 
 async function review(row, action) {
+  if (action==='approve' && row.business_type==='purchase_request' && !detailVisible.value) return openInstance(row.instance_id,row)
   let comment = ''
   if (action === 'reject') { const result = await ElMessageBox.prompt('请输入拒绝原因', '拒绝审批', { inputType: 'textarea' }).catch(() => null); if (!result) return; comment = result.value }
   else if (!(await ElMessageBox.confirm('确认通过该审批？', '审批确认', { type: 'warning' }).catch(() => false))) return
   try {
-    await api.actionApproval(row.instance_id, { action, comment, businessData: {} })
+    await api.actionApproval(row.instance_id, { action, comment, businessData: action==='approve' && detailVisible.value ? displayPurchasePayload(purchaseApprovalEdit.value) : {} })
     ElMessage.success('审批处理完成')
     await reload()
   } catch (error) {
@@ -1612,12 +1637,12 @@ async function review(row, action) {
   }
 }
 async function resubmit(row) { const result = await ElMessageBox.prompt('可填写重新提交说明', '重新提交', { inputType: 'textarea' }).catch(() => null); if (result === null) return; await api.resubmitApproval(row.instance_id, { comment: result.value }); ElMessage.success('已重新提交'); await reload() }
-function newFlow() { Object.assign(flowForm, { definitionId: '', flowCode: '', name: '', businessType: '', nodes: [newNode()] }); flowDialogVisible.value = true }
-function editFlow(row) { Object.assign(flowForm, { definitionId: row.definition_id, flowCode: row.flow_code, name: row.name, businessType: row.business_type, nodes: JSON.parse(JSON.stringify(row.config.nodes || [])) }); flowDialogVisible.value = true }
+function newFlow() { Object.assign(flowForm, { applicantRoutes: [], definitionId: '', flowCode: '', name: '', businessType: '', nodes: [newNode()] }); flowDialogVisible.value = true }
+function editFlow(row) { Object.assign(flowForm, { applicantRoutes: JSON.parse(JSON.stringify(row.config.applicantRoutes || [])), definitionId: row.definition_id, flowCode: row.flow_code, name: row.name, businessType: row.business_type, nodes: JSON.parse(JSON.stringify(row.config.nodes || [])) }); flowDialogVisible.value = true }
 function addNode() { flowForm.nodes.push(newNode()) }
 function removeNode(index) { flowForm.nodes.splice(index, 1) }
 function clearRule(rule) { rule.staffId = ''; rule.roleCode = '' }
-async function saveFlow() { const editing = Boolean(flowForm.definitionId); const data = { flowCode: flowForm.flowCode, name: flowForm.name, businessType: flowForm.businessType, config: { nodes: flowForm.nodes } }; if (editing) await api.updateApprovalFlow(flowForm.definitionId, data); else await api.createApprovalFlow(data); ElMessage.success(editing ? '流程已更新并立即生效' : '流程草稿已保存'); flowDialogVisible.value = false; await loadFlows() }
+async function saveFlow() { const editing = Boolean(flowForm.definitionId); const data = { flowCode: flowForm.flowCode, name: flowForm.name, businessType: flowForm.businessType, config: { nodes: flowForm.nodes, ...(flowForm.flowCode==='purchase_request'?{applicantRoutes:flowForm.applicantRoutes}:{}) } }; if (editing) await api.updateApprovalFlow(flowForm.definitionId, data); else await api.createApprovalFlow(data); ElMessage.success(editing ? '流程已更新并立即生效' : '流程草稿已保存'); flowDialogVisible.value = false; await loadFlows() }
 async function publish(row) { const confirmed = await ElMessageBox.confirm('发布后将作为新申请的审批规则；已发起的审批单不受影响，是否继续？', '发布流程').then(() => true).catch(() => false); if (!confirmed) return; await api.publishApprovalFlow(row.definition_id); ElMessage.success('流程已发布'); await loadFlows() }
 async function enable(row) { const confirmed = await ElMessageBox.confirm('启用后将作为新申请的审批规则，是否继续？', '启用流程').then(() => true).catch(() => false); if (!confirmed) return; await api.enableApprovalFlow(row.definition_id); ElMessage.success('流程已启用'); await loadFlows() }
 async function disable(row) { await api.disableApprovalFlow(row.definition_id); ElMessage.success('流程已停用'); await loadFlows() }

@@ -414,7 +414,7 @@
         </DashboardPanel>
         <div class="employee-bottom-grid">
           <DashboardPanel title="毛利贡献占比（Top5 员工）"><div ref="employeeContributionRef" class="employee-donut-chart"></div></DashboardPanel>
-          <DashboardPanel title="员工分析说明"><div class="employee-note"><strong>统计口径</strong><p>销售额、毛利额和成交单量沿用经营看板 API；多人参与订单按后台分配结果展示。</p><p>任务完成率当前接口未返回，显示为不可用，待后台提供统一任务指标后接入。</p></div></DashboardPanel>
+          <DashboardPanel title="员工分析说明"><div class="employee-note"><strong>统计口径</strong><p>多人参与的订单按分配结果展示。</p><p>任务完成率暂不可用。</p></div></DashboardPanel>
         </div>
       </div>
     </section>
@@ -527,7 +527,7 @@
         <ProductTable v-if="dashboard.productAnalysis.focusCategoryMode === 'category'"
           :rows="dashboard.productAnalysis.focusCategories || []" value-key="salesAmount"
           value-label="销售额" variant="focus" :quantity-label="dashboard.productAnalysis.quantityLabel" :can-view-profit="dashboard.meta.canViewProfit" />
-        <el-alert v-else title="分类统计接口尚未升级，请部署后台后查看" type="info" :closable="false" />
+        <el-alert v-else title="分类统计暂不可用。" type="info" :closable="false" />
       </DashboardPanel>
     </section>
 

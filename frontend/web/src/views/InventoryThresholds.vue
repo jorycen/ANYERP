@@ -1,7 +1,7 @@
 <template>
   <div class="threshold-page" v-loading="loading">
     <div class="page-heading"><div><div class="breadcrumb">ERP / 库存管理</div><h1>库存经营阈值</h1></div><el-tag type="info">具体阈值数值待确认</el-tag></div>
-    <el-alert title="阈值仅用于库存经营分析和看板状态，不改变库存数量、成本或出入库流程。空值表示未配置。" type="info" show-icon :closable="false" />
+    <el-alert title="阈值仅用于分析，留空表示未配置。" type="info" show-icon :closable="false" />
     <el-card class="threshold-card" shadow="never">
       <template #header><div class="card-header"><span>阈值配置</span><el-button type="primary" :loading="saving" @click="saveAll">保存全部</el-button></div></template>
       <el-table :data="rows" border stripe empty-text="暂无配置，新增一条作用域配置开始管理">

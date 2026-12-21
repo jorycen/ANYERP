@@ -765,7 +765,7 @@ const fetchInventory = async params => {
     const res = await api.getInventoryReport(params)
     if(sequence!==inventorySequence)return
     if (res.code === 0) {
-      if(![2,3].includes(res.data?.meta?.version))throw Error('库存报表API尚未升级，请先部署后台')
+      if(![2,3].includes(res.data?.meta?.version))throw Error('库存报表暂不可用。')
       inventoryData.value = res.data.rows
       inventorySummary.value = res.data.summary
       inventoryMeta.value=res.data.meta

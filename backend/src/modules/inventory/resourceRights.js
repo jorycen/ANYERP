@@ -2953,7 +2953,7 @@ async function submitSaleResourceTask(ctx) {
     remark: `${resourceTaskLabel(task.resource_type)}${nextStatus === 'completed' ? '已完成确认' : '已提交，待店长审核'}`
   }, { transaction });
   });
-  ctx.body = { message: nextStatus === 'completed' ? '资源事项已完成' : '图片已提交，等待店长审核' };
+  ctx.body = { message: task.approval_status === 'completed' ? '资源事项已完成' : '图片已提交，等待店长审核' };
 }
 
 function normalizeCashRebateHeader(value) {

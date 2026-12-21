@@ -135,13 +135,7 @@
             <el-button type="success" :loading="exportingList === 'product-settlement'" @click="handleExportProductSettlement">导出</el-button>
           </div>
 
-          <el-alert
-            title="产品端毛利＝提货差＋原单外调费＋已整笔核销的厂家返利、价保及教育补贴20%。待核销返利暂不计入；产品端费用独立列示。待补成本可展开单据后手工补录。"
-            type="info"
-            :closable="false"
-            show-icon
-            class="product-settlement-note"
-          />
+          <details style="margin:6px 0 10px;font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)"><summary style="cursor:pointer;color:var(--el-color-primary)">产品端毛利计算</summary><div style="padding:6px 0">产品端毛利＝提货差＋原单外调费＋已整笔核销的厂家返利、价保及教育补贴20%。待核销返利暂不计入；产品端费用独立列示。待补成本可展开单据后手工补录。</div></details>
 
           <el-table :data="productSettlementData" stripe border v-loading="productSettlementLoading">
             <el-table-column type="expand" label="详情" width="65">
@@ -507,7 +501,7 @@
           </div>
 
           <el-alert
-            title="采购应付款在此确认结算，结算审批通过后进入付款管理。审批通过的报销及费用直接进入付款管理。"
+            title="采购结算审批通过后进入付款管理。报销和费用审批通过后直接进入付款管理。"
             type="info"
             :closable="false"
             show-icon

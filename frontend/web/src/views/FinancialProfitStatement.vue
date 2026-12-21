@@ -1,7 +1,7 @@
 <template>
   <div class="page-container financial-profit-page">
     <el-card shadow="never">
-      <template #header><div class="header"><div><strong>公司利润分析</strong><p>销售、退货、政策调整与费用按发生期间核对；月结后保留快照</p></div><div><el-button v-if="canReview" type="primary" plain @click="openRecovery()">回收成本确认</el-button><el-button v-if="canClose" type="primary" @click="openClose">财务月结</el-button><el-button @click="tab='issues'">查看关账后差异</el-button><el-button type="success" :loading="exporting" @click="exportReport">导出全部页签</el-button></div></div></template>
+      <template #header><div class="header"><div><strong>公司利润分析</strong><details style="margin:6px 0 10px;font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)"><summary style="cursor:pointer;color:var(--el-color-primary)">统计期间说明</summary><div style="padding:6px 0">销售、退货、政策调整与费用按发生期间核对；月结后保留快照</div></details></div><div><el-button v-if="canReview" type="primary" plain @click="openRecovery()">回收成本确认</el-button><el-button v-if="canClose" type="primary" @click="openClose">财务月结</el-button><el-button @click="tab='issues'">查看关账后差异</el-button><el-button type="success" :loading="exporting" @click="exportReport">导出全部页签</el-button></div></div></template>
       <el-alert :title="reportNote" type="info" :closable="false" show-icon />
       <div class="filters">
         <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" />
@@ -30,7 +30,7 @@
           <p>门店费用：{{ money(summary.storeExpense) }}；产品端费用：{{ money(summary.productExpense) }}；公司未分摊费用：{{ money(summary.companyExpense) }}。</p>
           <p>暂估销项税：{{ money(summary.outputVat) }}；其中已核实：{{ money(summary.confirmedOutputVat) }}。暂估成本分摊进项税：{{ money(summary.deductibleInputVat) }}；其中已核实：{{ money(summary.confirmedInputVat) }}。分摊税额不代表实际申报抵扣金额。</p>
           <el-descriptions title="经营与财务口径对照" :column="3" border><el-descriptions-item label="销售经营毛利（含考核调整）">{{ money(summary.managementSalesGross) }}</el-descriptions-item><el-descriptions-item label="产品端经营毛利">{{ money(summary.managementProductGross) }}</el-descriptions-item><el-descriptions-item label="经营合计">{{ money(summary.managementCombinedGross) }}</el-descriptions-item><el-descriptions-item label="财务商品及政策收益">{{ money(summary.financialComparableGross) }}</el-descriptions-item><el-descriptions-item label="口径差额">{{ money(summary.managementDifference) }}</el-descriptions-item><el-descriptions-item label="对账状态">{{ summary.managementIncomplete ? '存在待核算项目，差额仅供核对' : '可逐项核对差异' }}</el-descriptions-item></el-descriptions>
-          <p>对照使用本期间销售/退货对应的冻结经营快照、产品端提货差及外调转移，另计本期间个人考核调整和产品政策分配。差额需核对税额、手续费/运费、政策确认时点及跨期调整；个人考核奖励不自动作为财务费用。内部转移不增加公司收益。</p>
+          <details style="margin:6px 0 10px;font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)"><summary style="cursor:pointer;color:var(--el-color-primary)">经营与财务对照说明</summary><div style="padding:6px 0">对照使用本期间销售/退货对应的冻结经营快照、产品端提货差及外调转移，另计本期间个人考核调整和产品政策分配。差额需核对税额、手续费/运费、政策确认时点及跨期调整；个人考核奖励不自动作为财务费用。内部转移不增加公司收益。</div></details>
           <p>本表未完整列示财务费用、所得税等全部损益；内部前折、内部外调费及80%/20%考核分配不再叠加到公司收益。费用优先按归属月份（月初）统计，未设置归属月时按费用日期。</p>
           <el-table :data="expenseEntries" border stripe>
             <el-table-column prop="businessDate" label="归属日期" width="115" /><el-table-column prop="expenseType" label="费用类型" min-width="140" />

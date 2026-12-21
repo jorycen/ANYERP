@@ -52,7 +52,7 @@
           <el-table-column prop="storeId" label="原门店编号" min-width="130" />
           <el-table-column v-for="f in stageDetailColumns" :key="f.key" :label="f.label" min-width="150"><template #default="{row:detail}">{{ money(detail[f.key]) }}</template></el-table-column>
         </el-table>
-        <p class="detail-note">费用扣减按两个阶段个人毛利占比分摊，见汇总列；个人退货按退货当月阶段扣减，向下跨线拆分15%/25%。门店提成仍按原业务店长归属冲回。</p>
+        <details style="margin:6px 0 10px;font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)"><summary style="cursor:pointer;color:var(--el-color-primary)">费用扣减说明</summary><div style="padding:6px 0">费用扣减按两个阶段个人毛利占比分摊，见汇总列；个人退货按退货当月阶段扣减，向下跨线拆分15%/25%。门店提成仍按原业务店长归属冲回。</div></details>
       </template></el-table-column>
       <el-table-column v-for="c in data.columns || []" :key="c.key" :label="c.label" :min-width="c.key === 'remark' ? 300 : 125"><template #header><span :style="c.bold ? {fontWeight:700} : {}">{{ c.label }}</span></template><template #default="{ row }"><span :style="c.bold ? {fontWeight:700} : {}">{{ typeof row.cells?.[c.key] === 'number' ? money(row.cells[c.key]) : row.cells?.[c.key] }}</span></template></el-table-column>
       <el-table-column label="操作" fixed="right" width="170"><template #default="{row}"><el-button v-if="row.issues?.length" link type="primary" :disabled="loading || exporting" @click="downloadReview(row)">下载待核算清单</el-button></template></el-table-column>

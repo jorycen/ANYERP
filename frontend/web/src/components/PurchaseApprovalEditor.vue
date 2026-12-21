@@ -1,10 +1,21 @@
 <template>
   <div v-if="modelValue" class="purchase-approval-editor">
+    <template v-if="modelValue.displaySale">
+      <el-alert :closable="false" type="info" :title="'铺货转采购 · '+modelValue.displaySale.orderNo+' · SN '+modelValue.displaySale.sn+' · 销售价 ¥'+modelValue.displaySale.salePrice" />
+      <el-form v-if="!readOnly" label-width="110px" style="margin-top:14px" :disabled="disabled">
+        <el-form-item label="采购供应商" required>
+          <el-select filterable :model-value="modelValue.displaySale.supplierId" @update:model-value="value => changeSale('supplierId',value)" placeholder="搜索供应商">
+            <el-option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id" :label="s.name" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="采购单价" required><el-input :model-value="modelValue.displaySale.unitPrice" inputmode="decimal" placeholder="请输入实际采购价" @update:model-value="value => changeSale('unitPrice',value)" /></el-form-item>
+      </el-form>
+    </template>
     <el-alert v-if="modelValue.zeroCostNotice?.hasZeroCost" :title="modelValue.zeroCostNotice.message" type="warning" :closable="false" show-icon style="margin-bottom:12px" />
     <el-descriptions :column="2" border style="margin-bottom:12px">
       <el-descriptions-item label="供应商">{{ modelValue.supplierName || '-' }}</el-descriptions-item>
       <el-descriptions-item label="申请门店">{{ modelValue.storeName || '-' }}</el-descriptions-item>
-      <el-descriptions-item label="采购金额">¥{{ modelValue.purchaseAmount }}</el-descriptions-item>
+      <el-descriptions-item label="采购金额">{{ modelValue.displaySale && !modelValue.displaySale.unitPrice ? '待审批人填写' : '¥' + (modelValue.displaySale?.unitPrice || modelValue.purchaseAmount) }}</el-descriptions-item>
       <el-descriptions-item label="货型">{{ modelValue.productType }}</el-descriptions-item>
       <el-descriptions-item label="采购运费">¥{{ modelValue.freightAmount }}</el-descriptions-item>
       <el-descriptions-item label="快递单号">{{ modelValue.expressNo }}</el-descriptions-item>
@@ -17,7 +28,7 @@
     </el-descriptions>
     <el-alert v-if="!readOnly && !disabled" title="修改随本次审批通过保存；拒绝审批不保存修改。" type="info" :closable="false" />
     <el-form v-if="!readOnly" :disabled="disabled" label-width="110px" style="margin-top:14px">
-      <el-form-item label="付款方式" required><el-select :model-value="modelValue.paymentMethod" @update:model-value="value => change('paymentMethod', value)"><el-option label="公司账期" value="COMPANY_CREDIT" /><el-option label="个人垫付" value="PERSONAL_ADVANCE" /></el-select></el-form-item>
+      <el-form-item v-if="!modelValue.displaySale" label="付款方式" required><el-select :model-value="modelValue.paymentMethod" @update:model-value="value => change('paymentMethod', value)"><el-option label="公司账期" value="COMPANY_CREDIT" /><el-option label="个人垫付" value="PERSONAL_ADVANCE" /></el-select></el-form-item>
       <el-form-item label="发票类型" required><el-select :model-value="modelValue.invoiceType" @update:model-value="value => change('invoiceType', value)"><el-option label="专票13%" value="专票13%" /><el-option label="收据" value="收据" /></el-select></el-form-item>
     </el-form>
     <el-table :data="modelValue.items" border size="small">
@@ -34,9 +45,19 @@
   </div>
 </template>
 <script setup>
+import { ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import api from '../api'
+const suppliers = ref([])
+const changeSale = (key,value) => change('displaySale',{...props.modelValue.displaySale,[key]:value})
 const props = defineProps({ modelValue: Object, disabled: Boolean, readOnly: Boolean })
 const emit = defineEmits(['update:modelValue'])
 const change = (key, value) => emit('update:modelValue', { ...props.modelValue, [key]: value })
 const changeItem = (index, mode) => emit('update:modelValue', { ...props.modelValue,
   items: props.modelValue.items.map((item, i) => i === index ? { ...item, grossProfitCostMode: mode } : item) })
+watch(() => Boolean(props.modelValue?.displaySale && !props.readOnly), async active => {
+  if (!active) return
+  try { suppliers.value = (await api.getAllSuppliers()).data || [] }
+  catch { ElMessage.error('供应商加载失败，请重新打开审批详情') }
+}, {immediate:true})
 </script>

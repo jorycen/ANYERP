@@ -19,6 +19,7 @@ const { isStoreScopedAccount } = require('../../utils/storePermissions');
 const { canAccessDistributor } = require('../../utils/distributorScope');
 const { syncFreightRecord, setFreightRecordStatus } = require('../finance/freightService');
 const { createProductRecord } = require('../product/controller');
+const displaySale = require('./displaySale');
 const { applyPurchaseApprovalEdits } = require('./approvalEdits');
 const { applyIncomingCostModes } = require('./costModeInput');
 
@@ -1220,12 +1221,21 @@ async function getRequestList(ctx) {
   ctx.body = formatPaginatedResult(rows, { page, pageSize, count });
 }
 
+function purchaseRequestStatusLabel(status) {
+  const key = String(status || '').trim().toLowerCase();
+  return ({
+    pending: '待审批', pending_payment: '待支付', paid: '已支付', pending_inbound: '待入库',
+    rejected: '已拒绝', purchased: '已采购', partial_return: '部分退货'
+  })[key] || purchaseDocumentStatusLabel(status);
+}
+
 async function exportRequestList(ctx) {
   const { rows } = await queryRequestList(ctx, { exportMode: true });
   const data = rows.map(row => ({
     申请单号: row.request_no || '',
     申请时间: row.create_time || '',
     申请门店: row.store_name || '',
+    申请人员: row.Applicant?.name || row.apply_user || row.submitter_name || '-',
     供应商: row.supplier_name || '',
     付款方式: row.payment_method || '',
     发票类型: row.invoice_type || '',
@@ -1234,11 +1244,11 @@ async function exportRequestList(ctx) {
     采购原价: Number(row.total_amount || 0),
     抵扣金额: Number(row.rebate_deduction || 0),
     申请金额: Number(row.current_actual_total ?? row.actual_total ?? row.total_amount ?? 0),
-    状态: row.display_status || row.status || '',
+    状态: purchaseRequestStatusLabel(row.display_status || row.status),
     备注: row.remark || row.reason || ''
   }));
   sendExcel(ctx, data, [
-    '申请单号', '申请时间', '申请门店', '供应商', '付款方式', '发票类型',
+    '申请单号', '申请时间', '申请门店', '申请人员', '供应商', '付款方式', '发票类型',
     '货型', '商品摘要', '采购原价', '抵扣金额', '申请金额', '状态', '备注'
   ], `采购申请_${new Date().toISOString().slice(0, 10)}.xlsx`, '采购申请');
 }
@@ -2107,13 +2117,30 @@ async function approveRequest(ctx) {
   }
 
   const finalApprovalStep = await advanceApproval(ctx, 'purchase_request', lockedRequest, transaction, status, comment);
+  let saleOrder;
+  if (lockedRequest.display_sale && status==='approved') {
+    const edit=ctx.request.body.purchaseEdits;
+    if (!edit || edit.paymentMethod!=='COMPANY_CREDIT' || !['专票13%','收据'].includes(edit.invoiceType)
+        || !Array.isArray(edit.items) || edit.items.length!==1) ctx.throw(400,'请在铺货采购详情确认票种和计价方式');
+    request.items=await PurchaseRequestItem.findAll({where:{request_id:requestId},transaction,lock:transaction.LOCK.UPDATE});
+    await request.update({invoice_type:edit.invoiceType,payment_method:edit.paymentMethod},{transaction});
+    await assertActivePurchaseProducts(request.items,transaction);
+    saleOrder=await displaySale.prepare(ctx,request,transaction);
+  }
   if (status === 'approved' && ctx.request.body.purchaseEdits !== undefined) {
-    request.set({ invoice_type: lockedRequest.invoice_type, payment_method: lockedRequest.payment_method });
+    if (!lockedRequest.display_sale) request.set({ invoice_type: lockedRequest.invoice_type, payment_method: lockedRequest.payment_method });
     request.items = await PurchaseRequestItem.findAll({ where: { request_id: requestId }, transaction, lock: transaction.LOCK.UPDATE });
     await applyPurchaseApprovalEdits(ctx, request, transaction);
   }
   if (!finalApprovalStep) {
     await transaction.commit(); transactionCommitted = true; return;
+  }
+  if (lockedRequest.display_sale) {
+    if (status==='rejected') await displaySale.release(lockedRequest,user,transaction);
+    else {
+      await assertSupplierCostModes(ctx,request.supplier_id,request.items,transaction);
+      await displaySale.setStatus([request.items[0].source_sn_id],displaySale.HOLD,'in_stock',transaction);
+    }
   }
   const previousStatus = lockedRequest.status;
   const approveTime = new Date();
@@ -2140,6 +2167,8 @@ async function approveRequest(ctx) {
   // 如果审批通过，自动生成入库单
   if (status === 'approved' && request.items && request.items.length > 0) {
     const snPurchaseConversions = await validateSnPurchaseConversion(ctx, request.items, request.store_id, transaction, { approval: true });
+    if (saleOrder && (snPurchaseConversions.length!==1 || snPurchaseConversions[0].sourceLocation.type!=='display_qty'
+        || snPurchaseConversions[0].targetLocation.type!=='normal_qty')) ctx.throw(409,'铺货归档仅支持本店铺货仓转销售仓');
     let originalPurchaseAdjustment = null;
     for (const item of request.items) {
       if (!Number(item.is_used_product) || item.product_id) continue;
@@ -2249,11 +2278,13 @@ async function approveRequest(ctx) {
     // 特殊仓SN采购已在同一事务内完成库位转换，不再生成待入库单。
     if (snPurchaseConversions.length) {
       await createPurchaseReimbursementAfterInbound(request, user, transaction, { allowWithoutInbound: true });
+      const saleStatus=saleOrder ? await displaySale.complete(request,saleOrder,snPurchaseConversions[0].sn,user,transaction) : null;
       await transaction.commit();
       transactionCommitted = true;
       ctx.body = {
         code: 0,
-        message: originalPurchaseAdjustment
+        saleStatus,
+        message: saleStatus ? ('采购已通过，销售订单状态：'+saleStatus) : originalPurchaseAdjustment
           ? `审批完成，SN已转入目标仓库；原采购单 ${originalPurchaseAdjustment.requestNo} 已同步调整`
           : '审批完成，SN已转入目标仓库，无需再次入库'
       };
@@ -2968,6 +2999,7 @@ async function revokeRequest(ctx) {
   if (!request) ctx.throw(404, '采购申请不存在');
   assertStoreVisible(ctx, request.store_id);
 
+  if (request.display_sale) ctx.throw(409,'铺货转采购请由审批人驳回，系统将解除销售锁定');
   if (!canRevokePurchaseForUser(user, request)) ctx.throw(403, '只有发起人或经销商账号可以撤销该采购申请');
 
   const inbounds = request.Inbounds || [];

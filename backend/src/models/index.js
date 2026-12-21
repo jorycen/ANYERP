@@ -934,6 +934,7 @@ const ManufacturerPriceHistory = sequelize.define('ManufacturerPriceHistory', {
 
 // 采购申请
 const PurchaseRequest = sequelize.define('PurchaseRequest', {
+  display_sale: { type: DataTypes.JSON, allowNull: true, comment: '铺货归档关联销售单及锁定SN' },
   request_id: { type: DataTypes.STRING(32), primaryKey: true },
   request_no: { type: DataTypes.STRING(64), unique: true, allowNull: false },
   store_id: { type: DataTypes.STRING(32), allowNull: false },

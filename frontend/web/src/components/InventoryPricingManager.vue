@@ -37,7 +37,7 @@
         <el-table-column label="调整后当前计价/件" width="170"><template #default="{row}">{{ money(row.targetMode === 'COMPANY_PRICE' ? row.standardPrice : row.purchasePrice) }}</template></el-table-column>
         <el-table-column label="校验结果" min-width="180"><template #default="{row}"><span :style="{color: row.blocked ? '#f56c6c' : '#e6a23c'}">{{ row.blocked || row.warning || '可调整' }}</span></template></el-table-column>
       </el-table>
-      <p>预览金额使用当前价格；按公司定价的库存销售时读取有效定价，归档后冻结。</p>
+      <details style="margin:6px 0 10px;font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)"><summary style="cursor:pointer;color:var(--el-color-primary)">预览价格说明</summary><div style="padding:6px 0">预览金额使用当前价格；按公司定价的库存销售时读取有效定价，归档后冻结。</div></details>
       <el-input v-model="reason" type="textarea" :rows="2" maxlength="512" show-word-limit placeholder="调整原因（必填）" />
       <el-checkbox v-if="hasWarning" v-model="confirmBelowCost">我已确认公司定价低于实际采购价，并在原因中说明</el-checkbox>
     </template>

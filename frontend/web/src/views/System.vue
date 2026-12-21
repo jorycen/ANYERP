@@ -91,7 +91,7 @@
             </div>
           </div>
           <el-alert
-            title="允许将菜单拖到其他菜单下，也可以拖回一级菜单；菜单权限和访问路径不会被修改。"
+            title="调整层级不改变权限和访问路径。"
             type="info"
             :closable="false"
             class="menu-order-alert"
@@ -159,7 +159,7 @@
         </el-tab-pane>
 
         <el-tab-pane label="货型配置" name="resourceCategories">
-          <el-alert title="货型是采购时快速勾选资源子内容的模板；每项资源仍在SN维度独立记录、核销和下账。" type="info" :closable="false" style="margin-bottom:12px" />
+          <details style="margin:6px 0 10px;font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)"><summary style="cursor:pointer;color:var(--el-color-primary)">货型说明</summary><div style="padding:6px 0">货型是采购时快速勾选资源子内容的模板；每项资源仍在SN维度独立记录、核销和下账。</div></details>
           <div class="config-section-title">
             <strong>货型</strong>
             <el-button type="primary" @click="openGoodsType()">新增货型</el-button>

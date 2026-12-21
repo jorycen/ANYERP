@@ -6,7 +6,7 @@
           <div>
             <div class="eyebrow">FINANCIAL REPORTS</div>
             <h1>财务报表</h1>
-            <p>汇总经营成果、资金余额、应收应付与库存资产；所有指标均来自 ANY-ERP 实时业务数据。</p>
+
           </div>
           <div>
             <router-link to="/finance/profit-statement"><el-button>财务月结与差异</el-button></router-link>
@@ -49,7 +49,7 @@
         <el-tab-pane label="财务总览" name="overview">
           <div class="section-grid">
             <section class="report-section">
-              <div class="section-heading"><div><h2>利润构成</h2><p>公司毛利由销售、产品和运营三部分组成。</p></div></div>
+              <div class="section-heading"><div><h2>利润构成</h2></div></div>
               <div ref="profitChartRef" class="chart-box"></div>
               <el-descriptions :column="2" border size="small" class="profit-descriptions">
                 <el-descriptions-item label="产品定价金额">¥{{ money(data.productSettlement?.productPricingAmount) }}</el-descriptions-item>
@@ -70,7 +70,7 @@
             </section>
           </div>
           <section class="report-section detail-section">
-            <div class="section-heading"><div><h2>门店经营费用排行</h2><p>按所选区域、门店及统计周期汇总。</p></div></div>
+            <div class="section-heading"><div><h2>门店经营费用排行</h2></div></div>
             <el-table :data="data.operatingExpense?.byStore || []" stripe border empty-text="暂无门店费用数据">
               <el-table-column prop="storeName" label="门店" min-width="180" />
               <el-table-column prop="expenseCount" label="费用笔数" width="120" align="right" />
@@ -136,7 +136,7 @@
               </el-table>
             </section>
             <section class="report-section">
-              <div class="section-heading"><div><h2>返利资金池</h2><p>已到账余额与待确认返利分开呈现。</p></div></div>
+              <div class="section-heading"><div><h2>返利资金池</h2></div></div>
               <div class="rebate-metrics"><div><span>已到账返利</span><strong>¥{{ money(data.rebate?.receivedAmount) }}</strong></div><div><span>未到账返利</span><strong>¥{{ money(data.rebate?.pendingAmount) }}</strong></div></div>
               <h3 class="subheading">已到账返利 · 按供应商</h3>
               <el-table :data="data.rebate?.receivedList || []" stripe size="small" max-height="250" empty-text="暂无已到账返利">
@@ -191,7 +191,7 @@
           </el-table>
         </el-tab-pane>
       </el-tabs>
-      <div class="report-footer">数据按当前账号授权的门店范围查询。经营毛利为系统财务报表口径；缺少成本的数据会标记为待补，不以估算值冒充实际值。</div>
+      <div class="report-footer">成本缺失的记录标为待补。</div>
     </el-card>
   </div>
 </template>

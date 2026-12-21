@@ -45,7 +45,7 @@ function getSerializedResourceQuantity(sn, summary) {
 }
 
 function getSerializedStockField(status, locationType) {
-  if (status === 'reserved' || status === 'occupied') return 'pending_qty';
+  if (status === 'reserved' || status === 'occupied' || status === 'display_hold') return 'pending_qty';
   if (status !== 'in_stock') return '';
   return SERIALIZED_STOCK_FIELDS.includes(locationType) ? locationType : '';
 }
@@ -88,7 +88,7 @@ async function syncSerializedInventoryBalance({ productId, storeId, transaction 
       product_id: productId,
       store_id: storeId,
       is_deleted: 0,
-      status: { [Op.in]: ['in_stock', 'reserved', 'occupied'] }
+      status: { [Op.in]: ['in_stock', 'reserved', 'occupied', 'display_hold'] }
     },
     attributes: ['sn_id', 'location_id', 'status', 'tax_type'],
     raw: true,
