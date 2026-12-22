@@ -561,6 +561,20 @@
     </el-dialog>
 
     <!-- 销售退单申请对话框 -->
+    <el-dialog v-model="depositRefundVisible" title="定金退款申请" width="500px" :close-on-click-modal="false" :show-close="!depositRefundBusy" :close-on-press-escape="!depositRefundBusy">
+      <el-form label-width="100px" :disabled="depositRefundBusy">
+        <el-form-item label="定金单号">{{ depositRefundForm.row?.deposit_no }}</el-form-item>
+        <el-form-item label="退款原因" required><el-input v-model="depositRefundForm.reason" type="textarea" placeholder="请填写实际退款原因" /></el-form-item>
+        <el-form-item label="退款去向"><el-radio-group v-model="depositRefundForm.method" @change="depositRefundFiles = []">
+          <el-radio label="original">原路退回</el-radio><el-radio label="specified">指定账户</el-radio><el-radio label="no">不办理退款</el-radio>
+        </el-radio-group></el-form-item>
+        <el-form-item v-if="depositRefundForm.method === 'specified'" label="银行卡信息"><el-input v-model="depositRefundForm.bankInfo" type="textarea" placeholder="开户行：…；户名：…；账号：…" /></el-form-item>
+        <el-form-item v-if="depositRefundForm.method !== 'no'" :label="depositRefundForm.method === 'original' ? '原支付截图' : '收款截图'">
+          <el-upload v-model:file-list="depositRefundFiles" :auto-upload="false" accept="image/*" :limit="1"><el-button>选择图片</el-button></el-upload>
+        </el-form-item>
+      </el-form>
+      <template #footer><el-button :disabled="depositRefundBusy" @click="depositRefundVisible = false">取消</el-button><el-button type="primary" :loading="depositRefundBusy" @click="submitDepositRefund">提交申请</el-button></template>
+    </el-dialog>
     <el-dialog v-model="returnDialogVisible" title="销售退单" width="560px" :close-on-click-modal="!returnSubmitting" :close-on-press-escape="!returnSubmitting" :show-close="!returnSubmitting">
       <el-alert title="已归档订单将进入退单审批流程，审批通过后再执行退货入库。" type="warning" :closable="false" show-icon />
       <el-form :model="returnForm" :disabled="returnSubmitting" label-width="90px" class="return-form">
@@ -1503,27 +1517,45 @@ const archiveDeposit = async (row) => {
   }
 }
 
-const refundDeposit = async (row) => {
+const depositRefundVisible = ref(false)
+const depositRefundBusy = ref(false)
+const depositRefundFiles = ref([])
+const depositRefundForm = reactive({ row: null, reason: '', method: 'original', bankInfo: '' })
+function refundDeposit(row) {
+  Object.assign(depositRefundForm, { row, reason: '', method: 'original', bankInfo: '' })
+  depositRefundFiles.value = []
+  depositRefundVisible.value = true
+}
+async function submitDepositRefund() {
+  if (depositRefundBusy.value) return
+  const { row, reason, method, bankInfo } = depositRefundForm
+  if (!reason.trim()) return ElMessage.warning('请填写实际退款原因')
+  const file = depositRefundFiles.value[0]
+  if (method === 'original' && !file) return ElMessage.warning('请上传原支付单截图')
+  if (method === 'specified' && !file && !bankInfo.trim()) return ElMessage.warning('请填写银行卡信息或上传收款截图')
+  depositRefundBusy.value = true
   try {
-    const { value } = await ElMessageBox.prompt('请输入退款原因', `退款记录 ${row.deposit_no}`, {
-      inputType: 'textarea',
-      confirmButtonText: '确认',
-      cancelButtonText: '取消'
-    })
-    const res = await api.refundDeposit(row.deposit_id, {
-      amount: row.amount,
-      reason: value || ''
-    })
-    if (res.code === 0) {
-      ElMessage.success(res.data?.message || '退款记录已生成')
-      loadDeposits()
-    } else {
-      ElMessage.error(res.message || '退款失败')
+    const proofUrls = []
+    if (method !== 'no' && file) {
+      if (!file.refundProofUrl) {
+        const result = await api.uploadFile(file.raw, 'deposit-refund-proof')
+        const data = result.data || result
+        file.refundProofUrl = data.fileId || data.url
+        if (!file.refundProofUrl) throw new Error('退款凭证上传失败')
+      }
+      proofUrls.push(file.refundProofUrl)
     }
+    const res = await api.refundDeposit(row.deposit_id, { amount: row.available_amount ?? row.amount,
+      reason: reason.trim(), refundChoice: method === 'no' ? 'no' : 'yes', refundMethod: method === 'no' ? '' : method,
+      refundBankInfo: method === 'specified' ? bankInfo.trim() : '', refundProofUrls: proofUrls })
+    if (res.code !== 0) throw new Error(res.message || '提交退款申请失败')
+    depositRefundVisible.value = false
+    ElMessage.success('已提交定金退款申请')
+    loadDeposits()
   } catch (err) {
-    if (err !== 'cancel') {
-      ElMessage.error(err.response?.data?.message || '退款失败')
-    }
+    ElMessage.error(err.response?.data?.message || err.message || '提交退款申请失败')
+  } finally {
+    depositRefundBusy.value = false
   }
 }
 

@@ -36,12 +36,12 @@ async function load(input) {
     pending: r.amount == null || r.matched_amount == null ? null : (cents(r.amount) - cents(r.matched_amount)) / 100
   }));
   const result = build({ ...input, query: ctx.query, inventory: inventory.details, rebates,
-    purchases: purchases.filter(row => canAccessDistributor(user, row.distributor)) });
+    purchases: purchases.filter(row => canAccessDistributor(user, row.distributor)), asOf: inventory.meta.asOf });
   return { ...result, stores: stores.map(s => ({ storeId: s.store_id, name: s.name, regionId:s.region_id })), period, asOf: inventory.meta.asOf, rebateAccess, purchaseAccess,
     quoteAccess: normalizeRoles(user).some(role => ['boss', 'admin'].includes(role)) };
 }
 
-function build({ events, items, settlementByEvent, products, categoryByProduct, inventory, purchases, rebates, query }) {
+function build({ events, items, settlementByEvent, products, categoryByProduct, inventory, purchases, rebates, query, config, recent, recentEvents, recentItems, asOf }) {
   const catalog = new Map(products.map(p => [p.product_id, p]));
   const source = new Map(items.map(i => [String(i.item_id), i]));
   const groups = new Map();
@@ -94,6 +94,7 @@ function build({ events, items, settlementByEvent, products, categoryByProduct, 
       if (balance !== 0 || missing) unassigned.push({ ...base, amount: balance == null ? null : balance / 100 });
     } else if (base.amount !== 0 || transaction) unassigned.push(base);
   }
+  for (const item of recentItems || []) if (item.product_id && item.pn_code) group(item.product_id, item.pn_code, '');
   for (const d of inventory) {
     const pn = String(d.pn || '').includes('、') ? '' : d.pn;
     group(d.productId, pn, d.productName).stock.push({ store: d.storeName, type: d.typeName, warehouse: d.type,
@@ -152,7 +153,8 @@ function build({ events, items, settlementByEvent, products, categoryByProduct, 
         sum(stock.filter(x => x.warehouse === 'normal_qty'),'quantity');
     } else totals[field] = visible.length ? money(visible,field) : null;
   }
-  return { page, total: visible.length, rows: visible.slice((page-1)*20, page*20), issues, totals, unassigned,
+  const overview = config && { recent, ...require('./productOverview').inventoryMetrics({ config, recentEvents, recentItems, rows, asOf }) };
+  return { overview, page, total: visible.length, rows: visible.slice((page-1)*20, page*20), issues, totals, unassigned,
     lines: options(all.map(g => g.line)), categories: options(all.flatMap(g => g.path.split('/').map((_,i,a) => a.slice(0,i+1).join('/')))),
     suppliers: options(purchases.map(p => p.supplier)), goodsTypes: options(purchases.map(p => p.goodsType)) };
 }

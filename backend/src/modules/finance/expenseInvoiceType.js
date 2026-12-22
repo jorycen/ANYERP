@@ -13,8 +13,16 @@ function requireType(value) {
   if (!type) throw Object.assign(new Error('请选择专票、普票或无发票'), { status: 400 });
   return type;
 }
+function approvalRate(type, value) {
+  if (type === '无发票' || value == null || (typeof value === 'string' && !value.trim())) return null;
+  const text = String(value).trim();
+  if (!['string', 'number'].includes(typeof value) || !/^\d{1,3}(?:\.\d{1,2})?$/.test(text) || Number(text) > 100) {
+    throw Object.assign(new Error('票面税率须为0至100，最多两位小数'), { status: 400 });
+  }
+  return Number(text);
+}
 function settlementCode(value) { return codes[normalize(value)] || 'UNKNOWN'; }
 function paymentNeedsInvoice(settlement) {
   return ['expense', 'reimbursement'].includes(settlement.settlement_type) && !Object.hasOwn(labels, settlement.tax_status);
 }
-module.exports = { labels, normalize, requireType, settlementCode, paymentNeedsInvoice };
+module.exports = { labels, normalize, requireType, approvalRate, settlementCode, paymentNeedsInvoice };

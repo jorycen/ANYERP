@@ -18,14 +18,69 @@
       <el-input v-model.trim="form.keyword" clearable placeholder="商品名称 / PN" maxlength="80"/>
       <el-button type="primary" native-type="submit" :loading="profitLoading">查询</el-button>
       <el-button @click="reset">重置</el-button>
+      <el-button @click="inventorySettings = true">库存指标设置</el-button>
     </form>
-    <p class="muted scope">商品条件联动指标和明细。渠道、货型按当期批准申请匹配商品，销售和库存展示这些商品的整体表现。季度任务及提货保留授权公司范围。</p>
     <el-alert v-if="profitError" :title="profitError" type="error" :closable="false"/>
-    <div v-loading="profitLoading" class="result">
-      <ProductWorkspace v-if="profit?.workspace" :data="profit.workspace" :issue="applied.issue" :store-id="applied.storeId"
-        @page="p=>update({page:p})" @issue="issue=>update({issue,page:1})" @sort="(sort,direction)=>update({sort,direction,page:1})"/>
-      <el-alert v-else-if="profit" :title="profit.workspaceError || '商品联查暂不可用，当前显示原报表。'" type="warning" :closable="false"/>
-    </div>
+    <el-dialog v-model="inventorySettings" title="库存指标设置" width="min(500px, 95vw)">
+      <el-form label-width="155px">
+        <el-form-item label="价位分界（元）"><el-input v-model.trim="thresholds.priceBands" placeholder="3000,5000,8000" /></el-form-item>
+        <el-form-item label="每档主销 PN 数"><el-input-number v-model="thresholds.mainTop" :min="1" :max="100" /></el-form-item>
+        <el-form-item label="满足要求的覆盖天数"><el-input-number v-model="thresholds.coverDays" :min="1" :max="365" /></el-form-item>
+        <el-form-item label="超期库存天数"><el-input-number v-model="thresholds.agedDays" :min="1" :max="3650" /></el-form-item>
+        <el-form-item label="滞销未售天数"><el-input-number v-model="thresholds.slowDays" :min="1" :max="3650" /></el-form-item>
+      </el-form>
+      <template #footer><el-button type="primary" @click="inventorySettings = false; search()">应用</el-button></template>
+    </el-dialog>
+    <section v-if="profit" class="headline-grid" aria-label="产品端经营指标">
+      <el-card>
+        <template #header>产品端毛利</template>
+        <strong>{{ shownMoney(profit.productMargins.total) }}</strong>
+        <p>销售定价－提货价 {{ shownMoney(profit.productMargins.pricing) }}</p>
+        <p>产品端出库毛利 {{ shownMoney(profit.productMargins.sales) }}</p>
+        <p v-for="row in profit.overview?.rebates || []" :key="row.type">{{ row.type === 'education' ? '教育优惠返利' : '厂家返利及价保' }} {{ shownMoney(row.amount) }}</p>
+      </el-card>
+      <el-card>
+        <template #header>主销商品库存满足率</template>
+        <p v-for="band in inventoryOverview?.bands || []" :key="band.min">
+          {{ bandLabel(band) }}：{{ band.rate == null ? (band.products.length ? '待核对' : '无主销商品') : pct(band.rate) }}
+        </p>
+        <p v-if="!inventoryOverview">库存数据暂不可用</p>
+        <el-button v-else link type="primary" @click="coverageOpen = true">各价位商品及预计可售天数</el-button>
+      </el-card>
+      <el-card>
+        <template #header>超期／滞销库存占比</template>
+        <p>超期 {{ pct(inventoryOverview?.stock?.agedRate) }} <span v-if="inventoryOverview">（{{ inventoryOverview.stock.aged }} 台）</span></p>
+        <p>滞销 {{ pct(inventoryOverview?.stock?.slowRate) }} <span v-if="inventoryOverview">（{{ inventoryOverview.stock.slow }} 台）</span></p>
+      </el-card>
+      <el-card>
+        <template #header>外调率 · 商品四级分类</template>
+        <p>有货外调：待核对</p><p>无货外调：待核对</p>
+        <small>缺少外调申请时点的库存依据</small>
+      </el-card>
+      <el-card class="target-headline">
+        <template #header>厂商指标达成 · {{ profit.taskQuarter }}</template>
+        <div v-for="provider in profit.serviceTargets" :key="provider.distributorId">
+          <strong>{{ provider.supplier }}</strong>
+          <p v-for="row in provider.rows" :key="row.category">
+            {{ row.category }} · 实际 {{ taskValue(row, row.actual) }} / {{ row.target == null ? '未配置' : taskValue(row, row.target) }}
+            <b v-if="row.percentage != null">{{ pct(row.percentage) }}</b> · 加持待确认
+          </p>
+        </div>
+      </el-card>
+    </section>
+    <el-drawer v-model="coverageOpen" title="主销商品库存满足率" size="min(760px, 95vw)">
+      <template v-for="band in inventoryOverview?.bands || []" :key="band.min">
+        <h3>{{ bandLabel(band) }}</h3>
+        <el-table :data="band.products" empty-text="无主销商品" size="small">
+          <el-table-column prop="name" label="商品" min-width="160" />
+          <el-table-column prop="pn" label="PN" min-width="120" />
+          <el-table-column prop="path" label="分类" min-width="150" />
+          <el-table-column prop="netQuantity" label="30 天净销量" width="110" />
+          <el-table-column prop="available" label="可售库存" width="90" />
+          <el-table-column label="预计可售天数" width="120"><template #default="{ row }">{{ row.days ?? '待核对' }}</template></el-table-column>
+        </el-table>
+      </template>
+    </el-drawer>
     <el-card v-loading="profitLoading">
       <template #header>
         <div class="section-heading"><strong>财务对账 · 所选期间及门店</strong><span class="muted">保留原报表全品类口径，不按商品或异常拆分</span></div>
@@ -84,9 +139,15 @@
       </template>
     </el-card>
 
+    <div v-loading="profitLoading" class="result">
+      <ProductWorkspace v-if="profit?.workspace" :data="profit.workspace" :issue="applied.issue" :store-id="applied.storeId"
+        @page="p=>update({page:p})" @issue="issue=>update({issue,page:1})" @sort="(sort,direction)=>update({sort,direction,page:1})"/>
+      <el-alert v-else-if="profit" :title="profit.workspaceError || '商品联查暂不可用，当前显示原报表。'" type="warning" :closable="false"/>
+    </div>
+
     <el-card v-loading="pickupLoading">
       <template #header>
-        <div class="section-heading"><strong>服务商季度提货</strong><span class="muted">查询后跟随结束月份，亦可独立核对其他季度</span><div class="quarter-select">
+        <div class="section-heading"><strong>服务商季度提货</strong><div class="quarter-select">
           <el-date-picker v-model="year" type="year" value-format="YYYY" placeholder="年份" :clearable="false" @change="loadPickup" />
           <el-select v-model="quarter" placeholder="季度" @change="loadPickup"><el-option v-for="n in 4" :key="n" :value="n" :label="`第 ${n} 季度`" /></el-select>
         </div></div>
@@ -132,6 +193,11 @@ import api from '../api'
 import ProductWorkspace from './ProductWorkspace.vue'
 const mode=ref('month'), dates=ref([]), form=ref({}), applied=ref({}), options=ref({})
 const lists=ref({})
+const inventorySettings = ref(false), coverageOpen = ref(false)
+const thresholds = ref({ priceBands: '3000,5000,8000', mainTop: 10, coverDays: 14, agedDays: 90, slowDays: 30 })
+const inventoryOverview = computed(() => profit.value?.workspace?.overview)
+const shownMoney = value => value == null ? '待核算' : currency(value)
+const bandLabel = band => band.max == null ? `${band.min} 元及以上` : `${band.min}–${band.max} 元`
 const stores=computed(()=>(lists.value.stores || options.value.stores || []).filter(s=>!form.value.regionId||s.regionId===form.value.regionId))
 const selectors=computed(()=>[
   ['line','产品线',lists.value.lines],['category','商品类别',lists.value.categories],
@@ -147,7 +213,7 @@ function reset(){
 function search(){
   if(mode.value==='range'&&dates.value?.length!==2){profitError.value='请选择完整起止日期，最多 92 天';return}
   const period=mode.value==='range'?{from:dates.value[0],to:dates.value[1]}:{month:month.value}
-  applied.value={...form.value,...period,page:1,issue:''}
+  applied.value={...form.value,...thresholds.value,...period,page:1,issue:''}
   detailOpen.value=false
   detailRequest++
   pickupRequest++
@@ -291,11 +357,15 @@ onBeforeUnmount(() => { profitRequest++; pickupRequest++; detailRequest++ })
 </script>
 
 <style scoped>
+.headline-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(225px, 1fr)); gap: 12px; margin: 12px 0; }
+.headline-grid p { margin: 8px 0; }
+.target-headline { grid-column: span 2; }
+@media (max-width: 700px) { .target-headline { grid-column: auto; } }
+
 .query-bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:16px; background:linear-gradient(115deg,#ecf4ff,#e4f6f4); border-radius:14px }
 .query-bar .el-select {width:154px}
 .query-bar .el-input {width:190px}
 .query-bar .el-button {margin:0}
-.scope { margin:0;font-size:13px;line-height:1.6 }
 .result {min-height:42px;min-width:0}
 .product-operations { display: grid;grid-template-columns:minmax(0,1fr); gap: 18px; color: #19283a; }
 .section-heading, .quarter-select { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

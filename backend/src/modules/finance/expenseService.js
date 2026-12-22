@@ -71,13 +71,14 @@ async function createDirectExpensePayment(expense, operator, transaction) {
     payee_type: payable.payee_type,
     payee_id: payable.payee_id,
     payee_name: recipient.payeeName || (sourceType === 'reimbursement' ? payable.payee_name : expense.expense_party) || '费用收款方',
-    supplier_account_snapshot: expense.recipient_snapshot_json ? JSON.stringify({ companyName: recipient.payeeName || '', bankName: recipient.bankName || '', accountNumber: recipient.accountNumber || '', remark: recipient.remark || '' }) : null,
+    supplier_account_snapshot: recipient.mode === 'EXTERNAL_PERSON' ? require('./personalAdvance').paymentSnapshot(recipient) : expense.recipient_snapshot_json ? JSON.stringify({ companyName: recipient.payeeName || '', bankName: recipient.bankName || '', accountNumber: recipient.accountNumber || '', remark: recipient.remark || '' }) : null,
     source_type: 'expense',
     source_id: expense.expense_id,
     source_no: expense.expense_no,
     region_id: expense.region_id || null,
     distributor_id: expense.distributor_id || null,
     tax_status: expenseInvoice.settlementCode(expense.invoice_type),
+    invoice_tax_rate: expense.invoice_tax_rate ?? null,
     other_payment_remark: '审批通过的报销及费用',
     total_amount: amount,
     paid_amount: 0,
@@ -91,6 +92,7 @@ async function createDirectExpensePayment(expense, operator, transaction) {
     operator_name: operator?.name || operator?.phone || ''
   }, { transaction });
 
+  if (recipient.mode === 'EXTERNAL_PERSON') await require('./personalAdvance').freeze(expense.expense_id, settlement.settlement_id, transaction);
   await SettlementItem.create({
     settlement_id: settlement.settlement_id,
     payable_id: payable.payable_id,
@@ -369,7 +371,7 @@ async function ensureExpensePayable(expense, options = {}, transaction = null) {
   });
   const payeeName = options.payeeName || (
     sourceType === 'reimbursement'
-      ? (expense.applicant_name || expense.create_user || '垫付员工')
+      ? (recipient.payeeName || expense.applicant_name || expense.create_user || '垫付员工')
       : (recipient.payeeName || expense.expense_party)
   );
   const values = {
@@ -377,8 +379,8 @@ async function ensureExpensePayable(expense, options = {}, transaction = null) {
     supplier_name: sourceType === 'expense' ? (recipient.supplierName || payeeName) : payeeName,
     request_id: null,
     request_no: expense.expense_no,
-    payee_type: sourceType === 'reimbursement' ? 'employee' : 'counterparty',
-    payee_id: sourceType === 'reimbursement' ? String(expense.applicant_staff_id || '') : '',
+    payee_type: sourceType === 'reimbursement' ? (recipient.mode === 'EXTERNAL_PERSON' ? 'external_person' : 'employee') : 'counterparty',
+    payee_id: sourceType === 'reimbursement' && recipient.mode !== 'EXTERNAL_PERSON' ? String(recipient.staffId || expense.applicant_staff_id || '') : '',
     payee_name: payeeName,
     source_type: sourceType,
     source_id: expense.expense_id,
@@ -417,15 +419,19 @@ async function createReimbursementSettlement(expense, operator, transaction = nu
     throw error;
   }
   const settlementNo = `RB${moment().format('YYYYMMDDHHmmss')}${String(Math.floor(Math.random() * 1000)).padStart(3, '0')}`;
-  const payeeName = expense.applicant_name || expense.create_user || '垫付员工';
+  const recipient = parseJson(expense.recipient_snapshot_json, {});
+  const payeeName = payable.payee_name || expense.applicant_name || expense.create_user || '垫付员工';
   const settlement = await Settlement.create({
     settlement_id: generateUUID(),
     settlement_no: settlementNo,
+    tax_status: expenseInvoice.settlementCode(expense.invoice_type),
+    invoice_tax_rate: expense.invoice_tax_rate ?? null,
     supplier_id: null,
     supplier_name: payeeName,
     settlement_type: 'reimbursement',
-    payee_type: 'employee',
-    payee_id: String(expense.applicant_staff_id || ''),
+    payee_type: payable.payee_type,
+    payee_id: payable.payee_id,
+    supplier_account_snapshot: require('./personalAdvance').paymentSnapshot(recipient),
     payee_name: payeeName,
     source_type: expense.source_type || 'expense',
     source_id: expense.expense_id,
@@ -445,6 +451,7 @@ async function createReimbursementSettlement(expense, operator, transaction = nu
     request_no: expense.expense_no,
     amount
   }, { transaction });
+  if (recipient.mode === 'EXTERNAL_PERSON') await require('./personalAdvance').freeze(expense.expense_id, settlement.settlement_id, transaction);
   await expense.update({
     payable_id: payable.payable_id,
     settlement_id: settlement.settlement_id,

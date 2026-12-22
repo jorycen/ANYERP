@@ -526,6 +526,13 @@ async function submitExpenseLocked(ctx, transaction) {
         await require('./expenseAmortization').validateSavedSchedule(record, transaction);
         expenseApplication.attachments(JSON.parse(record.attachment_urls || '[]'));
         if (!record.recipient_snapshot_json) ctx.throw(400, '请先补齐费用收款信息');
+        if (record.payment_method === 'PERSONAL_ADVANCE') {
+          const saved = JSON.parse(record.recipient_snapshot_json);
+          if (saved?.mode === 'EXTERNAL_PERSON' || saved?.staffId) {
+            await require('./personalAdvance').prepare(saved, { existing: record, applicant: record.applicant_name,
+              store: saved.staffId ? await Store.findByPk(record.store_id, { transaction }) : null, user, transaction, draft: false });
+          }
+        }
         if (['CORPORATE', 'CORPORATE_OTHER'].includes(record.payment_method)) {
           expenseApplication.recipient(JSON.parse(record.recipient_snapshot_json), record.payment_method, record.applicant_name);
         }
@@ -903,6 +910,7 @@ async function createExpense(ctx) {
   if (!Number.isSafeInteger(Math.round(normalizedAmount*100)) || normalizedAmount>9999999999.99)ctx.throw(400,'费用总额超出有效范围');
   if (amount !== undefined && amount !== null && amount !== '' && (!Number.isFinite(Number(amount)) || Math.abs(Number(amount) - normalizedAmount) > 0.000001)) ctx.throw(400, '费用总额必须等于各报销类型明细金额合计');
   if (!['CORPORATE', 'CORPORATE_OTHER', 'PERSONAL_ADVANCE', 'PROFIT_DEDUCTION'].includes(paymentMethod)) ctx.throw(400, '支付方式无效');
+  const advance = require('./personalAdvance');
   let recipient = paymentMethod === 'PROFIT_DEDUCTION' ? {} : expenseApplication.recipient(ctx.request.body.recipient, paymentMethod, user.name || '', isDraft);
   const files = expenseApplication.attachments(attachmentUrls || [], isDraft);
   if (recipient.supplierId) {
@@ -988,6 +996,15 @@ async function createExpense(ctx) {
     if (paymentMethod === 'PERSONAL_ADVANCE' && !(existingRecord?.applicant_name || existingRecord?.create_user || user.name)) {
       ctx.throw(400, '缺少申请人姓名，请核对员工信息');
     }
+    let advanceNumber;
+    const previousExternal = existingRecord && require('./personalAdvance').isExternal(existingRecord.recipient_snapshot_json);
+    if (paymentMethod === 'PERSONAL_ADVANCE') {
+      if (existingRecord && existingRecord.source_type !== 'expense' && (ctx.request.body.recipient?.mode === 'EXTERNAL_PERSON' || ctx.request.body.recipient?.staffId)) ctx.throw(400, '采购垫付单沿用申请员工收款');
+      const result = await advance.prepare(ctx.request.body.recipient, { store, user, applicant: existingRecord?.applicant_name || existingRecord?.create_user || user.name,
+        existing: existingRecord, draft: isDraft, transaction });
+      recipient = result.snapshot;
+      advanceNumber = result.number;
+    }
     const expensePayload = {
       expense_id: currentExpenseId,
       expense_no: expenseNo,
@@ -998,10 +1015,10 @@ async function createExpense(ctx) {
       expense_type_id: primaryExpenseTypeId,
       expense_type: normalizedItems.length > 1 ? '多类型费用' : normalizedItems[0].expenseType,
       expense_items_json: JSON.stringify(normalizedItems),
-      expense_party: paymentMethod === 'PERSONAL_ADVANCE' ? (existingRecord?.applicant_name || existingRecord?.create_user || user.name || '') : String(expenseParty).trim(),
+      expense_party: paymentMethod === 'PERSONAL_ADVANCE' ? recipient.payeeName : String(expenseParty).trim(),
       amount: normalizedAmount,
       payment_method: paymentMethod === 'CORPORATE_OTHER' ? 'CORPORATE' : paymentMethod,
-      recipient_snapshot_json: JSON.stringify({ ...recipient, ...(recipient.mode === 'EMPLOYEE' && existingRecord ? { payeeName: existingRecord.applicant_name || existingRecord.create_user } : {}) }),
+      recipient_snapshot_json: JSON.stringify(recipient),
       accounting_month: resolvedAccountingMonth,
       ...scheduleFields(ctx.request.body, {
         amortization_start_month: existingRecord?.amortization_start_month,
@@ -1041,6 +1058,7 @@ async function createExpense(ctx) {
       record = await Expense.create(expensePayload, { transaction });
     }
 
+    if (advanceNumber !== undefined || previousExternal) await advance.saveNumber(currentExpenseId, advanceNumber, transaction);
     if (!isDraft) await startExpenseApproval(record, user, transaction);
   });
 
@@ -1505,16 +1523,19 @@ async function updateExpenseInvoiceType(ctx) {
     const record = await Expense.findByPk(ctx.params.id, { transaction, lock: transaction.LOCK.UPDATE });
     if (!record || record.is_deleted || record.status !== 'pending_approval') ctx.throw(409, '单据状态已变化，请刷新');
     if (!canAccessDistributor(user, record.distributor_id)) ctx.throw(403, '无权操作该经销商费用');
-    if (record.invoice_type === type) return;
+    const previousRate = record.invoice_tax_rate == null ? null : Number(record.invoice_tax_rate);
+    const supplied = Object.hasOwn(ctx.request.body, 'invoiceTaxRate');
+    const rate = expenseInvoice.approvalRate(type, supplied ? ctx.request.body.invoiceTaxRate : (expenseInvoice.normalize(record.invoice_type) === type ? previousRate : null));
+    if (record.invoice_type === type && previousRate === rate) return;
     const previousInvoiceType = record.invoice_type;
     await record.update({
-      invoice_type: type, has_invoice: type === '无发票' ? 0 : 1,
+      invoice_type: type, invoice_tax_rate: rate, has_invoice: type === '无发票' ? 0 : 1,
       invoice_no: type === '无发票' ? '' : record.invoice_no, update_time: new Date()
     }, { transaction });
     await recordBusinessAction({
       businessType: 'expense', businessId: record.expense_id, businessNo: record.expense_no,
       action: 'change_invoice_type', user, comment,
-      detail: { previousInvoiceType, invoiceType: type, instanceId: instance.instance_id }, transaction
+      detail: { previousInvoiceType, invoiceType: type, previousInvoiceTaxRate: previousRate, invoiceTaxRate: rate, instanceId: instance.instance_id }, transaction
     });
   });
   ctx.body = { code: 0, message: '发票类型已更新', invoiceType: type };

@@ -331,6 +331,8 @@ export default {
   getSalesReturnRequests: (params) => api.get('/sales/return-requests', { params }),
   submitSalesReturnRequest: (data) => api.post('/sales/return-requests', data),
   reviewSalesReturn: (id, data) => api.post(`/sales/return-requests/${id}/review`, data),
+  getCustomerRefunds: () => api.get('/sales/customer-refunds'),
+  completeCustomerRefund: (type, id, data) => api.post(`/sales/customer-refunds/${type}/${encodeURIComponent(id)}/complete`, data),
   confirmSalesReturnRefund: (id, data) => api.post(`/sales/return-requests/${id}/refund-confirm`, data),
   getAuxiliaryStaff: () => api.get('/sales/auxiliary-staff'),
   updateSales: (id, data) => api.put(`/sales/${id}`, data),

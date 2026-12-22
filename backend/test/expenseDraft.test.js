@@ -127,7 +127,7 @@ test('仅当前审批人可更正发票类型且保留原票种审计', async t 
   const transaction = { LOCK: { UPDATE: 'UPDATE' } };
   const record = {
     expense_id: 'expense-1', expense_no: 'EXP1', status: 'pending_approval',
-    distributor_id: 'dealer-1', invoice_type: '专票', invoice_no: '123',
+    distributor_id: 'dealer-1', invoice_type: '专票', invoice_tax_rate: '6.00', invoice_no: '123',
     async update(values) { Object.assign(this, values); }
   };
   t.mock.method(models.sequelize, 'transaction', run => run(transaction));
@@ -162,4 +162,17 @@ test('仅当前审批人可更正发票类型且保留原票种审计', async t 
   assert.equal(log.actor_staff_id, 42);
   assert.equal(JSON.parse(log.detail_json).previousInvoiceType, '专票');
   assert.equal(options.transaction, transaction);
+  assert.equal(record.invoice_tax_rate, null);
+  assert.equal(JSON.parse(log.detail_json).previousInvoiceTaxRate, 6);
+  for (const [input, expected] of [['6.25', 6.25], ['0', 0], ['', null]]) {
+    ctx.request.body = { invoiceType: '普票', invoiceTaxRate: input, reason: '核对票面' };
+    await financeController.updateExpenseInvoiceType(ctx);
+    assert.equal(record.invoice_tax_rate, expected);
+    assert.equal(JSON.parse(audit.mock.calls.at(-1).arguments[0].detail_json).invoiceTaxRate, expected);
+  }
+  for (const invalid of ['100.01', '-1', '6.123', '6%', true]) {
+    ctx.request.body.invoiceTaxRate = invalid;
+    await assert.rejects(financeController.updateExpenseInvoiceType(ctx), { status: 400 });
+    assert.equal(record.invoice_tax_rate, null);
+  }
 });

@@ -94,6 +94,7 @@
         <el-table-column prop="distributor_name" label="经销商" width="130">
           <template #default="{ row }">{{ distributorText(row) }}</template>
         </el-table-column>
+        <el-table-column prop="invoice_tax_rate" label="票面税率（%）" width="125" />
         <el-table-column prop="tax_status" label="税务属性" width="100">
           <template #default="{ row }">
             <el-tag :type="taxStatusTagType(row.tax_status)" size="small">{{ row.requires_invoice_confirmation ? '票种待确认' : taxStatusText(row.tax_status) }}</el-tag>
@@ -170,6 +171,7 @@
         <el-table-column prop="distributor_name" label="经销商" width="130">
           <template #default="{ row }">{{ distributorText(row) }}</template>
         </el-table-column>
+        <el-table-column prop="invoice_tax_rate" label="票面税率（%）" width="125" />
         <el-table-column prop="tax_status" label="税务属性" width="100">
           <template #default="{ row }">
             <el-tag :type="taxStatusTagType(row.tax_status)" size="small">{{ taxStatusText(row.tax_status) }}</el-tag>
@@ -257,6 +259,7 @@
           <el-table-column prop="attribution_store_names" label="归属门店" min-width="150" show-overflow-tooltip />
           <el-table-column prop="expense_types" label="报销类型" min-width="130" show-overflow-tooltip />
           <el-table-column prop="invoice_type_label" label="发票类型" width="100" />
+          <el-table-column prop="invoice_tax_rate" label="票面税率（%）" width="125" />
           <el-table-column prop="account_name" label="付款账户" min-width="150" show-overflow-tooltip />
           <el-table-column label="经销商" width="130">
             <template #default="{ row }">{{ distributorText(row) }}</template>
@@ -282,6 +285,7 @@
           <el-descriptions-item label="结算单号">{{ settlementDetail.settlement_no || '-' }}</el-descriptions-item>
           <el-descriptions-item label="供应商">{{ settlementDetail.supplier_name || '-' }}</el-descriptions-item>
           <el-descriptions-item label="经销商">{{ distributorText(settlementDetail) }}</el-descriptions-item>
+          <el-descriptions-item v-if="['expense','reimbursement'].includes(settlementDetail.settlement_type)" label="票面税率（%）">{{ settlementDetail.invoice_tax_rate ?? '未记录' }}</el-descriptions-item>
           <el-descriptions-item label="税务属性"><el-tag :type="taxStatusTagType(settlementDetail.tax_status)" size="small">{{ taxStatusText(settlementDetail.tax_status) }}</el-tag></el-descriptions-item>
           <el-descriptions-item label="收款单位">{{ counterpartyCompany(settlementDetail) }}</el-descriptions-item>
           <el-descriptions-item label="开户行">{{ counterpartyBank(settlementDetail) }}</el-descriptions-item>
@@ -560,7 +564,8 @@
           <el-table-column prop="distributor_name" label="经销商" width="130">
             <template #default="{ row }">{{ distributorText(row) }}</template>
           </el-table-column>
-          <el-table-column prop="tax_status" label="税务属性" width="100">
+          <el-table-column prop="invoice_tax_rate" label="票面税率（%）" width="125" />
+        <el-table-column prop="tax_status" label="税务属性" width="100">
             <template #default="{ row }"><el-tag :type="taxStatusTagType(row.tax_status)" size="small">{{ taxStatusText(row.tax_status) }}</el-tag></template>
           </el-table-column>
           <el-table-column label="对方收款信息" min-width="230">

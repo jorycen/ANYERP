@@ -87,6 +87,9 @@ router.post('/subsidy-photos/:orderId', subsidyPhotoRoles, subsidyPhotoUpload.ar
 router.get('/return-requests', listSalesReturnRequests);
 router.post('/return-requests', enforceStoreOwnership, requestSalesReturn);
 router.post('/return-requests/:returnId/review', reviewSalesReturn);
+const customerRefund = require('./customerRefund');
+router.get('/customer-refunds', requireRole('finance', 'admin', 'boss'), customerRefund.list);
+router.post('/customer-refunds/:type/:id/complete', requireRole('finance', 'admin', 'boss'), customerRefund.complete);
 router.post('/return-requests/:returnId/refund-confirm', requireRole('finance'), confirmSalesReturnRefund);
 router.get('/stats', stats);
 router.get('/care-credit/me', careMenu, staffCareCredit.getMyCareCredit);

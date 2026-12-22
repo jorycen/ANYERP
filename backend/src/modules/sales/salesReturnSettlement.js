@@ -185,65 +185,6 @@ async function refreshDailyStatementTotals(statement, transaction) {
   }, { transaction });
 }
 
-async function createCustomerNegativeDetails({ order, returnRequest, customerRefundAmount, dailyReceiptDetails = [], transaction }) {
-  if (customerRefundAmount <= 0) return [];
-  const payments = dailyReceiptDetails.length
-    ? dailyReceiptDetails.map(item => ({
-        payment_method: item.payment_method || item.payment_code,
-        payment_code: item.payment_code || item.payment_method,
-        amount: item.amount,
-        settlement_account_id: item.settlement_account_id
-      }))
-    : await OrderPayment.findAll({ where: { order_id: order.order_id }, transaction });
-  const codes = payments.map(row => row.payment_method).filter(Boolean);
-  const methods = codes.length
-    ? await PaymentMethod.findAll({ where: { code: { [Op.in]: codes } }, transaction })
-    : [];
-  const names = new Map(methods.map(row => [row.code, row.name]));
-  const customerPayments = payments.filter(row => {
-    const name = names.get(row.payment_method) || row.payment_method || '';
-    return !row.coupon_snapshot && !String(name).includes('政策补贴应收') && String(name) !== '定金' && String(name) !== '定金抵扣';
-  });
-  const sourceTotal = customerPayments.reduce((sum, row) => sum + Math.max(0, Number(row.amount || 0)), 0);
-  const statement = await getOrCreateDailyStatement(order.store_id, transaction);
-  const details = [];
-  if (!customerPayments.length || sourceTotal <= 0) {
-    const detail = await addDailyDetail({
-      statement,
-      order,
-      returnRequest,
-      paymentMethod: '销售退单-客户实收',
-      paymentCode: 'SALES_RETURN_CUSTOMER_RECEIPT',
-      businessType: 'sales_return_customer_receipt',
-      amount: customerRefundAmount,
-      transaction
-    });
-    if (detail) details.push(detail);
-  } else {
-    let allocated = 0;
-    for (let index = 0; index < customerPayments.length; index += 1) {
-      const payment = customerPayments[index];
-      const amount = index === customerPayments.length - 1
-        ? money(customerRefundAmount - allocated)
-        : money(customerRefundAmount * Number(payment.amount || 0) / sourceTotal);
-      allocated = money(allocated + amount);
-      const detail = await addDailyDetail({
-        statement,
-        order,
-        returnRequest,
-        paymentMethod: names.get(payment.payment_method) || payment.payment_method,
-        paymentCode: payment.payment_code || payment.payment_method,
-        businessType: 'sales_return_customer_receipt',
-        amount,
-        settlementAccountId: payment.settlement_account_id || null,
-        transaction
-      });
-      if (detail) details.push(detail);
-    }
-  }
-  return details;
-}
-
 async function ensurePolicyNegativeDetail({ order, returnRequest, policyAmount, transaction }) {
   if (policyAmount <= 0) return null;
   const existing = await DailyStatementDetail.findAll({
@@ -293,7 +234,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     eligibleReturnGross,
     policyAmount,
     educationAmount,
-    customerRefundAmount
+    customerRefundAmount: calculatedRefund
   } = calculateReturnSettlementAmounts({
     order,
     orderItems,
@@ -305,6 +246,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
       ? dailyReceipts.policySubsidyAmount
       : Number(order.national_subsidy || 0)
   });
+  const customerRefundAmount = returnRequest.refund_choice === 'no' ? 0 : calculatedRefund;
   const settlementId = generateUUID();
   const settlement = await SalesReturnSettlement.create({
     settlement_id: settlementId,
@@ -319,7 +261,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     policy_subsidy_receivable_amount: -policyAmount,
     education_subsidy_amount: -educationAmount,
     customer_refund_amount: customerRefundAmount,
-    settlement_status: customerRefundAmount > 0 ? 'pending_refund' : 'offset',
+    settlement_status: customerRefundAmount > 0 ? 'customer_refund_pending' : 'offset',
     red_invoice_status: String(order.invoice_status || '') === '不开票' ? 'not_required' : 'pending',
     snapshot_json: JSON.stringify({
       formula: '用户应收=订单商品总额-普通折扣；国补/教育补贴沿用订单快照按适用商品比例分摊；15%国补后返为既有固定标准，不新增配置',
@@ -382,13 +324,6 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     }, { transaction });
   }
 
-  await createCustomerNegativeDetails({
-    order,
-    returnRequest,
-    customerRefundAmount,
-    dailyReceiptDetails: dailyReceipts.customerDetails,
-    transaction
-  });
   if (dailyReceipts.hasCoupon) {
     const payments = await OrderPayment.findAll({ where: { order_id: order.order_id }, transaction, raw: true });
     const previous = await SalesReturnSettlement.findAll({ where: { order_id: order.order_id, return_id: { [Op.ne]: returnRequest.return_id } }, transaction, raw: true });
@@ -437,9 +372,19 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
   return settlement;
 }
 
+async function recordCustomerRefund({ order, returnRequest, amount, account, transaction }) {
+  const statement = await getOrCreateDailyStatement(order.store_id, transaction);
+  if (statement.status !== 'pending') throw Object.assign(new Error('当日日结已下账，请先核对当日账务'), { status: 409 });
+  await addDailyDetail({ statement, order, returnRequest, paymentMethod: account.account_name,
+    paymentCode: 'SALES_RETURN_CUSTOMER_RECEIPT', businessType: 'sales_return_customer_receipt',
+    amount, settlementAccountId: account.account_id, transaction });
+  await refreshDailyStatementTotals(statement, transaction);
+}
+
 module.exports = {
   calculateReturnSettlementAmounts,
   createSalesReturnSettlement,
+  recordCustomerRefund,
   isSubsidyEligibleItem,
   orderReceivable,
   getOrderDailyReceiptTotals,

@@ -4361,6 +4361,8 @@ async function refundDeposit(ctx) {
   const { depositId } = ctx.params;
   const user = ctx.state.user;
   const { amount, reason, refundChoice, refund_choice, refundMethod, refund_method, refundProofUrls, refund_proof_urls, refundBankInfo, refund_bank_info } = ctx.request.body || {};
+  const actualReason = require('../approval/depositRefundDetail').refundReason(reason);
+  if (!actualReason) ctx.throw(400, '请填写实际退款原因');
   const refundChoiceValue = String(refundChoice || refund_choice || 'yes');
   const refundMethodValue = String(refundMethod || refund_method || '');
   const refundProofValues = refundProofUrls || refund_proof_urls || [];
@@ -4399,7 +4401,7 @@ async function refundDeposit(ctx) {
       refund_no: generateBusinessNo('DRF'),
       deposit_id: deposit.deposit_id,
       amount: refundAmount,
-      reason: reason || '',
+      reason: actualReason,
       refund_choice: refundChoiceValue,
       refund_method: refundChoiceValue === 'yes' ? refundMethodValue : '',
       refund_proof_urls: refundProofJson,
@@ -4489,12 +4491,12 @@ async function reviewDepositRefund(ctx) {
       await deposit.update({ status: 'available', update_time: now }, { transaction });
       return { status: 'rejected' };
     }
-    await syncDepositRefundToDailyStatement(deposit, refund, transaction, now);
-    await refund.update({ ...reviewFields, status: 'approved', approval_stage: 'approved' }, { transaction });
-    await deposit.update({ refunded_amount: refund.amount, status: 'refunded', update_time: now }, { transaction });
+    const needsPayment = refund.refund_choice !== 'no' && Number(refund.amount) > 0;
+    await refund.update({ ...reviewFields, status: needsPayment ? 'customer_refund_pending' : 'approved', approval_stage: 'approved' }, { transaction });
+    if (!needsPayment) await deposit.update({ status: 'refunded', update_time: now }, { transaction });
     return { status: 'approved', approvalStage: 'approved' };
   });
-  ctx.body = { code: 0, data: result, message: result.status === 'approved' ? '退定金审批通过，负向日结明细已生成' : result.status === 'rejected' ? '退定金申请已拒绝' : '退定金申请已流转至下一审批环节' };
+  ctx.body = { code: 0, data: result, message: result.status === 'approved' ? '退定金审批通过' : result.status === 'rejected' ? '退定金申请已拒绝' : '退定金申请已流转至下一审批环节' };
 }
 
 async function availableDeposits(ctx) {
@@ -5253,6 +5255,7 @@ async function confirmSalesReturnRefund(ctx) {
       lock: transaction.LOCK.UPDATE
     });
     if (!settlement) ctx.throw(404, '销售退单负向结算不存在');
+    if (settlement.settlement_status === 'customer_refund_pending') ctx.throw(409, '请到付款管理的客户退款页面确认');
     if (settlement.settlement_status !== 'pending_refund') ctx.throw(400, '该退单当前不在待退款状态');
     if (Number(settlement.customer_refund_amount || 0) > 0 && !method) ctx.throw(400, '请选择退款方式');
     if (settlement.red_invoice_status === 'pending' && !invoiceNo) {
@@ -6653,6 +6656,7 @@ module.exports = {
   archiveDeposit,
   refundDeposit,
   listDepositRefunds,
+  syncDepositRefundToDailyStatement,
   reviewDepositRefund,
   availableDeposits,
   getProductPns,
@@ -7015,7 +7019,7 @@ async function syncDepositToDailyStatement(deposit, transaction) {
   await refreshDailyStatementTotals(statement, transaction);
 }
 
-async function syncDepositRefundToDailyStatement(deposit, refund, transaction, approvedAt = new Date()) {
+async function syncDepositRefundToDailyStatement(deposit, refund, transaction, approvedAt = new Date(), account) {
   const dateStr = getChinaDateString(approvedAt);
   const [statement] = await DailyStatement.findOrCreate({
     where: { store_id: deposit.store_id, statement_date: dateStr },
@@ -7025,7 +7029,8 @@ async function syncDepositRefundToDailyStatement(deposit, refund, transaction, a
     },
     transaction
   });
-  const settlementAccountId = await resolveSettlementAccount(deposit.store_id, deposit.payment_method, transaction);
+  if (statement.status !== 'pending') throw Object.assign(new Error('当日日结已下账，请先核对当日账务'), { status: 409 });
+  const settlementAccountId = account.account_id;
   const detailPayload = {
     order_no: refund.refund_no,
     customer_name: deposit.customer_name || '',

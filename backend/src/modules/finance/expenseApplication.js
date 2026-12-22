@@ -52,6 +52,11 @@ async function options(ctx) {
   const names = new Map(distributors.map(row => [row.distributor_id, row.name]));
   const allocationStores = stores.map(row => ({ ...row, distributor_name: names.get(row.distributor_id) || row.distributor_id }));
   const result = applicationOptions(ctx.state.user, ctx.query || {}, allocationStores, suppliers);
+  if (ctx.query?.advancePayees === '1') {
+    const store = stores.find(row => String(row.store_id) === String(ctx.query.storeId));
+    const staff = await require('./personalAdvance').employees(store, ctx.state.user);
+    result.advancePayees = staff.map(s => ({ staffId: String(s.staff_id), name: s.name, label: s.name + '（' + s.staff_id + '）' }));
+  }
   ctx.body = { ...result, allocationStores, suppliers: result.suppliers.map(row => ({
     ...row, accounts: accounts.filter(account => account.supplier_id === row.supplier_id && String(account.account_number || '').trim())
   })) };

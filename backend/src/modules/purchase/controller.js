@@ -623,21 +623,46 @@ function attachCurrentPurchaseAmounts(target, adjustments = []) {
   return target;
 }
 
-async function getPaidPurchaseRequestIds() {
-  const [paidPayables, paidReimbursements] = await Promise.all([
+async function getPurchasePaymentStatuses(requestId) {
+  const [payables, expenses] = await Promise.all([
     Payable.findAll({
-      where: { source_type: 'purchase', status: 'paid', request_id: { [Op.ne]: null } },
-      attributes: ['request_id']
+      where: { source_type: 'purchase', request_id: requestId || { [Op.ne]: null }, status: { [Op.ne]: 'cancelled' }, total_amount: { [Op.gt]: 0 } },
+      attributes: ['payable_id', 'request_id', 'total_amount', 'paid_amount', 'offset_amount'], raw: true
     }),
     Expense.findAll({
-      where: { source_type: 'purchase', status: 'paid', is_deleted: 0 },
-      attributes: ['source_id']
+      where: { source_type: 'purchase', ...(requestId ? { source_id: requestId } : {}), is_deleted: 0, status: { [Op.notIn]: ['cancelled', 'rejected', 'withdrawn'] } },
+      attributes: ['source_id', 'amount', 'payable_id', 'status'], raw: true
     })
   ]);
-  return new Set([
-    ...paidPayables.map(row => row.request_id),
-    ...paidReimbursements.map(row => row.source_id)
-  ].filter(Boolean).map(String));
+  const purchasePayables = new Set(payables.map(row => row.payable_id));
+  const linkedIds = expenses.map(row => row.payable_id).filter(id => id && !purchasePayables.has(id));
+  const linked = linkedIds.length ? await Payable.findAll({
+    where: { payable_id: { [Op.in]: linkedIds } },
+    attributes: ['payable_id', 'total_amount', 'paid_amount', 'offset_amount'], raw: true
+  }) : [];
+  const byId = new Map(linked.map(row => [row.payable_id, row]));
+  const totals = new Map();
+  function add(requestId, amount, paid, offset) {
+    if (!requestId || Number(amount) <= 0) return;
+    const id = String(requestId);
+    const sum = totals.get(id) || { open: 0, paid: 0 };
+    sum.open += Math.max(0, Math.round((Number(amount) - Number(paid || 0) - Number(offset || 0)) * 100));
+    sum.paid += Math.round(Number(paid || 0) * 100);
+    totals.set(id, sum);
+  }
+  for (const row of payables) add(row.request_id, row.total_amount, row.paid_amount, row.offset_amount);
+  for (const expense of expenses) {
+    if (purchasePayables.has(expense.payable_id)) continue;
+    const row = byId.get(expense.payable_id);
+    if (row) add(expense.source_id, row.total_amount, row.paid_amount, row.offset_amount);
+    else add(expense.source_id, expense.amount, expense.status === 'paid' ? expense.amount : 0, 0);
+  }
+  const statuses = new Map();
+  for (const [id, sum] of totals) {
+    if (sum.open === 0) statuses.set(id, 'paid');
+    else if (sum.paid > 0) statuses.set(id, 'partial_paid');
+  }
+  return statuses;
 }
 
 function appendRequestIdCondition(where, condition) {
@@ -652,10 +677,9 @@ function appendRequestIdCondition(where, condition) {
   where[Op.and] = existingConditions;
 }
 
-function attachPurchasePaymentStatus(target, paidRequestIds = new Set()) {
+function attachPurchasePaymentStatus(target, paymentStatuses = new Map()) {
   const isApproved = target.status === 'approved';
-  const isPaid = isApproved && paidRequestIds.has(String(target.request_id));
-  target.payment_status = isApproved ? (isPaid ? 'paid' : 'pending_payment') : '';
+  target.payment_status = isApproved ? (paymentStatuses.get(String(target.request_id)) || 'pending_payment') : '';
   target.display_status = isApproved ? target.payment_status : target.status;
   return target;
 }
@@ -982,7 +1006,7 @@ async function queryRequestList(ctx, { exportMode = false } = {}) {
   const { status, scope, operatorStaffId, submitter, documentNo, requestNo, keyword, supplierId, page = 1, pageSize = 20 } = ctx.query;
   const user = ctx.state.user;
   const roles = getUserRoles(user);
-  const paidRequestIds = await getPaidPurchaseRequestIds();
+  const paymentStatuses = await getPurchasePaymentStatuses();
 
   const where = { status: { [Op.ne]: 'deleted' } };
   const whereStore = {};
@@ -1007,12 +1031,13 @@ async function queryRequestList(ctx, { exportMode = false } = {}) {
       lifecycleRequestIds.length ? { [Op.in]: lifecycleRequestIds } : '__NO_MATCH__'
     );
     if (status === 'pending_inbound') where.status = 'approved';
-  } else if (status === 'pending_payment' || status === 'paid') {
+  } else if (['pending_payment', 'partial_paid', 'paid'].includes(status)) {
     where.status = 'approved';
-    if (status === 'paid') {
-      appendRequestIdCondition(where, paidRequestIds.size ? { [Op.in]: [...paidRequestIds] } : '__NO_MATCH__');
-    } else if (paidRequestIds.size) {
-      appendRequestIdCondition(where, { [Op.notIn]: [...paidRequestIds] });
+    if (status === 'pending_payment') {
+      if (paymentStatuses.size) appendRequestIdCondition(where, { [Op.notIn]: [...paymentStatuses.keys()] });
+    } else {
+      const ids = [...paymentStatuses].filter(([, value]) => value === status).map(([id]) => id);
+      appendRequestIdCondition(where, { [Op.in]: ids });
     }
   } else if (status) {
     where.status = status;
@@ -1167,7 +1192,7 @@ async function queryRequestList(ctx, { exportMode = false } = {}) {
     const requestAdjustments = adjustmentsByRequest.get(String(result.request_id)) || [];
     attachCurrentPurchaseAmounts(result, requestAdjustments);
     result.negative_purchase_orders = buildNegativePurchaseOrders(requestAdjustments);
-    attachPurchasePaymentStatus(result, paidRequestIds);
+    attachPurchasePaymentStatus(result, paymentStatuses);
     result.store_name = result.Store?.name || '';
     result.applicant_store_id = result.Applicant?.store_id || '';
     result.applicant_store_name = result.Applicant?.Store?.name || '';
@@ -1224,7 +1249,7 @@ async function getRequestList(ctx) {
 function purchaseRequestStatusLabel(status) {
   const key = String(status || '').trim().toLowerCase();
   return ({
-    pending: '待审批', pending_payment: '待支付', paid: '已支付', pending_inbound: '待入库',
+    pending: '待审批', pending_payment: '待支付', partial_paid: '部分支付', paid: '已支付', pending_inbound: '待入库',
     rejected: '已拒绝', purchased: '已采购', partial_return: '部分退货'
   })[key] || purchaseDocumentStatusLabel(status);
 }
@@ -1298,7 +1323,7 @@ async function getRequestDetail(ctx) {
   const result = request.toJSON();
   attachCurrentPurchaseAmounts(result, result.adjustments || []);
   result.negative_purchase_orders = buildNegativePurchaseOrders(result.adjustments || []);
-  attachPurchasePaymentStatus(result, await getPaidPurchaseRequestIds());
+  attachPurchasePaymentStatus(result, await getPurchasePaymentStatuses(requestId));
   result.store_name = result.Store?.name || '';
   result.applicant_store_id = result.Applicant?.store_id || '';
   result.applicant_store_name = result.Applicant?.Store?.name || '';
@@ -3341,6 +3366,7 @@ module.exports = {
     attachCurrentPurchaseAmounts,
     attachPurchasePaymentStatus,
     getPurchaseLifecycleStatus,
+    getPurchasePaymentStatuses,
     buildPurchaseSubmitterCondition,
     buildPurchaseOperatorCondition,
     findPurchaseRequestIdsByDocumentNo,

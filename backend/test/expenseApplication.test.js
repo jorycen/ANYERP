@@ -201,7 +201,7 @@ test('经营统计计入来自其他经销商的门店分摊，合并查询不�
 
 test('最终审批付款使用本单冻结账户，不使用当前供应商账户；经营费用不生成员工绩效扣减', async t => {
   fixtures(t);
-  const expense = row({ expense_id: 'E', expense_no: 'EXP1', source_type: 'expense', status: 'pending_approval', invoice_type: '普票', payment_method: 'CORPORATE',
+  const expense = row({ expense_id: 'E', expense_no: 'EXP1', source_type: 'expense', status: 'pending_approval', invoice_type: '普票', invoice_tax_rate: '6.25', payment_method: 'CORPORATE',
     amount: 200, store_id: 'S1', distributor_id: 'D1', accounting_month: '2026-10', applicant_name: '申请员工', expense_party: '费用单位',
     recipient_snapshot_json: JSON.stringify({ ...recipient, supplierName: '已选供应商', supplierId: 'SUPPLIER', mode: 'OTHER' }), attachment_urls: JSON.stringify([file]),
     attribution_type: 'PRODUCT_SIDE', attribution_details_json: JSON.stringify([{ target_type: 'product_side', target_id: 'PRODUCT_SIDE', amount: 200 }]) });
@@ -217,6 +217,8 @@ test('最终审批付款使用本单冻结账户，不使用当前供应商账�
   t.mock.method(M.SupplierPaymentAccount, 'findAll', async () => { throw Error('Must not reload current supplier bank'); });
   t.mock.method(M.ExpensePerformanceAllocation, 'create', async () => { throw Error('Must not deduct employee performance'); });
   await Service.applyExpenseApproval({ business_id: 'E' }, tx, { staffId: 9, name: '最终审核人' }, 'approved');
+  assert.equal(settlement.invoice_tax_rate, '6.25');
+  assert.equal(settlement.total_amount, 200);
   assert.equal(settlement.distributor_id, 'D1');
   assert.equal(settlement.payee_name, '临时收款人');
   assert.equal(JSON.parse(settlement.supplier_account_snapshot).accountNumber, '001234567890');
@@ -267,4 +269,21 @@ test('申请明细拒绝跨经销商，员工收款名称取申请人', async t 
   await C.createExpense(request);
   assert.equal(f.created[0].expense_party, '申请员工');
   assert.equal(JSON.parse(f.created[0].expense_items_json)[0].attribution.endMonth,'2027-01');
+});
+
+test('外部个人快照仅保存尾号，冻结付款账号保留前导零', async t => {
+  const advance = require('../src/modules/finance/personalAdvance');
+  const input = { mode: 'EXTERNAL_PERSON', payeeName: '实际垫付人', bankName: '测试银行', accountNumber: '001234567890' };
+  const result = await advance.prepare(input, { applicant: '申请员工' });
+  assert.equal(result.snapshot.accountNumber, '****7890');
+  assert.equal(result.snapshot.payeeName, input.payeeName);
+  assert.equal(result.number, input.accountNumber);
+  await assert.rejects(advance.prepare({ ...input, accountNumber: '' }, {}), { status: 400 });
+  t.mock.method(M.PersonalAdvanceAccount, 'findOne', async () => ({ account_number: result.number }));
+  const create = t.mock.method(M.PersonalAdvanceAccount, 'create', async () => {});
+  await advance.freeze('E', 'S', tx);
+  assert.deepEqual(create.mock.calls[0].arguments[0], { document_type: 'settlement', document_id: 'S', account_number: '001234567890' });
+  const snapshot = JSON.parse(advance.paymentSnapshot(result.snapshot));
+  assert.equal(snapshot.accountNumber, '****7890');
+  assert.equal((await advance.prepare({ mode: 'EMPLOYEE', accountNumber: result.number }, { applicant: '申请员工' })).number, undefined);
 });

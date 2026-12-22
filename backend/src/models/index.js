@@ -1844,6 +1844,12 @@ const SubsidyReceivableAdjustment = sequelize.define('SubsidyReceivableAdjustmen
 }, { tableName: 'T_SUBSIDY_RECEIVABLE_ADJUSTMENT', timestamps: false });
 
 // 支出记录
+const PersonalAdvanceAccount = sequelize.define('PersonalAdvanceAccount', {
+  document_type: { type: DataTypes.STRING(16), primaryKey: true },
+  document_id: { type: DataTypes.STRING(64), primaryKey: true },
+  account_number: { type: DataTypes.STRING(128), allowNull: false }
+}, { tableName: 'T_PERSONAL_ADVANCE_ACCOUNT', timestamps: false });
+
 const Expense = sequelize.define('Expense', {
   expense_id: { type: DataTypes.STRING(32), primaryKey: true },
   expense_no: { type: DataTypes.STRING(64), unique: true, allowNull: false },
@@ -1864,6 +1870,7 @@ const Expense = sequelize.define('Expense', {
   payment_method: { type: DataTypes.STRING(64), comment: '支付方式' },
   has_invoice: { type: DataTypes.TINYINT(1), defaultValue: 0 },
   invoice_type: { type: DataTypes.STRING(64) },
+  invoice_tax_rate: { type: DataTypes.DECIMAL(5, 2), allowNull: true, comment: '票面税率百分数，仅记录' },
   invoice_no: { type: DataTypes.STRING(128) },
   expense_date: { type: DataTypes.DATEONLY },
   attribution_type: { type: DataTypes.STRING(32), defaultValue: 'STORE', comment: '费用归属：个人/门店/产品端/公司/返利' },
@@ -1874,6 +1881,7 @@ const Expense = sequelize.define('Expense', {
   recipient_snapshot_json: { type: DataTypes.TEXT('long'), comment: '费用申请收款方式及收款账户快照' },
   recipient_display: { type: DataTypes.VIRTUAL, get() {
     let data; try { data = JSON.parse(this.getDataValue('recipient_snapshot_json') || 'null'); } catch (_) { return ''; }
+    if (data?.mode === 'EXTERNAL_PERSON') return ['外部个人', data.payeeName, data.bankName, data.accountNumber].filter(Boolean).join(' · ');
     if (data?.mode === 'PROFIT_DEDUCTION') return `抵扣毛利：${data.performanceMonth}；${(data.allocations||[]).map(row=>`${row.staffName} ¥${row.amount}`).join('；')}`;
     return data ? data.mode === 'EMPLOYEE' ? `支付至员工账户：${data.payeeName || ''}` : (data.paymentText || `${data.mode === 'UNIT' ? '单位账户' : '其他账户'}：${data.payeeName || ''}；${data.bankName || ''}；${data.accountNumber || ''}`) : '';
   } },
@@ -1994,6 +2002,7 @@ const Settlement = sequelize.define('Settlement', {
   source_no: { type: DataTypes.STRING(64) },
   distributor_id: { type: DataTypes.STRING(32), comment: '结算单所属经销商快照；跨组织结算禁止' },
   tax_status: { type: DataTypes.STRING(32), defaultValue: 'UNKNOWN', comment: '税务属性快照' },
+  invoice_tax_rate: { type: DataTypes.DECIMAL(5, 2), allowNull: true, comment: '票面税率百分数，仅记录' },
   region_id: { type: DataTypes.STRING(32), allowNull: true, comment: '业务区域快照；跨区域为空' },
   supplier_account_id: { type: DataTypes.STRING(32) },
   supplier_account_snapshot: { type: DataTypes.TEXT },
@@ -3040,6 +3049,7 @@ module.exports = {
   SubsidyReceiptAllocation,
   SubsidyReceivableAdjustment,
   Expense,
+  PersonalAdvanceAccount,
   ExpenseType,
   ExpensePerformanceAllocation,
   ExpenseAccountingPeriod,

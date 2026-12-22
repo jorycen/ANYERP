@@ -31,12 +31,12 @@ function getSettlementItemAvailableAmount(item, allocatedAmount = 0, adjustmentQ
   return roundAmount(Math.max(0, lineAmount - Number(allocatedAmount || 0)));
 }
 
-function getOpenPayableStatus(total, settled, paid = 0) {
+function getOpenPayableStatus(total, settled, paid = 0, offset = 0) {
   const totalAmount = Number(total || 0);
   const settledAmount = Number(settled || 0);
   const paidAmount = Number(paid || 0);
-  if (paidAmount >= totalAmount - 0.005 && totalAmount > 0) return 'paid';
-  if (settledAmount >= totalAmount - 0.005 && totalAmount > 0) return 'settling';
+  if (paidAmount + Number(offset || 0) >= totalAmount - 0.005 && totalAmount > 0) return 'paid';
+  if (settledAmount + Number(offset || 0) >= totalAmount - 0.005 && totalAmount > 0) return 'settling';
   if (settledAmount > 0) return 'partial_settled';
   return 'unpaid';
 }
@@ -124,7 +124,7 @@ async function refreshPayableState(payableId, transaction = null) {
   // 草稿删除、作废后该结算单不再计入 active state，会自动恢复为“供应商待抵扣”。
   const status = Number(payable.total_amount || 0) < 0
     ? (remaining >= -0.005 ? 'offset' : 'credit')
-    : (remaining <= 0.005 ? 'paid' : getOpenPayableStatus(payable.total_amount, state.settledAmount, state.paidAmount));
+    : getOpenPayableStatus(payable.total_amount, state.settledAmount, state.paidAmount, payable.offset_amount);
   await payable.update({
     settled_amount: state.settledAmount,
     paid_amount: state.paidAmount,

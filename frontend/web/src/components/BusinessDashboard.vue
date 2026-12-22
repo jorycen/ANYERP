@@ -187,7 +187,6 @@
           </div>
         </template>
         <p class="customer-source-note">
-          {{ customerSourceDimension === 'employee' ? '按订单经办员工查看各渠道。' : '按销售订单的客户来源统计。' }}
           选择一级类别后，销售额只计该类别商品，销售单数按包含该类别的订单去重。
         </p>
         <div class="source-chart-toolbar">

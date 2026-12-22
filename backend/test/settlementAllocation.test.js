@@ -74,3 +74,26 @@ test('settlement residual keeps an accounting balance when purchase item quantit
   assert.equal(row.available_amount, 800);
   assert.equal(row.available_quantity, null);
 });
+
+test('fully allocated purchases require payment or a valid offset to close', () => {
+  assert.equal(getOpenPayableStatus(7730, 7730, 0), 'settling');
+  assert.equal(getOpenPayableStatus(7730, 7000, 100, 730), 'settling');
+  assert.equal(getOpenPayableStatus(7730, 7000, 7000, 730), 'paid');
+  assert.equal(getOpenPayableStatus(7730, 0, 0), 'unpaid');
+});
+
+test('purchase projection ignores stale paid flags and aggregates all outstanding lines', async t => {
+  const { Payable, Expense } = require('../src/models');
+  const { getPurchasePaymentStatuses } = require('../src/modules/purchase/controller')._test;
+  t.mock.method(Payable, 'findAll', async () => [
+    { request_id: 'unpaid', total_amount: 7730, paid_amount: 0, status: 'paid' },
+    { request_id: 'partial', total_amount: 100, paid_amount: 100 },
+    { request_id: 'partial', total_amount: 200, paid_amount: 0 },
+    { request_id: 'complete', total_amount: 300, paid_amount: 200, offset_amount: 100 }
+  ]);
+  t.mock.method(Expense, 'findAll', async () => []);
+  const statuses = await getPurchasePaymentStatuses();
+  assert.equal(statuses.get('unpaid') || 'pending_payment', 'pending_payment');
+  assert.equal(statuses.get('partial'), 'partial_paid');
+  assert.equal(statuses.get('complete'), 'paid');
+});

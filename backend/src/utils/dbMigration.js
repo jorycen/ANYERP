@@ -3241,6 +3241,15 @@ async function runMigrations() {
     await checkAndAddColumn('T_SETTLEMENT', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "结算单所属经销商快照"', 'SOURCE_NO');
     await checkAndAddColumn('T_PURCHASE_REQUEST', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "采购业务所属经销商快照"', 'STORE_ID');
     await checkAndAddColumn('T_PURCHASE_ADJUSTMENT', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "采购调整所属经销商快照"', 'STORE_ID');
+    await checkAndCreateTable('T_PERSONAL_ADVANCE_ACCOUNT', `
+      CREATE TABLE T_PERSONAL_ADVANCE_ACCOUNT (
+        DOCUMENT_TYPE VARCHAR(16) NOT NULL, DOCUMENT_ID VARCHAR(64) NOT NULL,
+        ACCOUNT_NUMBER VARCHAR(128) NOT NULL,
+        PRIMARY KEY (DOCUMENT_TYPE, DOCUMENT_ID)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    await checkAndAddColumn('T_EXPENSE', 'INVOICE_TAX_RATE', 'DECIMAL(5,2) NULL COMMENT "票面税率百分数"', 'INVOICE_TYPE');
+    await checkAndAddColumn('T_SETTLEMENT', 'INVOICE_TAX_RATE', 'DECIMAL(5,2) NULL COMMENT "票面税率百分数快照"', 'TAX_STATUS');
     await checkAndAddColumn('T_EXPENSE', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "费用所属经销商快照"', 'STORE_ID');
     await checkAndAddColumn('T_SETTLEMENT_PAYMENT_BATCH', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "付款批次所属经销商快照"', 'ACCOUNT_ID');
     await checkAndAddColumn('T_SETTLEMENT_PAYMENT_RECORD', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "付款记录所属经销商快照"', 'SETTLEMENT_NO');

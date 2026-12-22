@@ -659,6 +659,10 @@
           <PaymentManagement :key="route.query.source || 'all'" embedded :initial-source="route.query.source === 'reimbursement' ? 'reimbursement' : ''" />
         </el-tab-pane>
 
+        <el-tab-pane label="客户退款" name="customerRefunds" lazy>
+          <CustomerRefunds />
+        </el-tab-pane>
+
         <el-tab-pane label="已上账返利" name="rebate">
           <RebatePostingOrders :key="rebatePostingKey" @changed="handleRebatePostingChanged" />
 
@@ -1148,7 +1152,16 @@
           <small>补报费用须计入 {{ submissionMonth }} 或以后的月份</small>
         </el-form-item>
         <el-form-item v-if="!expenseAttributionOnly" :label="expenseForm.paymentMethod === 'PERSONAL_ADVANCE' ? '收款人名称' : '收款人名称（查询公司合作伙伴）'" required>
-          <el-input v-if="expenseForm.paymentMethod === 'PERSONAL_ADVANCE'" :model-value="claimant" readonly />
+          <div v-if="expenseForm.paymentMethod === 'PERSONAL_ADVANCE'">
+            <el-radio-group :model-value="expenseForm.recipient.mode === 'EXTERNAL_PERSON' ? 'EXTERNAL_PERSON' : 'EMPLOYEE'" @change="mode => expenseForm.recipient = { mode }">
+              <el-radio label="EMPLOYEE">员工收款</el-radio><el-radio label="EXTERNAL_PERSON">外部个人收款</el-radio>
+            </el-radio-group>
+            <el-input v-if="expenseForm.recipient.mode === 'EXTERNAL_PERSON'" v-model.trim="expenseForm.recipient.payeeName" placeholder="实际收款人姓名" maxlength="64" />
+            <el-select v-else :model-value="expenseForm.recipient.staffId || ''" filterable @change="chooseAdvanceEmployee">
+              <el-option value="" :label="(claimant || '发起人') + '（本人）'" />
+              <el-option v-for="person in advancePayees" :key="person.staffId" :value="person.staffId" :label="person.label" />
+            </el-select>
+          </div>
           <el-input v-else v-model="expenseForm.expenseParty" placeholder="输入姓名或单位名称，可直接手填" @input="expenseForm.recipient = {}" @keyup.enter="expensePaymentFields?.search(expenseForm.expenseParty)">
             <template #append><el-button @click="expensePaymentFields?.search(expenseForm.expenseParty)">查询</el-button></template>
           </el-input>
@@ -1262,7 +1275,7 @@
         <el-form-item label="备注">
           <el-input v-model="expenseForm.remark" type="textarea" rows="3" placeholder="支出备注" />
         </el-form-item>
-        <ExpensePaymentFields :employee-name="claimant" v-if="!expenseAttributionOnly" ref="expensePaymentFields" v-model:recipient="expenseForm.recipient" v-model:attachments="expenseForm.attachmentUrls" :payment-method="expenseForm.paymentMethod" @supplier-selected="expenseForm.expenseParty = $event" />
+        <ExpensePaymentFields :employee-name="expenseForm.recipient.payeeName || claimant" v-if="!expenseAttributionOnly" ref="expensePaymentFields" v-model:recipient="expenseForm.recipient" v-model:attachments="expenseForm.attachmentUrls" :payment-method="expenseForm.paymentMethod" @supplier-selected="expenseForm.expenseParty = $event" />
       </el-form>
       <template #footer>
         <strong v-if="personalExpense" class="claim-total">合计 {{ expenseTotalLabel }}</strong><el-button @click="expenseDialogVisible = false">取消</el-button>
@@ -1819,6 +1832,7 @@ import FinanceBatchBar from '../components/FinanceBatchBar.vue'
 import { saveDraft, loadDraft, clearDraft, cloneDraft } from '../utils/draft'
 import { getRoleCode } from '../utils/user'
 import PaymentManagement from './PaymentManagement.vue'
+import CustomerRefunds from './CustomerRefunds.vue'
 import ExpenseInvoiceDialog from '../components/ExpenseInvoiceDialog.vue'
 
 const route = useRoute()
@@ -2303,16 +2317,23 @@ const expenseForm = reactive({
 const expenseAttributionOnly = ref(false)
 const personalExpense = computed(() => !!expenseView.value && !expenseAttributionOnly.value)
 const applicant = ref(''), submissionMonth = ref(''), otherClaimStores = ref([])
+const advancePayees = ref([])
+function chooseAdvanceEmployee(id) {
+  const person = advancePayees.value.find(item => item.staffId === id)
+  expenseForm.recipient = person ? { mode: 'EMPLOYEE', staffId: id, payeeName: person.name } : { mode: 'EMPLOYEE' }
+}
 const claimant = computed(() => expenseForm.applicantName || applicant.value)
 const legacyAttribution = ref(false)
 let optionsSequence = 0
 watch(() => [expenseForm.storeId, expenseDialogVisible.value], async ([storeId, opened]) => {
   const seq = ++optionsSequence
   otherClaimStores.value = []
+  advancePayees.value = []
   if (!opened) return
   try {
-    const { data } = await api.getExpenseFormOptions({ storeId })
+    const { data } = await api.getExpenseFormOptions({ storeId, advancePayees: '1' })
     if (seq !== optionsSequence) return
+    advancePayees.value = data.advancePayees || []
     applicant.value = data.applicantName
     submissionMonth.value = data.submissionMonth
     if (storeId) otherClaimStores.value = data.lineAllocationStores
@@ -2323,6 +2344,7 @@ function changeExpensePayment() {
   expenseForm.expenseParty = ''
 }
 function resetLineStores() {
+  if (expenseForm.recipient.staffId) expenseForm.recipient = {}
   if (!personalExpense.value) return
   for (const item of expenseForm.expenseItems) {
     if (item.attribution) item.attribution.storeIds = [String(expenseForm.storeId)]

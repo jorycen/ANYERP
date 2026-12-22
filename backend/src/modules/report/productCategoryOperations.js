@@ -148,7 +148,10 @@ function workspaceRanges(query, today) {
 }
 
 async function profit(ctx) {
-  const ranges = workspaceRanges(ctx.query, localDate());
+  const today = localDate();
+  const overviewService = require('./productOverview');
+  const config = ctx.query.workspace === '1' ? overviewService.configuration(ctx.query) : null;
+  const ranges = workspaceRanges(ctx.query, today);
   const filters = await resolveFilters({ ...ctx, state: ctx.state, query: { ...ranges.current, storeId: ctx.query.storeId, regionId: ctx.query.regionId } });
   const storeIds = filters.storeIds;
   const warehouses = storeIds.filter(isProductWarehouse);
@@ -190,9 +193,15 @@ async function profit(ctx) {
   let workspace, workspaceError;
   if (ctx.query.workspace === '1') {
     try {
+      const recent = overviewService.recentPeriod(today);
+      const report = ranges.current.startDate === recent.startDate && ranges.current.endDate === recent.endDate
+        ? current : await queryFinancialProfit({ ...recent, storeIds });
+      const recentEvents = report.profitDetails.filter(event => ['sale', 'return'].includes(event.entryType));
+      const ids = [...new Set(recentEvents.flatMap(event => (event.detailItems || []).map(line => line.itemId)).filter(Boolean))];
+      const recentItems = ids.length ? await OrderItem.findAll({ where: { item_id: ids }, attributes: ['item_id', 'product_id', 'pn_code'], raw: true }) : [];
       workspace = await require('./productWorkspace').load({
         ctx, storeIds, period: ranges.current, events: current.profitDetails, items, settlementByEvent,
-        products, categoryByProduct
+        products, categoryByProduct, config, recent, recentEvents, recentItems
       });
     } catch (error) {
       ctx.app?.emit('error', error, ctx);
@@ -202,6 +211,7 @@ async function profit(ctx) {
   ctx.body = { code: 0, data: { month, amounts, path, workspace, workspaceError,
     kpis: buildProductKpis(periods, inventory?.inventoryAmount ?? null),
     productMargins: { sales: ownMargin, pricing: pricingMargin, total: amounts.current.amount },
+    overview: config && { config, rebates: overviewService.rebates(current.profitDetails) },
     serviceTargets, taskQuarter: quarter,
     categories: distribution(allocations, path) } };
 }

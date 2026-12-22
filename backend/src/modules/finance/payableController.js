@@ -532,19 +532,19 @@ async function getPayableList(ctx) {
     expenseIds.length
       ? Expense.findAll({
         where: { expense_id: { [Op.in]: expenseIds } },
-        attributes: ['expense_id', 'invoice_type']
+        attributes: ['expense_id', 'invoice_type', 'invoice_tax_rate']
       })
       : []
   ]);
   const requestSnapshots = new Map(requests.map(item => [String(item.request_id), item]));
-  const expenseInvoiceTypes = new Map(expenses.map(item => [String(item.expense_id), item.invoice_type]));
+  const expenseById = new Map(expenses.map(item => [String(item.expense_id), item]));
   rows.forEach(row => {
     const request = requestSnapshots.get(String(row.request_id));
-    const invoiceType = request?.invoice_type
-      || expenseInvoiceTypes.get(String(row.source_id))
+    const expense = expenseById.get(String(row.source_id));
+    const invoiceType = expense?.invoice_type || request?.invoice_type
       || '';
     const expenseType = ['expense', 'reimbursement'].includes(row.source_type) ? expenseInvoice.normalize(invoiceType) : '';
-    const invoice = expenseType ? { raw: invoiceType, documentType: expenseType, taxStatus: expenseInvoice.settlementCode(expenseType), taxRate: null }
+    const invoice = expenseType ? { raw: invoiceType, documentType: expenseType, taxStatus: expenseInvoice.settlementCode(expenseType), taxRate: expense?.invoice_tax_rate ?? null }
       : parsePayableInvoice(invoiceType);
     row.setDataValue('invoice_type_raw', invoice.raw);
     row.setDataValue('invoice_type', invoice.documentType);
@@ -1252,11 +1252,12 @@ async function createExpenseSettlement(ctx) {
       : roundAmount(requestedAmount);
     if (amount <= 0 || amount > remaining + 0.005) ctx.throw(400, '报销金额超过剩余可结算金额');
     const expense = payable.source_id
-      ? await Expense.findByPk(payable.source_id, { attributes: ['invoice_type','payment_method'], transaction })
+      ? await Expense.findByPk(payable.source_id, { attributes: ['invoice_type', 'invoice_tax_rate', 'payment_method', 'recipient_snapshot_json'], transaction })
       : null;
     if (expense?.payment_method === 'PROFIT_DEDUCTION') ctx.throw(400,'抵扣毛利费用不产生应付结算');
     settlement = await Settlement.create({
       settlement_id: generateUUID(),
+      supplier_account_snapshot: require('./personalAdvance').paymentSnapshot(parseJsonText(expense?.recipient_snapshot_json, {})),
       settlement_no: `EXS${moment().format('YYYYMMDDHHmmss')}${String(Math.floor(Math.random() * 1000)).padStart(3, '0')}`,
       supplier_id: null,
       supplier_name: payable.payee_name || payable.supplier_name || '员工',
@@ -1270,6 +1271,7 @@ async function createExpenseSettlement(ctx) {
       region_id: payable.region_id || null,
       distributor_id: payable.distributor_id,
       tax_status: expenseInvoice.settlementCode(expense?.invoice_type),
+      invoice_tax_rate: expense?.invoice_tax_rate ?? null,
       other_payment_remark: payable.source_type === 'reimbursement' ? '私人垫付报销' : '费用结算',
       total_amount: amount,
       paid_amount: 0,
@@ -1284,6 +1286,7 @@ async function createExpenseSettlement(ctx) {
       request_no: payable.source_no || payable.request_no,
       amount
     }, { transaction });
+    if (payable.payee_type === 'external_person') await require('./personalAdvance').freeze(payable.source_id, settlement.settlement_id, transaction);
     if (payable.source_id) {
       await Expense.update({ payable_id: payable.payable_id, settlement_id: settlement.settlement_id, update_time: new Date() }, {
         where: { expense_id: payable.source_id },
@@ -1467,6 +1470,7 @@ function normalizePaymentBatch(row) {
         supplier_name: settlement?.supplier_name || record.supplier_name || '',
         distributor_id: settlement?.distributor_id || record.distributor_id || data.distributor_id || '',
         distributor_name: settlement?.distributor_name || record.distributor_name || data.distributor_name || data.distributor_id || '',
+        invoice_tax_rate: settlement?.invoice_tax_rate ?? null,
         tax_status: settlement?.tax_status || record.tax_status || 'UNKNOWN',
         settlement_remark: settlement?.remark || '',
         counterparty_payment_info: counterpartyPaymentInfo
@@ -1683,6 +1687,7 @@ async function exportSettlementList(ctx) {
     门店: row.store_names || '',
     费用类别: row.expense_types || '',
     税务属性: exportStatusLabel(taxExportLabels, row.tax_status || 'UNKNOWN'),
+    '票面税率(%)': row.invoice_tax_rate ?? '',
     结算金额: Number(row.total_amount || 0),
     已付金额: Number(row.paid_amount || 0),
     状态: exportStatusLabel(settlementStatusExportLabels, row.status),
@@ -1697,7 +1702,7 @@ async function exportSettlementList(ctx) {
   data.push({结算单号:`合计（${data.length}单）`,结算金额:require('./batchSubmission').totals(rows,'total_amount').totalAmount});
   sendExcel(ctx, data, [
     '结算单号', '收款方', '收款单位', '收款开户行', '收款账号', '收款方税号', '收款备注',
-    '来源单号', '结算类型', '经销商', '门店', ...(ctx.query.settlementType === 'supplier' ? [] : ['费用类别']), '税务属性', '结算金额', '已付金额',
+    '来源单号', '结算类型', '经销商', '门店', ...(ctx.query.settlementType === 'supplier' ? [] : ['费用类别']), '税务属性', '票面税率(%)', '结算金额', '已付金额',
     '状态', '当前审批环节', '付款状态', '经手人', '制单人', '备注', '创建时间', '确认时间'
   ], `应付结算单_${new Date().toISOString().slice(0, 10)}.xlsx`, '应付结算单');
 }
@@ -1739,6 +1744,7 @@ async function getSettlementDetail(ctx) {
   }
   await enrichSettlementApprovalProgress([settlement]);
 
+  await require('./personalAdvance').paymentAccounts([settlement], ctx.state.user);
   const data = normalizeSettlement(settlement);
   if (Number(settlement.total_amount || 0) < 0) {
     data.refund_receipts = await SettlementAccountTransaction.findAll({
@@ -2348,6 +2354,7 @@ async function getPaymentCandidates(ctx) {
   });
 
   await enrichSettlementMetadata(rows);
+  await require('./personalAdvance').paymentAccounts(rows, ctx.state.user);
   const list = normalizeSettlements(rows).map(row => ({
     ...row,
     remaining_amount: getRemainingAmount(row),
@@ -2379,6 +2386,7 @@ async function exportPaymentCandidates(ctx) {
   });
   await enrichSettlementMetadata(rows);
 
+  await require('./personalAdvance').paymentAccounts(rows, ctx.state.user);
   const normalized = normalizeSettlements(rows);
   const data = normalized.filter(row => Number(row.total_amount) >= 0 && !row.requires_invoice_confirmation).map(row => ({
     付款对象类型: row.settlement_type === 'reimbursement' ? '个人报销' : row.settlement_type === 'expense' ? '费用' : '采购结算',
@@ -2391,6 +2399,7 @@ async function exportPaymentCandidates(ctx) {
     付款对象: row.payee_name || row.supplier_name || '',
     经销商: row.distributor_name || row.distributor_id || '',
     税务属性: exportStatusLabel(taxExportLabels, row.tax_status || 'UNKNOWN'),
+    '票面税率(%)': row.invoice_tax_rate ?? '',
     结算金额: Number(row.total_amount || 0),
     已付金额: Number(row.paid_amount || 0),
     剩余应付金额: getRemainingAmount(row),
@@ -2407,7 +2416,7 @@ async function exportPaymentCandidates(ctx) {
   const workbook = XLSX.utils.book_new();
   const paymentHeaders = [
     '对方公司', '对方开户行', '对方账号', '对方税号', '对方账户备注',
-    '付款对象类型', '结算单号', '付款对象', '经销商', '税务属性', '结算金额', '已付金额', '剩余应付金额', '本次付款金额', '付款时间', '备注', '归属门店', '报销类型', '结算备注', '业务备注', '导入标识'
+    '付款对象类型', '结算单号', '付款对象', '经销商', '税务属性', '票面税率(%)', '结算金额', '已付金额', '剩余应付金额', '本次付款金额', '付款时间', '备注', '归属门店', '报销类型', '结算备注', '业务备注', '导入标识'
   ];
   const worksheet = XLSX.utils.json_to_sheet(data, { header: paymentHeaders });
   worksheet['!cols'] = paymentHeaders.map((header, index) => index === paymentHeaders.length - 1 ? { hidden: true } : {});
@@ -2964,7 +2973,7 @@ async function getPaymentBatches(ctx, exportMode = false) {
       include: [{
         model: Settlement,
         attributes: [
-          'settlement_id', 'settlement_no', 'settlement_type', 'supplier_name', 'payee_name', 'distributor_id', 'tax_status', 'remark',
+          'settlement_id', 'settlement_no', 'settlement_type', 'supplier_name', 'payee_name', 'payee_type', 'distributor_id', 'tax_status', 'invoice_tax_rate', 'remark',
           'supplier_account_snapshot', 'other_payment_remark', 'other_payment_image'
         ],
         include: [{ model: SettlementItem, as: 'items' }],
@@ -3047,7 +3056,7 @@ async function getPaidPaymentDetails(ctx, exportMode = false) {
     attributes: ['payment_id', 'batch_id', 'settlement_id', 'settlement_no', 'supplier_name', 'amount', 'payment_time', 'create_user', 'remark', 'status'],
     include: [
       { model: SettlementPaymentBatch, attributes: ['batch_no', 'account_name', 'distributor_id', 'remark'], required: true, where: batchWhere },
-      { model: Settlement, attributes: ['settlement_id', 'settlement_type', 'source_no', 'payee_name', 'payment_status', 'tax_status', 'remark', 'distributor_id'],
+      { model: Settlement, attributes: ['settlement_id', 'settlement_type', 'source_no', 'payee_name', 'payee_type', 'supplier_account_snapshot', 'payment_status', 'tax_status', 'invoice_tax_rate', 'remark', 'distributor_id'],
         required: Boolean(settlementType), where: settlementWhere, include: [{ model: SettlementItem, as: 'items', separate: true }] }
     ],
     order: [['payment_time', 'DESC'], ['payment_id', 'DESC']],
@@ -3058,6 +3067,7 @@ async function getPaidPaymentDetails(ctx, exportMode = false) {
     : await SettlementPaymentRecord.findAndCountAll(options);
   const settlements = rows.map(row => row.Settlement).filter(Boolean);
   await enrichSettlementMetadata(settlements);
+  if (exportMode) await require('./personalAdvance').paymentAccounts(settlements, ctx.state.user);
   const list = rows.map(row => {
     const { SettlementPaymentBatch: batch, Settlement: settlement, ...record } = row.toJSON();
     return {
@@ -3071,6 +3081,8 @@ async function getPaidPaymentDetails(ctx, exportMode = false) {
       payee_name: settlement?.payee_name || record.supplier_name,
       record_status_label: exportStatusLabel(paymentRecordStatusLabels, record.status),
       payment_status_label: exportStatusLabel(paymentStatusExportLabels, settlement?.payment_status),
+      external_account: exportMode && settlement?.payee_type === 'external_person' ? buildCounterpartyPaymentInfo(settlement) : null,
+      invoice_tax_rate: settlement?.invoice_tax_rate ?? null,
       invoice_type_label: expenseInvoice.labels[settlement?.tax_status] || '',
       attribution_store_names: settlement?.attribution_store_names,
       expense_types: settlement?.payment_expense_types,
@@ -3080,16 +3092,16 @@ async function getPaidPaymentDetails(ctx, exportMode = false) {
   });
   if (exportMode) {
     const sourceLabels = { supplier: '采购', expense: '费用', reimbursement: '报销' };
-    const fields = ['付款批次号', '结算单号', '来源单号', '付款来源', '收款方', '付款金额', '付款时间', '付款账户',
-      '经销商', '归属门店', '报销类型', '发票类型', '付款记录状态', '结算付款状态', '操作人', '付款备注', '结算备注', '业务备注'];
+    const fields = ['付款批次号', '结算单号', '来源单号', '付款来源', '收款方', '收款开户行', '收款账号', '付款金额', '付款时间', '付款账户',
+      '经销商', '归属门店', '报销类型', '发票类型', '票面税率(%)', '付款记录状态', '结算付款状态', '操作人', '付款备注', '结算备注', '业务备注'];
     sendExcel(ctx, list.map(row => ({
       付款批次号: row.batch_no, 结算单号: row.settlement_no, 来源单号: row.source_no,
-      付款来源: sourceLabels[row.settlement_type], 收款方: row.payee_name, 付款金额: Number(row.amount),
+      付款来源: sourceLabels[row.settlement_type], 收款方: row.payee_name, 收款开户行: row.external_account?.bankName || '', 收款账号: row.external_account?.accountNumber || '', 付款金额: Number(row.amount),
       付款时间: row.payment_time ? moment(row.payment_time).utcOffset(480).format('YYYY-MM-DD HH:mm:ss') : '',
       付款账户: row.account_name, 经销商: row.distributor_name || row.distributor_id, 归属门店: row.attribution_store_names,
-      报销类型: row.expense_types, 发票类型: row.invoice_type_label, 付款记录状态: row.record_status_label, 结算付款状态: row.payment_status_label,
+      报销类型: row.expense_types, 发票类型: row.invoice_type_label, '票面税率(%)': row.invoice_tax_rate ?? '', 付款记录状态: row.record_status_label, 结算付款状态: row.payment_status_label,
       操作人: row.create_user, 付款备注: row.remark, 结算备注: row.settlement_remark, 业务备注: row.expense_remarks
-    })), fields, '已付款明细.xlsx', '已付款明细', { textHeaders: ['付款批次号', '结算单号', '来源单号'] });
+    })), fields, '已付款明细.xlsx', '已付款明细', { textHeaders: ['付款批次号', '结算单号', '来源单号', '收款账号'] });
     return;
   }
   ctx.body = formatPaginatedResult(list, { page, pageSize, count });
@@ -3106,7 +3118,7 @@ async function getPaymentBatchDetail(ctx) {
       include: [{
         model: Settlement,
         attributes: [
-          'settlement_id', 'settlement_no', 'settlement_type', 'supplier_name', 'payee_name', 'distributor_id', 'tax_status', 'remark',
+          'settlement_id', 'settlement_no', 'settlement_type', 'supplier_name', 'payee_name', 'payee_type', 'distributor_id', 'tax_status', 'invoice_tax_rate', 'remark',
           'supplier_account_snapshot', 'other_payment_remark', 'other_payment_image'
         ],
         include: [{ model: SettlementItem, as: 'items' }],
@@ -3117,6 +3129,7 @@ async function getPaymentBatchDetail(ctx) {
   if (!batch) ctx.throw(404, '付款批次不存在');
   assertDistributorOperation(ctx, batch.distributor_id);
   const batchSettlementRows = (batch.records || []).map(record => record.Settlement || record.settlement).filter(Boolean);
+  await require('./personalAdvance').paymentAccounts(batchSettlementRows, ctx.state.user);
   await enrichSettlementMetadata(batchSettlementRows);
   const distributor = batch.distributor_id
     ? await Distributor.findByPk(batch.distributor_id, { attributes: ['distributor_id', 'name'] })
