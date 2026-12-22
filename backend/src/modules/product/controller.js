@@ -779,28 +779,7 @@ async function assertUniqueCategoryName(parentId, name, excludeCategoryId = null
   }
 }
 
-async function findCategoryByName(categoryPath) {
-  if (!categoryPath) return null;
-  const cats = await ProductCategory.findAll({ where: {}, raw: true });
-  const catMap = {};
-  for (const c of cats) {
-    const id = c.category_id;
-    const parts = [c.name];
-    let pId = c.parent_id;
-    while (pId) {
-      for (const cc of cats) {
-        if (cc.category_id === pId) { parts.unshift(cc.name); pId = cc.parent_id; break; }
-      }
-    }
-    catMap[parts.join('/')] = id;
-  }
-  if (catMap[categoryPath]) return catMap[categoryPath];
-
-  const sameName = cats
-    .filter(category => Number(category.status ?? 1) === 1 && String(category.name || '').trim() === String(categoryPath).trim())
-    .sort((left, right) => Number(left.level || 0) - Number(right.level || 0));
-  return sameName[0]?.category_id || null;
-}
+const { resolveImportCategory } = require('./importCategory');
 
 async function getProductList(ctx) {
   const { keyword, categoryId, activeOnly, purchaseOnly, page = 1, pageSize = 20 } = ctx.query;
@@ -3332,6 +3311,7 @@ async function getCategoryFieldConfig(ctx) {
 async function executeProductImportRows(rows) {
   // 缓存分类→字段映射，避免每行重复查询
   const catFieldCache = {};
+  const categories = await ProductCategory.findAll({ raw: true });
 
   const results = { success: 0, failed: 0, errors: [] };
 
@@ -3360,7 +3340,7 @@ async function executeProductImportRows(rows) {
 
       const { cols, extras } = splitAttributes(attrMap);
       const pathParts = categoryPath.split('/').map(part => part.trim()).filter(Boolean);
-      const categoryId = categoryPath ? await findCategoryByName(categoryPath) : null;
+      const categoryId = resolveImportCategory(categoryPath, categories);
       const dimensionAttrs = { ...attrMap };
       if (pathParts.length > 1) {
         dimensionAttrs.category = pathParts[0];
