@@ -195,6 +195,7 @@
           :auto-upload="false"
           :show-file-list="false"
           accept="image/*"
+          multiple
           :on-change="(f) => upload(f, 'banners')"
           ><el-button>添加海报</el-button></el-upload
         ></el-form-item
@@ -308,6 +309,7 @@
             :auto-upload="false"
             :show-file-list="false"
             accept="image/*"
+            multiple
             :on-change="(f) => upload(f, k)"
             ><el-button>上传图片</el-button></el-upload
           ></el-form-item
@@ -481,7 +483,16 @@ function remove(k, i) {
   cfg.value[k].splice(i, 1);
   cfg.value.bannerUrls.splice(i, 1);
 }
-async function upload(file, k, sku) {
+let uploadQueue = Promise.resolve();
+let pendingUploads = 0;
+function upload(file, k, sku) {
+  pendingUploads += 1;
+  busy.value = true;
+  const target = item.value;
+  uploadQueue = uploadQueue.then(() => uploadOne(file, k, sku, target));
+  return uploadQueue;
+}
+async function uploadOne(file, k, sku, target) {
   busy.value = true;
   try {
     const { fileId, url } = (await api.uploadFile(file.raw, 'shop')).data;
@@ -494,13 +505,14 @@ async function upload(file, k, sku) {
       cfg.value.bannerUrls.push(url);
     } else {
       if (sku) sku.image = fileId;
-      else item.value[k].push(fileId);
+      else target[k].push(fileId);
       previews.value[fileId] = url;
     }
   } catch (e) {
     ElMessage.error(e.message);
   } finally {
-    busy.value = false;
+    pendingUploads -= 1;
+    busy.value = pendingUploads > 0;
   }
 }
 </script>
