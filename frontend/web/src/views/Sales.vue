@@ -60,7 +60,6 @@
           <thead>
             <tr>
               <th class="order-no-column">订单号</th>
-              <th v-if="!queryOnly" class="settlement-status-column">下账状态</th>
               <th>业务类型</th>
               <th>门店</th>
               <th>创建时间</th>
@@ -71,18 +70,13 @@
               <th class="money-column">实付金额</th>
               <th class="remark-column">备注</th>
               <th>状态</th>
+              <th v-if="!queryOnly" class="settlement-status-column">下账状态</th>
               <th class="operation-column">操作</th>
             </tr>
           </thead>
           <tbody v-if="!loading && tableData.length">
             <tr v-for="row in tableData" :key="row.order_id">
               <td class="order-no-cell"><span class="order-no-text">{{ row.order_no || '-' }}</span></td>
-              <td v-if="!queryOnly" class="settlement-status-column">
-                <el-tag v-if="dailySettlementLabels[row.daily_settlement_status]" :type="dailySettlementLabels[row.daily_settlement_status].type">
-                  {{ dailySettlementLabels[row.daily_settlement_status].text }}
-                </el-tag>
-                <span v-else>{{ row.record_type ? '-' : '不可用' }}</span>
-              </td>
               <td>{{ row.record_type === 'deposit' ? '定金收款' : (row.record_type === 'sales_return' ? '销售退单' : '销售订单') }}</td>
               <td>{{ row.Store?.name || '-' }}</td>
               <td class="order-date-cell">{{ formatDate(row.create_time) }}</td>
@@ -93,6 +87,12 @@
               <td class="money-column">¥{{ row.actual_payment || 0 }}</td>
               <td class="remark-column" :title="row.remark || ''">{{ row.remark || '-' }}</td>
               <td class="order-status-cell"><el-tag :type="getStatusType(row.order_status)">{{ getStatusText(row.order_status) }}</el-tag></td>
+              <td v-if="!queryOnly" class="settlement-status-column">
+                <el-tag v-if="dailySettlementLabels[row.daily_settlement_status]" :type="dailySettlementLabels[row.daily_settlement_status].type">
+                  {{ dailySettlementLabels[row.daily_settlement_status].text }}
+                </el-tag>
+                <span v-else>{{ row.record_type ? '-' : '不可用' }}</span>
+              </td>
               <td class="operation-column">
               <el-button link type="primary" @click="handleEditDraft(row)" v-if="!queryOnly && !row.record_type && row.order_status === 'draft'">编辑</el-button>
               <el-button link type="success" @click="handleSubmitDraft(row)" v-if="!queryOnly && !row.record_type && row.order_status === 'draft'">提交</el-button>
