@@ -60,6 +60,7 @@
           <thead>
             <tr>
               <th class="order-no-column">订单号</th>
+              <th v-if="!queryOnly" class="settlement-status-column">下账状态</th>
               <th>业务类型</th>
               <th>门店</th>
               <th>创建时间</th>
@@ -70,29 +71,28 @@
               <th class="money-column">实付金额</th>
               <th class="remark-column">备注</th>
               <th>状态</th>
-              <th v-if="!queryOnly">下账状态</th>
               <th class="operation-column">操作</th>
             </tr>
           </thead>
           <tbody v-if="!loading && tableData.length">
             <tr v-for="row in tableData" :key="row.order_id">
               <td class="order-no-cell"><span class="order-no-text">{{ row.order_no || '-' }}</span></td>
+              <td v-if="!queryOnly" class="settlement-status-column">
+                <el-tag v-if="dailySettlementLabels[row.daily_settlement_status]" :type="dailySettlementLabels[row.daily_settlement_status].type">
+                  {{ dailySettlementLabels[row.daily_settlement_status].text }}
+                </el-tag>
+                <span v-else>{{ row.record_type ? '-' : '不可用' }}</span>
+              </td>
               <td>{{ row.record_type === 'deposit' ? '定金收款' : (row.record_type === 'sales_return' ? '销售退单' : '销售订单') }}</td>
               <td>{{ row.Store?.name || '-' }}</td>
-              <td>{{ formatDate(row.create_time) }}</td>
+              <td class="order-date-cell">{{ formatDate(row.create_time) }}</td>
               <td>{{ row.submit_user || row.create_user || '-' }}</td>
               <td>{{ row.customer_name || '-' }}</td>
               <td>{{ row.customer_phone || '-' }}</td>
               <td class="money-column">¥{{ row.total_amount || 0 }}</td>
               <td class="money-column">¥{{ row.actual_payment || 0 }}</td>
               <td class="remark-column" :title="row.remark || ''">{{ row.remark || '-' }}</td>
-              <td><el-tag :type="getStatusType(row.order_status)">{{ getStatusText(row.order_status) }}</el-tag></td>
-              <td v-if="!queryOnly">
-                <el-tag v-if="dailySettlementLabels[row.daily_settlement_status]" :type="dailySettlementLabels[row.daily_settlement_status].type">
-                  {{ dailySettlementLabels[row.daily_settlement_status].text }}
-                </el-tag>
-                <span v-else>{{ row.record_type ? '-' : '不可用' }}</span>
-              </td>
+              <td class="order-status-cell"><el-tag :type="getStatusType(row.order_status)">{{ getStatusText(row.order_status) }}</el-tag></td>
               <td class="operation-column">
               <el-button link type="primary" @click="handleEditDraft(row)" v-if="!queryOnly && !row.record_type && row.order_status === 'draft'">编辑</el-button>
               <el-button link type="success" @click="handleSubmitDraft(row)" v-if="!queryOnly && !row.record_type && row.order_status === 'draft'">提交</el-button>
@@ -2270,9 +2270,9 @@ const getDepositStatusText = (status) => {
 .sales-order-table th { height: 44px; }
 .sales-order-table td { padding-block: 10px; }
 .sales-order-table .money-column { font-variant-numeric: tabular-nums; }
-.sales-order-table td:nth-child(4) { white-space: normal; line-height: 20px; }
-.sales-order-table td:nth-child(11) { white-space: normal; }
-.sales-order-table td:nth-child(11) :deep(.el-tag) { height: auto; white-space: normal; padding: 4px 8px; line-height: 18px; }
+.sales-order-table td.order-date-cell { white-space: normal; line-height: 20px; }
+.sales-order-table td.order-status-cell { white-space: normal; }
+.sales-order-table td.order-status-cell :deep(.el-tag) { height: auto; white-space: normal; padding: 4px 8px; line-height: 18px; }
 .sales-order-table td.operation-column { white-space: normal; line-height: 30px; }
 .sales-order-table .operation-column :deep(.el-button) { margin: 0 10px 0 0; }
 .order-detail h4 { padding: 10px 12px; border-left: 3px solid var(--erp-primary); background: var(--erp-primary-soft); border-radius: 0 6px 6px 0; color: var(--erp-text); }
@@ -2347,6 +2347,9 @@ const getDepositStatusText = (status) => {
 }
 .sales-order-table .order-no-column {
   width: 150px;
+}
+.sales-order-table .settlement-status-column {
+  width: 94px;
 }
 .sales-order-table .order-no-cell {
   white-space: normal;
