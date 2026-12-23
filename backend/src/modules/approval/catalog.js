@@ -37,6 +37,8 @@ function defaultCatalog(fixed = new Map()) {
     { flowCode: 'subsidy_receivable_adjustment', name: '\u56fd\u8865\u5dee\u989d\u5ba1\u6279', businessType: 'subsidy_receivable_adjustment', nodes: [or('\u8d22\u52a1\u5ba1\u6279\u90e8\u95e8', [role('finance'), role('admin'), role('boss')])] },
     { flowCode: 'expense_performance_allocation', name: '\u8d39\u7528\u7ee9\u6548\u5206\u914d\u5ba1\u6279', businessType: 'expense_performance_allocation', nodes: [or('\u8d22\u52a1\u5ba1\u6279\u90e8\u95e8', [role('finance'), role('admin'), role('boss')])] }
   ].concat([
+    { flowCode: 'freight_bill_difference', name: '快递账单差额审核', businessType: 'freight_bill_difference', nodes: [or('差额审核', [role('admin'), role('boss')])] },
+    { flowCode: 'freight_month_exception', name: '快递账户例外结账审批', businessType: 'freight_month_exception', nodes: [or('例外月结审核', [role('admin'), role('boss')])] },
     { flowCode: 'sales_component_recovery', name: '拆机回收审批', businessType: 'sales_component_recovery', nodes: [or('拆件成本确认', [role('purchaser'), role('admin'), role('boss')])] },
     { flowCode: 'gift_receipt', name: '获赠入库审批', businessType: 'gift_receipt', nodes: [or('获赠确认', [role('purchaser'), role('admin'), role('boss')])] },
     { flowCode: 'purchase_expense', name: '采购垫付报销审批', businessType: 'purchase_expense', nodes: [or('报销审批', [role('admin'), role('boss')])] },

@@ -1093,6 +1093,16 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
   const freightCostDetails = frozenInputs
     ? parseJsonArray(existing.supplement_details).filter(line => line.source === 'freight_cost')
     : await buildFreightCostDetails(order, transaction, productPricingDetails);
+  if (!frozenInputs && order.shipment_freight) {
+    freightCostDetails.push({
+      source: 'freight_cost',
+      sourceType: 'sales_order',
+      sourceId: order.order_id,
+      sourceNo: order.order_no,
+      expressNo: order.shipment_freight.expressNo,
+      amount: order.shipment_freight.amount
+    });
+  }
   // An authorized recalculation must retain approved order-specific price corrections.
   for (const frozen of parseJsonArray(existing?.product_pricing_details)) {
     if (!frozen.correctionId || frozen.source !== 'approved_settlement_price_correction') continue;
@@ -1190,7 +1200,7 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
     { freight_cost: 0 },
     { where: { order_id: orderId }, transaction }
   );
-  await Promise.all(freightCostDetails.map(detail => OrderItem.update(
+  await Promise.all(freightCostDetails.filter(detail => detail.itemId).map(detail => OrderItem.update(
     { freight_cost: detail.amount },
     { where: { item_id: detail.itemId }, transaction }
   )));

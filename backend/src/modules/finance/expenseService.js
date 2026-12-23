@@ -235,10 +235,13 @@ async function startExpenseApproval(expense, user, transaction) {
     businessId: expense.expense_id,
     subjectStaffId: expense.applicant_staff_id,
     title: `${expense.expense_type || '费用'} · ${expense.expense_party || ''}`,
-    summary: `费用归属：${expense.attribution_type || 'STORE'}，金额 ¥${money(expense.amount).toFixed(2)}`,
+    summary: expense.prepaid_expense_account_id
+      ? `快递预付费用单，付款后计入预付余额，金额 ¥${money(expense.amount).toFixed(2)}`
+      : `费用归属：${expense.attribution_type || 'STORE'}，金额 ¥${money(expense.amount).toFixed(2)}`,
     payload: {
       expenseId: expense.expense_id,
       expenseNo: expense.expense_no,
+      prepaidExpenseAccountId: expense.prepaid_expense_account_id || null,
       amount: money(expense.amount),
       expenseItems: require('./expenseItems').display(expense),
       accountingMonth: expense.accounting_month,
@@ -293,7 +296,7 @@ async function applyExpenseApproval(instance, transaction, actor, action, commen
     await require('./expenseAccountingController').assertPeriodOpen(expense.distributor_id, expense.accounting_month, transaction);
     await application.validateTargets({ type: attributionType, details: attribution }, expense.accounting_month, transaction);
   }
-  const affectsStoreProfit = ['STORE', 'PRODUCT_SIDE', 'COMPANY'].includes(attributionType) ? 1 : 0;
+  const affectsStoreProfit = !expense.prepaid_expense_account_id && ['STORE', 'PRODUCT_SIDE', 'COMPANY'].includes(attributionType) ? 1 : 0;
   await expense.update({
     status: 'processing',
     affects_store_profit: affectsStoreProfit,

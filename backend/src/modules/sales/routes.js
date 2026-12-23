@@ -90,6 +90,7 @@ router.post('/return-requests', enforceStoreOwnership, requestSalesReturn);
 router.post('/return-requests/:returnId/review', reviewSalesReturn);
 const customerRefund = require('./customerRefund');
 router.get('/customer-refunds', requireRole('finance', 'admin', 'boss'), customerRefund.list);
+router.get('/customer-refunds/:type/:id', requireRole('finance', 'admin', 'boss'), customerRefund.detail);
 router.post('/customer-refunds/:type/:id/complete', requireRole('finance', 'admin', 'boss'), customerRefund.complete);
 router.post('/return-requests/:returnId/refund-confirm', requireRole('finance'), confirmSalesReturnRefund);
 router.get('/stats', stats);

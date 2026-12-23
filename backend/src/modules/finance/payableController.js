@@ -2681,7 +2681,7 @@ async function commitPaymentImport(ctx) {
         create_user: user.name || user.staffId
       }, { transaction });
 
-      await SettlementPaymentRecord.create({
+      const paidRecord = await SettlementPaymentRecord.create({
         payment_id: generateUUID(),
         batch_id: batchId,
         settlement_id: row.settlementId,
@@ -2698,6 +2698,7 @@ async function commitPaymentImport(ctx) {
         create_user: user.name || user.staffId
       }, { transaction });
 
+      await require('./expensePrepayment').postSettlementPayment(settlement, paidRecord, user, transaction);
       await refreshSettlementPaymentState(settlement, transaction);
     }
   });
@@ -2885,7 +2886,7 @@ async function createDirectPayment(ctx) {
       create_user: operator
     }, { transaction });
 
-    await SettlementPaymentRecord.create({
+    const paidRecord = await SettlementPaymentRecord.create({
       payment_id: paymentId,
       batch_id: batchId,
       settlement_id: settlementId,
@@ -2902,6 +2903,7 @@ async function createDirectPayment(ctx) {
       create_user: operator
     }, { transaction });
 
+    await require('./expensePrepayment').postSettlementPayment(settlement, paidRecord, user, transaction);
     const paymentState = await refreshSettlementPaymentState(settlement, transaction);
     result = {
       batchId,

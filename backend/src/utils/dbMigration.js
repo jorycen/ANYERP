@@ -312,6 +312,12 @@ async function ensureWaybillSchema() {
 }
 
 async function runSchemaMigrations() {
+  const prepaidExpenseSchema = fs.readFileSync(
+    path.join(__dirname, '../../db_migrations/20261223_prepaid_expense.sql'), 'utf8'
+  );
+  for (const statement of prepaidExpenseSchema.split(';').map(part => part.trim()).filter(Boolean)) {
+    await sequelize.query(statement);
+  }
   await checkAndAddColumn('T_PURCHASE_REQUEST', 'DISPLAY_SALE', 'JSON NULL COMMENT "铺货归档关联销售单及锁定SN"', 'REQUEST_NO');
   // The ORM selects this column on every purchase request, including non-display orders.
   await sequelize.query('SELECT DISPLAY_SALE FROM T_PURCHASE_REQUEST LIMIT 0');
@@ -378,7 +384,25 @@ async function runSchemaMigrations() {
   await ensureExpenseInvoiceTaxRateSchema();
   await ensureExpenseAmortizationSchema();
   await ensureExpenseItemsSchema();
+  await checkAndAddColumn('T_EXPENSE', 'prepaid_expense_account_id', 'VARCHAR(32) NULL');
+  await sequelize.query('SELECT prepaid_expense_account_id FROM T_EXPENSE LIMIT 0');
   await ensureWaybillSchema();
+  await checkAndAddColumn('T_ORDER', 'shipment_freight', 'JSON NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'business_date', 'DATE NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'actual_cents', 'BIGINT NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'reconciliation_status', 'VARCHAR(24) NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'claim_status', 'VARCHAR(24) NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'attribution_unit_id', 'VARCHAR(32) NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'attribution_unit_name', 'VARCHAR(128) NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'linked_order_id', 'VARCHAR(32) NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'linked_order_no', 'VARCHAR(64) NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'payment_mode', 'VARCHAR(24) NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'prepaid_account_id', 'VARCHAR(32) NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'distributor_id', 'VARCHAR(32) NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'purpose', 'VARCHAR(32) NULL');
+  await checkAndAddColumn('T_FREIGHT_RECORD', 'remark', 'VARCHAR(255) NULL');
+  await sequelize.query('SELECT shipment_freight FROM T_ORDER LIMIT 0');
+  await sequelize.query('SELECT business_date, actual_cents, reconciliation_status, claim_status, attribution_unit_id, attribution_unit_name, linked_order_id, linked_order_no, payment_mode, prepaid_account_id, distributor_id, purpose, remark FROM T_FREIGHT_RECORD LIMIT 0');
   await checkAndAddColumn('T_RESOURCE_RIGHT_CHANGE_ORDER', 'REWARD_SNAPSHOT_JSON', 'TEXT COMMENT "销售归档冻结的权益奖励规则及金额"');
   // All change-order model reads include this column; fail readiness if DDL failed.
   await sequelize.query('SELECT REWARD_SNAPSHOT_JSON FROM T_RESOURCE_RIGHT_CHANGE_ORDER LIMIT 0');
@@ -4885,6 +4909,7 @@ async function seedPermissionData() {
       ['finance_account', '账户中心', 'finance', '/finance/account', 11],
       ['finance_settlement', '应付结算单管理', 'finance', '/finance/settlement', 12],
       ['finance_freight', '运费管理', 'finance', '/finance/freight', 13],
+      ['finance_prepaid', '预付费用管理', 'finance', '/finance/prepaid', 14],
       ['product_product', '商品管理', 'products', '/products/product', 1],
       ['product_category', '分类管理', 'products', '/products/category', 2],
       ['product_price', '价格管理', 'products', '/products/price', 3],
@@ -4928,7 +4953,7 @@ async function seedPermissionData() {
         'inventory_resource_rights',
         'finance_daily', 'finance_product_settlement', 'finance_profit_statement', 'finance_subsidy_receivable', 'finance_rebate_settlement', 'finance_expense',
         'finance_payable', 'finance_purchase_invoice', 'finance_payment', 'finance_rebate',
-        'finance_resource_rights', 'finance_account', 'finance_settlement', 'finance_freight',
+        'finance_resource_rights', 'finance_account', 'finance_settlement', 'finance_freight', 'finance_prepaid',
         'reports_dashboard', 'reports_sales', 'reports_inventory', 'reports_employee', 'reports_care_credit', 'reports_achievement', 'reports_finance',
         'approval_tasks', 'approval_instances', 'approval_handled', 'product_approval'
       ],

@@ -101,18 +101,22 @@ async function getRecords(ctx) {
 
 async function exportRecords(ctx) {
   const rows = await getFreightExportRows({ filters: filtersFromQuery(ctx.query), user: currentUser(ctx) });
+  const sources = { purchase: '采购申请', transfer: '调拨申请', supplement: '销售补录',
+    sales_order: '销售订单', independent: '独立运费单', platform_bill: '平台账单' };
   const exportRows = [];
   rows.forEach(row => {
     const json = row.toJSON ? row.toJSON() : row;
     const items = Array.isArray(json.items) && json.items.length ? json.items : [{}];
     items.forEach(item => exportRows.push({
       运费记录号: json.freight_id,
-      来源类型: json.source_type === 'purchase' ? '采购申请' : json.source_type === 'supplement' ? '销售补录' : '调拨申请',
+      来源类型: sources[json.source_type] || json.source_type,
       来源单号: json.source_no,
       配送平台: json.platform_name || '',
       快递单号: json.express_no || '',
       运费金额: json.amount,
-      关联销售订单: Array.isArray(json.related_order_nos) ? json.related_order_nos.join('、') : '',
+      平台实际结算金额: json.actual_cents == null ? '' : Number(json.actual_cents) / 100,
+      费用发生日期: json.business_date || '',
+      关联销售订单: json.linked_order_no || (Array.isArray(json.related_order_nos) ? json.related_order_nos.join('、') : ''),
       商品ID: item.product_id || '',
       SN码: item.sn_code || '',
       分摊数量: item.quantity || '',

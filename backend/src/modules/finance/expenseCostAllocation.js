@@ -54,6 +54,7 @@ async function summarizeAllocatedExpenses({ storeIds = [], dateMode = 'date', st
             ${businessDateSql} AS businessDate, e.ATTRIBUTION_TYPE AS attributionType, e.ATTRIBUTION_DETAILS_JSON AS attributionDetails
        FROM T_EXPENSE e
       WHERE e.IS_DELETED = 0
+        AND e.PREPAID_EXPENSE_ACCOUNT_ID IS NULL
         ${dateMode === 'financial_period' ? '' : 'AND e.AFFECTS_STORE_PROFIT = 1'}
         AND e.STATUS IN ('pending_payment', 'pending', 'processing', 'approved', 'paid')
         AND (e.STORE_ID IN (:storeIds) OR e.DISTRIBUTOR_ID IN (:distributorIds)

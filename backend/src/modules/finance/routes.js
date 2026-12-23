@@ -3,6 +3,11 @@
  */
 const Router = require('koa-router');
 const settlementDraft = require('./settlementDraft');
+const prepaidExpense = require('./prepaidExpenseController');
+const freightReconciliation = require('./freightReconciliation');
+const freightMonth = require('./freightMonth');
+const freightClaim = require('./freightClaim');
+const freightAttribution = require('./freightAttribution');
 const {
   getPlatforms,
   createPlatform,
@@ -114,8 +119,33 @@ router.post('/expense/:id/performance-allocations', requireRole('finance'), crea
 
 // 采购及调拨录单需要读取启用中的配送平台，配置和记录维护仍受财务角色保护。
 router.get('/freight/platforms', getPlatforms);
+router.get('/freight/account-options', prepaidExpense.accountOptions);
+router.get('/freight/my-attribution-units', async ctx => {
+  ctx.body = { code: 0, data: await freightAttribution.unitsForUser(ctx.state.user) };
+});
+router.post('/freight/independent', require('./shipmentFreight').createIndependent);
+router.get('/freight/assigned-claims', freightClaim.listAssigned);
+router.post('/freight/accounts/:accountId/claims/batch-handle', freightClaim.batchHandle);
+router.post('/freight/accounts/:accountId/claims/:freightId/handle', freightClaim.handle);
 
 router.use(requireRole('finance'));
+
+router.get('/freight/attribution-units', freightAttribution.listUnits);
+router.post('/freight/attribution-units', requireRole('admin', 'boss'), freightAttribution.saveUnit);
+router.put('/freight/attribution-units/:unitId', requireRole('admin', 'boss'), freightAttribution.saveUnit);
+router.get('/prepaid-expense/accounts', prepaidExpense.listAccounts);
+router.post('/prepaid-expense/accounts', prepaidExpense.createAccount);
+router.get('/prepaid-expense/accounts/:accountId/entries', prepaidExpense.listEntries);
+router.post('/prepaid-expense/accounts/:accountId/bills/preview', freightReconciliation.preview);
+router.post('/prepaid-expense/accounts/:accountId/bills', freightReconciliation.importBill);
+router.get('/prepaid-expense/accounts/:accountId/bills/:batchId', freightReconciliation.listBill);
+router.post('/prepaid-expense/accounts/:accountId/bills/:batchId/lines/:lineNo/confirm', freightReconciliation.confirmLine);
+router.get('/prepaid-expense/accounts/:accountId/months/:month', freightMonth.preview);
+router.get('/prepaid-expense/accounts/:accountId/months/:month/freight-summary', freightMonth.report);
+router.post('/prepaid-expense/accounts/:accountId/months/:month/close', freightMonth.close);
+router.post('/prepaid-expense/accounts/:accountId/months/:month/reopen', requireRole('admin', 'boss'), freightMonth.reopen);
+router.post('/prepaid-expense/accounts/:accountId/claims/:freightId/assign', freightClaim.assign);
+router.post('/prepaid-expense/accounts/:accountId/claims/batch-assign', freightClaim.batchAssign);
 
 router.get('/expense-performance-allocations', listExpensePerformanceAllocations);
 router.post('/expense-performance-allocations/:allocationId/review', reviewExpensePerformanceAllocation);

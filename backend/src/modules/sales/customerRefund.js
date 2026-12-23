@@ -2,32 +2,138 @@ const M = require('../../models');
 const { Op } = require('sequelize');
 const { canAccessDistributor, distributorWhere } = require('../../utils/distributorScope');
 const { recordCustomerRefund } = require('./salesReturnSettlement');
+const { refundReason, destination } = require('../approval/depositRefundDetail');
 
 const pending = 'customer_refund_pending';
 const sale = { model: M.SalesReturnSettlement, status: 'settlement_status', id: 'return_id', amount: 'customer_refund_amount' };
 const deposit = { model: M.DepositRefund, status: 'status', id: 'refund_id', amount: 'amount' };
+
+function pendingWhere(config) {
+  return { [config.status]: pending, [config.amount]: { [Op.gt]: 0 } };
+}
+
+async function approvalTimes(salesIds, depositIds) {
+  const types = [['sales_return', salesIds], ['deposit_refund', depositIds]]
+    .filter(([, ids]) => ids.length);
+  if (!types.length) return new Map();
+  const instances = await M.ApprovalFlowInstance.findAll({
+    where: { status: 'approved', completed_time: { [Op.ne]: null },
+      [Op.or]: types.map(([business_type, business_id]) => ({ business_type, business_id })) },
+    attributes: ['business_type', 'business_id', 'completed_time'],
+    order: [['completed_time', 'ASC']],
+    raw: true
+  });
+  return new Map(instances.map(row => [`${row.business_type}:${row.business_id}`, row.completed_time]));
+}
+
+function refundDates(request, approvedAt) {
+  const reviewTimes = [request?.store_review_time, request?.distributor_review_time,
+    request?.deng_review_time, request?.li_review_time].filter(Boolean);
+  return {
+    requestedAt: request?.create_time ?? null,
+    approvedAt: approvedAt ?? reviewTimes.sort((a, b) => new Date(b) - new Date(a))[0] ?? null
+  };
+}
+
+function salesperson(type, source) {
+  return (type === 'sales' ? source?.operator_name || source?.create_user : source?.create_user) || null;
+}
 
 async function list(ctx) {
   const stores = await M.Store.findAll({ where: distributorWhere(ctx.state.user), attributes: ['store_id', 'name', 'distributor_id'], raw: true });
   const names = new Map(stores.map(row => [row.store_id, row]));
   const storeIds = [...names.keys()];
   const [sales, deposits] = await Promise.all([
-    sale.model.findAll({ where: { settlement_status: pending, customer_refund_amount: { [Op.gt]: 0 }, store_id: storeIds } }),
-    deposit.model.findAll({ where: { status: pending, amount: { [Op.gt]: 0 } },
+    sale.model.findAll({ where: { ...pendingWhere(sale), store_id: storeIds } }),
+    deposit.model.findAll({ where: pendingWhere(deposit),
       include: [{ model: M.DepositOrder, required: true, where: { store_id: storeIds } }] })
   ]);
-  const requests = sales.length ? await M.SalesReturnRequest.findAll({ where: { return_id: sales.map(row => row.return_id) } }) : [];
+  const [requests, orders, approved] = await Promise.all([
+    sales.length ? M.SalesReturnRequest.findAll({ where: { return_id: sales.map(row => row.return_id), store_id: storeIds } }) : [],
+    sales.length ? M.Order.findAll({
+      where: { order_id: sales.map(row => row.order_id), store_id: storeIds },
+      attributes: ['order_id', 'store_id', 'operator_name', 'create_user'], raw: true
+    }) : [],
+    approvalTimes(sales.map(row => row.return_id), deposits.map(row => row.refund_id))
+  ]);
   const byId = new Map(requests.map(row => [row.return_id, row]));
+  const ordersById = new Map(orders.map(row => [`${row.store_id}:${row.order_id}`, row]));
   const rows = [
     ...sales.map(row => ({ type: 'sales', id: row.return_id, number: row.return_no, original: row.order_no,
+      salesperson: salesperson('sales', ordersById.get(`${row.store_id}:${row.order_id}`)),
+      ...refundDates(byId.get(row.return_id), approved.get(`sales_return:${row.return_id}`)),
       store: names.get(row.store_id)?.name, distributorId: names.get(row.store_id)?.distributor_id, amount: row.customer_refund_amount,
       customer: byId.get(row.return_id)?.customer_name, method: byId.get(row.return_id)?.refund_method, destination: byId.get(row.return_id)?.refund_bank_info,
       redInvoiceRequired: row.red_invoice_status === 'pending' })),
     ...deposits.map(row => ({ type: 'deposit', id: row.refund_id, number: row.refund_no, original: row.DepositOrder.deposit_no,
+      salesperson: salesperson('deposit', row.DepositOrder),
+      ...refundDates(row, approved.get(`deposit_refund:${row.refund_id}`)),
       store: names.get(row.DepositOrder.store_id)?.name, distributorId: names.get(row.DepositOrder.store_id)?.distributor_id,
       customer: row.DepositOrder.customer_name, amount: row.amount, method: row.refund_method, destination: row.refund_bank_info }))
   ];
   ctx.body = { code: 0, data: rows };
+}
+
+async function detail(ctx) {
+  const { type, id } = ctx.params;
+  if (!['sales', 'deposit'].includes(type)) ctx.throw(404, '退款类型不存在');
+  const isSale = type === 'sales';
+  const config = isSale ? sale : deposit;
+  const refund = await config.model.findOne({
+    where: { ...pendingWhere(config), [config.id]: id },
+    include: isSale ? [] : [{ model: M.DepositOrder, required: true }]
+  });
+  if (!refund) ctx.throw(404, '待付款退款单不存在或已处理');
+  const store = await M.Store.findByPk(isSale ? refund.store_id : refund.DepositOrder.store_id,
+    { attributes: ['name', 'distributor_id'] });
+  if (!store?.distributor_id || !canAccessDistributor(ctx.state.user, store.distributor_id)) {
+    ctx.throw(403, '无权查看该门店退款');
+  }
+
+  const [request, source, approved] = await Promise.all([
+    isSale ? M.SalesReturnRequest.findOne({
+      where: { return_id: id, order_id: refund.order_id, store_id: refund.store_id },
+      include: [{ model: M.SalesReturnRequestItem, as: 'items',
+        attributes: ['product_name', 'pn_code', 'sn_code', 'quantity', 'subtotal'] }]
+    }) : refund,
+    isSale ? M.Order.findOne({
+      where: { order_id: refund.order_id, store_id: refund.store_id },
+      attributes: ['order_id', 'order_no', 'customer_name', 'operator_name', 'create_user',
+        'create_time', 'order_status', 'actual_payment', 'remark'],
+      include: [{ model: M.OrderItem, attributes: ['product_name', 'pn_code', 'sn_code', 'quantity', 'subtotal'] }]
+    }) : refund.DepositOrder,
+    isSale ? approvalTimes([id], []) : approvalTimes([], [id])
+  ]);
+  const dates = refundDates(request, approved.get(`${isSale ? 'sales_return' : 'deposit_refund'}:${id}`));
+  ctx.body = { code: 0, data: {
+    refund: {
+      number: isSale ? refund.return_no : refund.refund_no,
+      original: isSale ? refund.order_no : source.deposit_no,
+      store: store.name,
+      customer: request?.customer_name || source?.customer_name,
+      salesperson: salesperson(type, source),
+      status: '待付款',
+      amount: refund[config.amount],
+      applicant: request?.create_user,
+      reason: isSale ? request?.reason : refundReason(request?.reason),
+      destination: request ? destination(request, request.refund_bank_info) : null,
+      items: request?.items,
+      ...dates
+    },
+    original: source ? {
+      number: isSale ? source.order_no : source.deposit_no,
+      store: store.name,
+      customer: source.customer_name,
+      salesperson: salesperson(type, source),
+      status: isSale ? source.order_status : source.status,
+      createdAt: source.create_time,
+      amount: isSale ? source.actual_payment : source.amount,
+      paymentMethod: source.payment_method,
+      reservedProduct: source.reserved_product,
+      remark: source.remark,
+      items: source.OrderItems
+    } : null
+  } };
 }
 
 async function complete(ctx) {
@@ -77,4 +183,4 @@ async function complete(ctx) {
   ctx.body = { code: 0, message: '退款已确认，负向日结已生成' };
 }
 
-module.exports = { list, complete };
+module.exports = { list, detail, complete };

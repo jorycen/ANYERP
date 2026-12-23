@@ -664,6 +664,8 @@ async function getInstance(ctx) {
   ctx.body = data;
 }
 
+const freightFlows = ['freight_bill_difference', 'freight_month_exception'];
+
 async function submitInstance(ctx) {
   const input = ctx.request.body || {};
   if (['storeId', 'distributorId', 'initialNodeIndex'].some(key => input[key] !== undefined)) ctx.throw(400, '审批归属和起始节点由业务单据确定，不可手动指定');
@@ -671,6 +673,9 @@ async function submitInstance(ctx) {
   const selectedFlow = await ApprovalFlowDefinition.findOne({ where: input.flowId ? { definition_id: input.flowId } : { flow_code: input.flowCode || '' }, order: [['version', 'DESC']] });
   if (selectedFlow?.business_type === 'store_demand') ctx.throw(400, '请从门店需求提报提交');
   if (selectedFlow?.business_type === 'monthly_indicator_evidence') ctx.throw(400, '请从日常工作台提交证明');
+  if (freightFlows.includes(selectedFlow?.business_type) || freightFlows.includes(input.businessType)) {
+    ctx.throw(400, '请从运费业务页面发起审批');
+  }
   if (selectedFlow && require('./businessRuntime').registry[selectedFlow.business_type]) ctx.throw(400, '请从原业务单据提交审批');
   try {
     const row = await createInstance(ctx.request.body || {}, ctx.state.user);

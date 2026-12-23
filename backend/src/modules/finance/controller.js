@@ -578,20 +578,22 @@ async function payExpense(ctx) {
     if (record.status !== 'processing') ctx.throw(400, '当前状态不可付款');
 
     const settleAccountId = settlementAccountId || record.settlement_account_id;
+    if (record.prepaid_expense_account_id && !settleAccountId) ctx.throw(400, '快递预付费用单须关联实际付款账户');
+    const paidAt = new Date();
     await record.update({
       status: 'paid',
       settled_amount: record.amount,
       settle_user: user.name,
       settled_payment_method: paymentMethod || record.payment_method,
       settlement_account_id: settleAccountId || null,
-      settled_at: new Date()
+      settled_at: paidAt
     }, { transaction });
 
     if (settleAccountId) {
       const amount = parseFloat(record.amount) || 0;
       const currentBalance = await getAccountBalance(settleAccountId, transaction);
       const balanceAfter = currentBalance - amount;
-      await SettlementAccountTransaction.create({
+      const cash = await SettlementAccountTransaction.create({
         transaction_id: generateUUID(),
         account_id: settleAccountId,
         type: 'expense',
@@ -601,6 +603,10 @@ async function payExpense(ctx) {
         related_ref: record.expense_no || record.expense_id,
         create_user: user.name
       }, { transaction });
+      await require('./expensePrepayment').postPayment({
+        expense: record, paymentId: cash.transaction_id, sourceType: 'expense_cash_payment',
+        amount, paidAt, distributorId: record.distributor_id, user, transaction
+      });
     }
   });
 
@@ -983,6 +989,8 @@ async function createExpense(ctx) {
     }
     await assertPeriodOpen(store.distributor_id, resolvedAccountingMonth, transaction);
     await expenseApplication.validateTargets(attribution, resolvedAccountingMonth, transaction);
+    const prepaidAccountId = await require('./expensePrepayment')
+      .selectedAccount(ctx, existingRecord, store, paymentMethod, transaction);
     if (paymentMethod === 'PROFIT_DEDUCTION') recipient = await require('./expenseProfitDeduction').normalize(ctx.request.body.profitDeduction, {amount: normalizedAmount,store,user,transaction,draft:isDraft});
     if (paymentMethod === 'PERSONAL_ADVANCE' && !(existingRecord?.applicant_name || existingRecord?.create_user || user.name)) {
       ctx.throw(400, '缺少申请人姓名，请核对员工信息');
@@ -1017,7 +1025,8 @@ async function createExpense(ctx) {
         attribution_type: attribution.type, accounting_month: resolvedAccountingMonth,
         expense_items_json: normalizedItems
       }),
-      affects_store_profit: affectsStoreProfit ? 1 : 0,
+      prepaid_expense_account_id: prepaidAccountId,
+      affects_store_profit: !prepaidAccountId && affectsStoreProfit ? 1 : 0,
       has_invoice: invoiceChoice && invoiceChoice !== '无发票' ? 1 : 0,
       invoice_type: invoiceChoice,
       invoice_no: invoiceChoice && invoiceChoice !== '无发票' ? String(invoiceNo || '').trim() : '',

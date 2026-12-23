@@ -989,6 +989,19 @@ const FreightPlatform = sequelize.define('FreightPlatform', {
 
 // 运费记录（采购/调拨单头）
 const FreightRecord = sequelize.define('FreightRecord', {
+  business_date: { type: DataTypes.DATEONLY },
+  actual_cents: { type: DataTypes.BIGINT },
+  reconciliation_status: { type: DataTypes.STRING(24) },
+  claim_status: { type: DataTypes.STRING(24) },
+  attribution_unit_id: { type: DataTypes.STRING(32) },
+  attribution_unit_name: { type: DataTypes.STRING(128) },
+  linked_order_id: { type: DataTypes.STRING(32) },
+  linked_order_no: { type: DataTypes.STRING(64) },
+  payment_mode: { type: DataTypes.STRING(24) },
+  prepaid_account_id: { type: DataTypes.STRING(32) },
+  distributor_id: { type: DataTypes.STRING(32) },
+  purpose: { type: DataTypes.STRING(32) },
+  remark: { type: DataTypes.STRING(255) },
   express_no: { type: DataTypes.STRING(128), comment: '快递单号' },
   freight_id: { type: DataTypes.STRING(32), primaryKey: true },
   source_type: { type: DataTypes.STRING(32), allowNull: false },
@@ -1118,6 +1131,7 @@ const PurchaseAdjustmentItem = sequelize.define('PurchaseAdjustmentItem', {
 
 // 销售订单
 const Order = sequelize.define('Order', {
+  shipment_freight: { type: DataTypes.JSON },
   order_id: { type: DataTypes.STRING(32), primaryKey: true },
   order_no: { type: DataTypes.STRING(64), unique: true, allowNull: false },
   store_id: { type: DataTypes.STRING(32), allowNull: false },
@@ -1851,6 +1865,7 @@ const PersonalAdvanceAccount = sequelize.define('PersonalAdvanceAccount', {
 }, { tableName: 'T_PERSONAL_ADVANCE_ACCOUNT', timestamps: false });
 
 const Expense = sequelize.define('Expense', {
+  prepaid_expense_account_id: { type: DataTypes.STRING(32) },
   expense_id: { type: DataTypes.STRING(32), primaryKey: true },
   expense_no: { type: DataTypes.STRING(64), unique: true, allowNull: false },
   store_id: { type: DataTypes.STRING(32), allowNull: false },

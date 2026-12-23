@@ -135,7 +135,7 @@ async function monthFilters(ctx, transaction) {
 }
 async function pendingExpenseBlockers(month, transaction) {
   const rows = await E.select(`SELECT EXPENSE_ID, EXPENSE_NO FROM T_EXPENSE
-    WHERE IS_DELETED = 0 AND STATUS = 'pending_approval'
+    WHERE IS_DELETED = 0 AND STATUS = 'pending_approval' AND PREPAID_EXPENSE_ACCOUNT_ID IS NULL
       AND (CASE WHEN AMORTIZATION_START_MONTH IS NOT NULL AND AMORTIZATION_END_MONTH IS NOT NULL
         THEN :month BETWEEN AMORTIZATION_START_MONTH AND AMORTIZATION_END_MONTH
         ELSE COALESCE(NULLIF(ACCOUNTING_MONTH, ''), DATE_FORMAT(EXPENSE_DATE, '%Y-%m')) = :month END)

@@ -2277,7 +2277,8 @@ function normalizeOrderExtendedFields(source = {}) {
     education_subsidy_photo_url: ['education_subsidy_photo_url', 'educationSubsidyPhotoUrl'],
     education_subsidy_coupon_code: ['education_subsidy_coupon_code', 'educationSubsidyCouponCode'],
     education_subsidy_ocr_text: ['education_subsidy_ocr_text', 'educationSubsidyOcrText'],
-    personal_info_photo: ['personal_info_photo', 'personalInfoPhoto']
+    personal_info_photo: ['personal_info_photo', 'personalInfoPhoto'],
+    shipment_freight: ['shipment_freight', 'shipmentFreight']
   };
   const result = {};
   Object.entries(fieldAliases).forEach(([field, aliases]) => {
@@ -2287,6 +2288,8 @@ function normalizeOrderExtendedFields(source = {}) {
       result[field] = money(source[key]);
     } else if (field === 'auxiliary_sales_list') {
       result[field] = normalizeAuxiliarySalesList(source[key]);
+    } else if (field === 'shipment_freight') {
+      result[field] = require('../finance/shipmentFreight').normalize(source[key], 'sales');
     } else {
       result[field] = source[key];
     }
@@ -3143,6 +3146,7 @@ async function submitSalesDraft(ctx) {
     nationalSubsidy: order.national_subsidy,
     educationSubsidy: order.education_subsidy,
     discountAmount: order.discount_amount,
+    ...(order.shipment_freight ? { shipmentFreight: order.shipment_freight } : {}),
     remark: order.remark
   };
   return create(ctx);
@@ -3438,7 +3442,8 @@ async function reportToMall(ctx) {
   };
 }
 
-async function archiveSalesOrderEffects(order, transaction, { inventoryAlreadyReserved = false } = {}) {
+async function archiveSalesOrderEffects(order, transaction, { inventoryAlreadyReserved = false, user } = {}) {
+  await require('../finance/shipmentFreight').archiveOrderFreight(order, user, transaction);
   await validateAndDeductInventoryForArchive(order, transaction, {
     inventoryReserved: inventoryAlreadyReserved
   });
@@ -3526,6 +3531,7 @@ async function approve(ctx) {
     const { readBearer, freezeBearer } = require('./negativeProfitBearer');
     const bearer = readBearer(ctx.request.body?.negativeProfitBearer);
     await archiveSalesOrderEffects(lockedOrder, transaction, {
+      user,
       inventoryAlreadyReserved: Number(lockedOrder.inventory_reserved || 0) === 1
     });
     await lockedOrder.update({
@@ -3701,7 +3707,7 @@ async function runArchive(order, transaction, user, data) {
     data.approve_comment = null;
     archivePendingApproval = true;
   } else {
-    await archiveSalesOrderEffects(order, transaction, { inventoryAlreadyReserved: alreadyReserved });
+    await archiveSalesOrderEffects(order, transaction, { inventoryAlreadyReserved: alreadyReserved, user });
     data.order_status = '已归档';
     data.status = '已归档';
     data.archive_time = new Date();
@@ -3813,6 +3819,9 @@ async function update(ctx) {
   await sequelize.transaction(async (transaction) => {
     const hasItemsPayload = hasOrderItemsPayload(data);
     await order.reload({ transaction, lock: transaction.LOCK.UPDATE });
+    if (data.shipment_freight !== undefined && (order.archive_time || isArchiveStatus(order.order_status))) {
+      ctx.throw(409, '已归档运费请通过运费对账调整');
+    }
     if (Number(order.is_deleted) === 1) ctx.throw(404, '销售订单不存在');
     if (order.store_id !== originalStoreId) ctx.throw(409, '订单门店已变化，请刷新后重试');
     saveToken = await saveContract.begin(saveModels, order, ctx.request.body || {}, ctx.state.user, transaction);

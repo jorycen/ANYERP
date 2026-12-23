@@ -4,6 +4,7 @@
     <el-card>
       <template #header>
         <span>财务管理</span>
+        <el-button link type="primary" @click="router.push('/finance/prepaid')">预付费用管理</el-button>
         <el-button v-if="!['expense', 'payment'].includes(activeTab)" link type="primary" @click="router.push('/finance/profit-statement')">财务月结与差异</el-button>
       </template>
 
@@ -1130,6 +1131,14 @@
         </el-form-item>
         <el-form-item label="区域"><el-input :model-value="expenseRegionName" readonly placeholder="随门店自动带入" /></el-form-item>
         </div>
+        <el-form-item v-if="!expenseAttributionOnly && ['CORPORATE', 'CORPORATE_OTHER'].includes(expenseForm.paymentMethod)" label="快递预付账户">
+          <el-select v-model="expenseForm.prepaidExpenseAccountId" clearable filterable :disabled="!expenseForm.storeId"
+            placeholder="普通费用留空" style="width: 100%">
+            <el-option v-for="account in expensePrepaidAccounts" :key="account.account_id"
+              :label="account.account_name" :value="account.account_id" />
+          </el-select>
+          <div v-if="expenseForm.prepaidExpenseAccountId">沿用本费用单审批，实际付款后计入预付余额。</div>
+        </el-form-item>
         <div class="expense-form-pair">
         <el-form-item label="支付方式">
           <el-select v-model="expenseForm.paymentMethod" @change="changeExpensePayment" placeholder="请选择" style="width: 100%">
@@ -1257,7 +1266,8 @@
           <div class="form-help">费用计入来源门店。产品端自行承担时，在上方门店选择相应的自营仓。</div>
         </el-form-item>
         <el-form-item label="计入门店经营利润">
-          <el-switch v-model="expenseForm.affectsStoreProfit" />
+          <el-switch :model-value="!expenseForm.prepaidExpenseAccountId && expenseForm.affectsStoreProfit"
+            :disabled="!!expenseForm.prepaidExpenseAccountId" @update:model-value="value => expenseForm.affectsStoreProfit = value" />
         </el-form-item>
 
         </template>
@@ -2288,6 +2298,7 @@ const expenseForm = reactive({
   expenseTypeId: '',
   expenseItems: [{ expenseTypeId: '', amount: 0, remark: '' }],
   storeId: '',
+  prepaidExpenseAccountId: '',
   amount: 0,
   expenseParty: '',
   expenseDate: new Date().toISOString().slice(0, 10),
@@ -2310,6 +2321,19 @@ const expenseForm = reactive({
 })
 
 const expenseAttributionOnly = ref(false)
+const expensePrepaidAccounts = ref([])
+watch(() => [expenseForm.storeId, expenseDialogVisible.value], async ([storeId, opened], _, cleanup) => {
+  let active = true
+  cleanup(() => { active = false })
+  expensePrepaidAccounts.value = []
+  if (!opened || !storeId) return
+  try {
+    const { data } = await api.getFreightAccountOptions(storeId)
+    if (active) expensePrepaidAccounts.value = data || []
+  } catch {
+    if (active) ElMessage.error('无法加载快递预付账户')
+  }
+})
 const personalExpense = computed(() => !!expenseView.value && !expenseAttributionOnly.value)
 const applicant = ref(''), submissionMonth = ref(''), otherClaimStores = ref([])
 const advancePayees = ref([])
@@ -2335,10 +2359,12 @@ watch(() => [expenseForm.storeId, expenseDialogVisible.value], async ([storeId, 
   } catch { ElMessage.error('无法加载申请人或分摊门店，请重试') }
 })
 function changeExpensePayment() {
+  if (!['CORPORATE', 'CORPORATE_OTHER'].includes(expenseForm.paymentMethod)) expenseForm.prepaidExpenseAccountId = ''
   expenseForm.recipient = {}
   expenseForm.expenseParty = ''
 }
 function resetLineStores() {
+  expenseForm.prepaidExpenseAccountId = ''
   if (expenseForm.recipient.staffId) expenseForm.recipient = {}
   if (!personalExpense.value) return
   for (const item of expenseForm.expenseItems) {
@@ -3032,6 +3058,7 @@ const handleEditExpense = (row) => {
   expenseForm.expenseTypeId = row.expense_type_id || ''
   expenseForm.expenseItems = (() => { try { const items = JSON.parse(row.expense_items_json || '[]'); return items.length ? items : [{ expenseTypeId: row.expense_type_id || '', amount: Number(row.amount || 0), remark: '' }] } catch (_) { return [{ expenseTypeId: row.expense_type_id || '', amount: Number(row.amount || 0), remark: '' }] } })()
   expenseForm.storeId = row.store_id || ''
+  expenseForm.prepaidExpenseAccountId = row.prepaid_expense_account_id || ''
   expenseForm.amount = Number(row.amount || 0)
   expenseForm.applicantName = row.applicant_name || row.create_user || ''
   expenseForm.expenseParty = row.expense_party || ''
@@ -4274,6 +4301,7 @@ const buildExpensePayload = () => ({
   expenseTypeId: expenseForm.expenseItems[0]?.expenseTypeId || expenseForm.expenseTypeId,
   expenseItems: expenseForm.expenseItems.map(item => ({ expenseTypeId: item.expenseTypeId, amount: Number(item.amount || 0), remark: item.remark || '', attribution: item.attribution || undefined })),
   storeId: expenseForm.storeId,
+  prepaidExpenseAccountId: expenseForm.prepaidExpenseAccountId,
   ...(expenseAttributionOnly.value ? { amount: expenseForm.amount,
     ...(expenseForm.expenseItems.length ? { lineAttributions: expenseForm.expenseItems.map(item => item.attribution || null) } : {})
   } : {}),
@@ -4426,6 +4454,7 @@ const resetForm = () => {
   expenseForm.expenseTypeId = ''
   expenseForm.expenseItems = [{ expenseTypeId: '', amount: 0, remark: '' }]
   expenseForm.storeId = ''
+  expenseForm.prepaidExpenseAccountId = ''
   expenseForm.amount = 0
   expenseForm.expenseParty = ''
   expenseForm.expenseDate = new Date(Date.now() + 8*3600000).toISOString().slice(0, 10)

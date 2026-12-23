@@ -52,4 +52,4 @@ async function instanceDetail(id) {
   return row && approvalRow(row);
 }
 
-module.exports = { approvalRow, instanceDetail, refundReason, refundProofUrls };
+module.exports = { approvalRow, instanceDetail, refundReason, refundProofUrls, destination };

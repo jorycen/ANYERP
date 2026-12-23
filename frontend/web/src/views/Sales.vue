@@ -5,6 +5,7 @@
         <div class="card-header">
           <span>{{ queryOnly ? '业绩查询' : '销售订单' }}</span>
           <div v-if="!traceReadonly && !queryOnly" class="sales-actions">
+            <AssignedFreightClaims />
             <el-button @click="openDepositManager">定金管理</el-button>
             <el-button type="primary" @click="handleCreate">新建订单</el-button>
             <el-button v-if="canExportOrders" :loading="exporting" @click="handleExport">导出订单</el-button>
@@ -389,6 +390,13 @@
           </div>
         </el-form-item>
 
+        <el-form-item label="配送运费">
+          <el-button v-if="!orderForm.shipmentFreight" plain @click="orderForm.shipmentFreight = {}">登记运费</el-button>
+          <template v-else>
+            <ShipmentFreightFields v-model="orderForm.shipmentFreight" :store-id="orderForm.storeId" />
+            <el-button link @click="orderForm.shipmentFreight = null">移除运费</el-button>
+          </template>
+        </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="orderForm.remark" type="textarea" :rows="2" />
         </el-form-item>
@@ -738,6 +746,8 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
 import { createSalesRequestId } from '../utils/salesRequestId'
+import ShipmentFreightFields from '../components/ShipmentFreightFields.vue'
+import AssignedFreightClaims from '../components/AssignedFreightClaims.vue'
 import { getStoreId, isStoreUser, isDistributorAccount, hasRole, isSalesQueryOnly } from '../utils/user'
 
 const route = useRoute()
@@ -873,6 +883,7 @@ const orderForm = reactive({
   nationalSubsidy: 0,
   educationSubsidy: 0,
   discountAmount: 0,
+  shipmentFreight: null,
   remark: ''
 })
 const saleResourceCategories = ref([])
@@ -1641,6 +1652,7 @@ const resetForm = () => {
   orderForm.nationalSubsidy = 0
   orderForm.educationSubsidy = 0
   orderForm.discountAmount = 0
+  orderForm.shipmentFreight = null
   orderForm.remark = ''
   selectedPayments.value = []
   availableDepositList.value = []
@@ -1661,6 +1673,7 @@ const hydrateDraftForm = (order) => {
   orderForm.nationalSubsidy = Number(order.national_subsidy || 0)
   orderForm.educationSubsidy = Number(order.education_subsidy || 0)
   orderForm.discountAmount = Number(order.discount_amount || 0)
+  orderForm.shipmentFreight = order.shipment_freight || null
   orderForm.remark = order.remark || ''
   orderForm.items = (order.OrderItems || []).map(item => ({
     productId: item.product_id || '',
@@ -2062,6 +2075,7 @@ const buildSalesOrderPayload = (untaxedInvoiceConfirmed = false) => ({
   nationalSubsidy: orderForm.nationalSubsidy,
   educationSubsidy: educationSubsidyTotal.value,
   discountAmount: orderForm.discountAmount,
+  shipmentFreight: orderForm.shipmentFreight,
   remark: orderForm.remark
 })
 

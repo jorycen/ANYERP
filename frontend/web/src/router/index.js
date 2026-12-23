@@ -221,6 +221,12 @@ const routes = [
         meta: { roles: ['finance', 'admin', 'boss'] }
       },
       {
+        path: 'finance/prepaid',
+        name: 'FinancePrepaidExpenses',
+        component: () => import('../views/PrepaidExpenses.vue'),
+        meta: { roles: ['finance', 'admin', 'boss'] }
+      },
+      {
         path: 'products/product',
         name: 'Products',
         component: () => import('../views/Products.vue'),

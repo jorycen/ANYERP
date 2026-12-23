@@ -1,4 +1,5 @@
 const { Op } = require('sequelize');
+const { accessibleDistributorIds } = require('../../utils/distributorScope');
 const {
   FreightPlatform,
   FreightRecord,
@@ -206,9 +207,17 @@ function buildFreightWhere({ startDate, endDate, storeId, platformId, sourceType
     ];
   }
   if (startDate || endDate) {
-    where.create_time = {};
-    if (startDate) where.create_time[Op.gte] = new Date(`${startDate}T00:00:00`);
-    if (endDate) where.create_time[Op.lte] = new Date(`${endDate}T23:59:59`);
+    const created = {};
+    const occurred = {};
+    if (startDate) {
+      created[Op.gte] = new Date(`${startDate}T00:00:00`);
+      occurred[Op.gte] = startDate;
+    }
+    if (endDate) {
+      created[Op.lte] = new Date(`${endDate}T23:59:59`);
+      occurred[Op.lte] = endDate;
+    }
+    where[Op.and] = [{ [Op.or]: [{ business_date: occurred }, { business_date: null, create_time: created }] }];
   }
   return where;
 }
@@ -289,8 +298,11 @@ async function supplementRows(filters, user, offset, limit) {
   if (filters.storeId) orderWhere[Op.and] = [{ store_id: filters.storeId }];
   const where = { is_deleted: 0, freight_platform_id: filters.platformId || { [Op.ne]: null } };
   if (filters.expressNo) where.express_no = filters.expressNo;
-  const dates = buildFreightWhere(filters).create_time;
-  if (dates) where.create_time = dates;
+  if (filters.startDate || filters.endDate) {
+    where.create_time = {};
+    if (filters.startDate) where.create_time[Op.gte] = new Date(`${filters.startDate}T00:00:00`);
+    if (filters.endDate) where.create_time[Op.lte] = new Date(`${filters.endDate}T23:59:59`);
+  }
   const query = {
     where, include: [{ model: Order, required: true, where: orderWhere,
       attributes: ['order_id','order_no','store_id'], include: [{model: Store, attributes:['name']}] }],
@@ -306,15 +318,22 @@ async function supplementRows(filters, user, offset, limit) {
   })) };
 }
 
-async function listFreightRecords({ filters = {}, user, page = 1, pageSize = 20 } = {}) {
+function scopedFreightWhere(filters, user) {
   const where = buildFreightWhere(filters);
   const accessibleStoreIds = user?.accessibleStoreIds || [];
-  if (!accessibleStoreIds.includes('*')) {
-    const scope = { [Op.or]: accessibleStoreIds.flatMap(id => [
-      { store_id: id }, { from_store_id: id }, { to_store_id: id }
-    ]) };
-    where[Op.and] = [...(where[Op.and] || []), scope];
-  }
+  const distributors = accessibleDistributorIds(user);
+  const branches = [
+    { distributor_id: null, [Op.or]: accessibleStoreIds.includes('*') ? [{ freight_id: { [Op.ne]: null } }]
+      : [{ store_id: { [Op.in]: accessibleStoreIds } }, { from_store_id: { [Op.in]: accessibleStoreIds } },
+        { to_store_id: { [Op.in]: accessibleStoreIds } }] },
+    { distributor_id: distributors.includes('*') ? { [Op.ne]: null } : { [Op.in]: distributors } }
+  ];
+  where[Op.and] = [...(where[Op.and] || []), { [Op.or]: branches }];
+  return where;
+}
+
+async function listFreightRecords({ filters = {}, user, page = 1, pageSize = 20 } = {}) {
+  const where = scopedFreightWhere(filters, user);
   const limit = Math.min(Math.max(Number(pageSize) || 20, 1), 200);
   const currentPage = Math.max(Number(page) || 1, 1);
   const offset = (currentPage - 1) * limit;
@@ -337,15 +356,7 @@ async function listFreightRecords({ filters = {}, user, page = 1, pageSize = 20 
 }
 
 async function getFreightExportRows({ filters = {}, user } = {}) {
-  const where = buildFreightWhere(filters);
-  const accessibleStoreIds = user?.accessibleStoreIds || [];
-  if (!accessibleStoreIds.includes('*')) {
-    where[Op.and] = [...(where[Op.and] || []), {
-      [Op.or]: accessibleStoreIds.flatMap(id => [
-        { store_id: id }, { from_store_id: id }, { to_store_id: id }
-      ])
-    }];
-  }
+  const where = scopedFreightWhere(filters, user);
   if (filters.sourceType === 'supplement') return (await supplementRows(filters, user)).rows;
   const rows = await FreightRecord.findAll({
     where,
