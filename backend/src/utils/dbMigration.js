@@ -375,6 +375,7 @@ async function runSchemaMigrations() {
   await sequelize.query('SELECT result_text FROM T_MONTHLY_INDICATOR_EVIDENCE LIMIT 0');
   await ensureExpenseRemarkSchema();
   await ensureExpenseRecipientSchema();
+  await ensureExpenseInvoiceTaxRateSchema();
   await ensureExpenseAmortizationSchema();
   await ensureExpenseItemsSchema();
   await ensureWaybillSchema();
@@ -1462,6 +1463,14 @@ async function ensureExpenseRecipientSchema() {
 async function ensureExpenseItemsSchema() {
   await checkAndAddColumn('T_EXPENSE','EXPENSE_ITEMS_JSON','LONGTEXT NULL COMMENT "费用单报销类型及金额明细JSON"');
   await sequelize.query('SELECT EXPENSE_ITEMS_JSON FROM T_EXPENSE LIMIT 0');
+}
+
+async function ensureExpenseInvoiceTaxRateSchema() {
+  await checkAndAddColumn('T_EXPENSE', 'INVOICE_TAX_RATE', 'DECIMAL(5,2) NULL COMMENT "票面税率百分数"');
+  await checkAndAddColumn('T_SETTLEMENT', 'INVOICE_TAX_RATE', 'DECIMAL(5,2) NULL COMMENT "票面税率百分数快照"');
+
+  await sequelize.query('SELECT INVOICE_TAX_RATE FROM T_EXPENSE LIMIT 0');
+  await sequelize.query('SELECT INVOICE_TAX_RATE FROM T_SETTLEMENT LIMIT 0');
 }
 
 async function ensureExpenseAccountingSchema() {
@@ -3248,8 +3257,7 @@ async function runMigrations() {
         PRIMARY KEY (DOCUMENT_TYPE, DOCUMENT_ID)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
-    await checkAndAddColumn('T_EXPENSE', 'INVOICE_TAX_RATE', 'DECIMAL(5,2) NULL COMMENT "票面税率百分数"', 'INVOICE_TYPE');
-    await checkAndAddColumn('T_SETTLEMENT', 'INVOICE_TAX_RATE', 'DECIMAL(5,2) NULL COMMENT "票面税率百分数快照"', 'TAX_STATUS');
+    await ensureExpenseInvoiceTaxRateSchema();
     await checkAndAddColumn('T_EXPENSE', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "费用所属经销商快照"', 'STORE_ID');
     await checkAndAddColumn('T_SETTLEMENT_PAYMENT_BATCH', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "付款批次所属经销商快照"', 'ACCOUNT_ID');
     await checkAndAddColumn('T_SETTLEMENT_PAYMENT_RECORD', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "付款记录所属经销商快照"', 'SETTLEMENT_NO');
