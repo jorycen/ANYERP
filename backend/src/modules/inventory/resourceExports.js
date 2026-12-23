@@ -33,7 +33,7 @@ const items = data => data?.list || [];
 const paginated = { paginated: true };
 module.exports = {
   education: exporter(rights.listEducationPolicies, '教育优惠政策', {
-    PN: 'pn', 商品: 'productName', 学生优惠: 'studentDiscount', 资源回算金额: 'resourceRecalculationAmount',
+    商品编号: 'productCode', PN: 'pn', 商品: 'productName', 学生优惠: 'studentDiscount', 资源回算金额: 'resourceRecalculationAmount',
     生效日期: 'promotionStart', 失效日期: 'promotionEnd', 来源工作表: 'sourceSheet', 更新时间: 'update_time'
   }),
   nb: exporter(rights.listNbPolicies, '产品运作政策', {

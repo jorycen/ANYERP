@@ -554,7 +554,10 @@ function extractEducationPolicies(workbook) {
       const studentDiscount = columns.studentDiscount >= 0 ? parseEducationAmount(row[columns.studentDiscount]) : null;
       const recalculation = columns.resourceRecalculation >= 0 ? parseEducationAmount(row[columns.resourceRecalculation]) : null;
       const fallback = studentDiscount ?? recalculation;
-      if (fallback === null) continue;
+      if (fallback === null) {
+        errors.push({ sheet: sheetName, row: index + 1, productCode, message: '缺少有效的学生优惠或资源回算金额' });
+        continue;
+      }
       policies.push({
         productCode,
         productName: String(row[columns.productCode + 1] || '').trim(),
@@ -629,227 +632,224 @@ async function clearExpiredEducationRights({ productId, now, user = {}, transact
   return rights.length;
 }
 
-async function cleanupExpiredEducationPolicies({ now, user = {} }) {
+async function cleanupExpiredEducationPolicies({ now, user = {}, transaction }) {
   let clearedRights = 0;
-  await sequelize.transaction(async transaction => {
-    const configs = await ProductResourceCostConfig.findAll({
-      where: { resource_type: 'EDU_SUBSIDY', status: 1 },
-      transaction,
-      lock: transaction.LOCK.UPDATE
-    });
-    for (const config of configs) {
-      const configJson = parseJsonObject(config.rule_config_json);
-      const importedEducationPolicy = Array.isArray(configJson.educationPolicies)
-        || String(config.remark || '').startsWith('教育优惠表格导入');
-      if (!importedEducationPolicy) continue;
-      const policies = Array.isArray(configJson.educationPolicies) ? configJson.educationPolicies : [];
-      const hasCurrentPolicy = policies.some(policy =>
-        new Date(policy.promotionStart).getTime() <= now.getTime()
-        && new Date(policy.promotionEnd).getTime() >= now.getTime()
-      ) || (!policies.length
-        && config.effective_start && config.effective_end
-        && new Date(config.effective_start).getTime() <= now.getTime()
-        && new Date(config.effective_end).getTime() >= now.getTime());
-      if (!hasCurrentPolicy) {
-        await config.update({
-          status: 0,
-          cost_amount: 0,
-          calculation_value: 0,
-          update_user: user.name || '',
-          update_time: now,
-          remark: '教育优惠政策已过期，导入时自动停用'
-        }, { transaction });
-      }
-    }
-
-    const expiredProductRows = await InventoryResourceRight.findAll({
-      attributes: ['product_id'],
-      where: {
-        resource_type: 'EDU_SUBSIDY',
-        current_status: { [Op.in]: ['AVAILABLE', 'NOT_APPLICABLE'] },
-        amount: { [Op.gt]: 0 },
-        source: 'EDUCATION_POLICY_IMPORT',
-        effective_end: { [Op.lt]: now }
-      },
-      group: ['product_id'],
-      raw: true,
-      transaction
-    });
-    for (const row of expiredProductRows) {
-      clearedRights += await clearExpiredEducationRights({ productId: row.product_id, now, user, transaction });
-    }
+  const configs = await ProductResourceCostConfig.findAll({
+    where: { resource_type: 'EDU_SUBSIDY', status: 1 },
+    transaction,
+    lock: transaction.LOCK.UPDATE
   });
+  for (const config of configs) {
+    const configJson = parseJsonObject(config.rule_config_json);
+    const importedEducationPolicy = Array.isArray(configJson.educationPolicies)
+      || String(config.remark || '').startsWith('教育优惠表格导入');
+    if (!importedEducationPolicy) continue;
+    const policies = Array.isArray(configJson.educationPolicies) ? configJson.educationPolicies : [];
+    const hasCurrentPolicy = policies.some(policy =>
+      new Date(policy.promotionStart).getTime() <= now.getTime()
+      && new Date(policy.promotionEnd).getTime() >= now.getTime()
+    ) || (!policies.length
+      && config.effective_start && config.effective_end
+      && new Date(config.effective_start).getTime() <= now.getTime()
+      && new Date(config.effective_end).getTime() >= now.getTime());
+    if (!hasCurrentPolicy) {
+      await config.update({
+        status: 0,
+        cost_amount: 0,
+        calculation_value: 0,
+        update_user: user.name || '',
+        update_time: now,
+        remark: '教育优惠政策已过期，导入时自动停用'
+      }, { transaction });
+    }
+  }
+
+  const expiredProductRows = await InventoryResourceRight.findAll({
+    attributes: ['product_id'],
+    where: {
+      resource_type: 'EDU_SUBSIDY',
+      current_status: { [Op.in]: ['AVAILABLE', 'NOT_APPLICABLE'] },
+      amount: { [Op.gt]: 0 },
+      source: 'EDUCATION_POLICY_IMPORT',
+      effective_end: { [Op.lt]: now }
+    },
+    group: ['product_id'],
+    raw: true,
+    transaction
+  });
+  for (const row of expiredProductRows) {
+    clearedRights += await clearExpiredEducationRights({ productId: row.product_id, now, user, transaction });
+  }
   return clearedRights;
 }
 
-async function importEducationPolicies(ctx) {
-  requireAnyRole(ctx, ['boss', 'admin', 'finance', 'manager']);
-  if (!ctx.file?.buffer) ctx.throw(400, '请上传教育优惠Excel文件');
-  const workbook = XLSX.read(ctx.file.buffer, { type: 'buffer', cellDates: true });
-  const extracted = extractEducationPolicies(workbook);
-  if (!extracted.policies.length) ctx.throw(400, '没有识别到包含促销时间、商品编号和学生优惠/资源回算金额的明细表');
-  const now = new Date();
-  const grouped = new Map();
-  for (const policy of extracted.policies) {
-    const rows = grouped.get(policy.productCode) || [];
-    const key = `${policy.promotionStart.toISOString().slice(0, 10)}|${policy.promotionEnd.toISOString().slice(0, 10)}`;
-    const existingIndex = rows.findIndex(item => `${item.promotionStart.toISOString().slice(0, 10)}|${item.promotionEnd.toISOString().slice(0, 10)}` === key);
-    if (existingIndex >= 0) rows[existingIndex] = policy;
-    else rows.push(policy);
-    grouped.set(policy.productCode, rows);
+function readEducationImport(file) {
+  const workbook = XLSX.read(file, { type: 'buffer', cellDates: true });
+  const { policies, errors } = extractEducationPolicies(workbook);
+  if (!policies.length && !errors.length) throw new Error('没有识别到包含促销时间、商品编号和优惠金额的明细表');
+  const groups = new Map();
+  for (const [sourceIndex, policy] of policies.entries()) {
+    if (!groups.has(policy.productCode)) groups.set(policy.productCode, []);
+    groups.get(policy.productCode).push({ ...policy, sourceIndex });
   }
-  const category = await ResourceCategory.findOne({ where: { category_code: 'EDU_SUBSIDY', status: 1 } });
-  if (!category) ctx.throw(409, '教育补贴资源类别未启用，请先在资源类别中启用教育补贴');
-  const clearedExpiredRights = await cleanupExpiredEducationPolicies({ now, user: ctx.state.user || {} });
-  const results = [];
-  for (const [productCode, rows] of grouped.entries()) {
-    try {
-      let product = await Product.findOne({ where: { product_code: productCode, is_deleted: 0 } });
-      if (!product) {
-        const pn = await ProductPn.findOne({ where: { pn_code: productCode, is_deleted: 0, status: 1 } });
-        if (pn) product = await Product.findByPk(pn.product_id);
-      }
-      if (!product || product.is_deleted) throw new Error('系统中未找到该商品编号');
-      const currentRows = rows.filter(policy =>
-        new Date(policy.promotionStart).getTime() <= now.getTime()
-        && new Date(policy.promotionEnd).getTime() >= now.getTime()
-      );
-      if (!currentRows.length) {
-        let clearedRights = 0;
-        await sequelize.transaction(async transaction => {
-          const configs = await ProductResourceCostConfig.findAll({
-            where: { product_id: product.product_id, resource_type: 'EDU_SUBSIDY' },
-            transaction,
-            lock: transaction.LOCK.UPDATE
-          });
-          for (const config of configs) {
-            const configJson = parseJsonObject(config.rule_config_json);
-            const importedEducationPolicy = Array.isArray(configJson.educationPolicies)
-              || String(config.remark || '').startsWith('教育优惠表格导入');
-            if (importedEducationPolicy && Number(config.status) !== 0) {
-              await config.update({
-                status: 0,
-                cost_amount: 0,
-                calculation_value: 0,
-                update_user: ctx.state.user.name || '',
-                update_time: now,
-                remark: '教育优惠政策已过期，导入时自动停用'
-              }, { transaction });
-            }
-          }
-          clearedRights = await clearExpiredEducationRights({ productId: product.product_id, now, user: ctx.state.user || {}, transaction });
-        });
-        results.push({
-          productCode,
-          status: 'skipped',
-          policyCount: 0,
-          affectedInventory: 0,
-          clearedExpiredRights: clearedRights,
-          message: `没有当前有效政策，已跳过导入并清理${clearedRights}条过期可用权益`
-        });
-        continue;
-      }
-      const policies = currentRows.map(policy => ({
-        promotionStart: policy.promotionStart.toISOString(),
-        promotionEnd: policy.promotionEnd.toISOString(),
-        studentDiscount: policy.studentDiscount,
-        resourceRecalculationAmount: policy.resourceRecalculationAmount,
-        sourceSheet: policy.sourceSheet,
-        sourceRow: policy.sourceRow
-      })).sort((a, b) => new Date(a.promotionStart) - new Date(b.promotionStart));
-      const selected = chooseEducationPolicy(currentRows, now);
-      let affectedSnCount = 0;
-      let clearedRights = 0;
-      await sequelize.transaction(async transaction => {
-        const configs = await ProductResourceCostConfig.findAll({
-          where: { product_id: product.product_id, resource_type: 'EDU_SUBSIDY' },
-          transaction,
-          lock: transaction.LOCK.UPDATE
-        });
-        const values = {
-          cost_amount: selected.resourceRecalculationAmount,
-          calculation_type: 'fixed_amount',
-          calculation_value: selected.resourceRecalculationAmount,
-          effective_start: selected.promotionStart,
-          effective_end: selected.promotionEnd,
-          trigger_condition: 'sale_archived',
-          affects_performance_profit: 1,
-          performance_profit_ratio: 80,
-          rule_config_json: JSON.stringify({ educationPolicies: policies }),
-          status: 1,
-          remark: `教育优惠表格导入，主表优惠 ¥${selected.studentDiscount.toFixed(2)}，资源回算 ¥${selected.resourceRecalculationAmount.toFixed(2)}`,
-          update_user: ctx.state.user.name || '',
-          update_time: new Date()
-        };
-        let policyConfigId = configs[0]?.config_id || '';
-        if (configs.length) {
-          for (const config of configs) await config.update(values, { transaction });
-        } else {
-          const createdConfig = await ProductResourceCostConfig.create({
-            config_id: generateUUID(), product_id: product.product_id, resource_type: 'EDU_SUBSIDY',
-            supplier_id: '', supplier_name: '', ...values, create_user: ctx.state.user.name || ''
-          }, { transaction });
-          policyConfigId = createdConfig.config_id;
-        }
+  return { groups, errors };
+}
 
-        clearedRights = await clearExpiredEducationRights({ productId: product.product_id, now, user: ctx.state.user || {}, transaction });
+function educationRow(row, policyStatus, snStatus, message = '') {
+  return { productCode: row.productCode, sheet: row.sourceSheet || row.sheet, row: row.sourceRow || row.row,
+    policyStatus, snStatus, message, resourceRecalculationAmount: row.resourceRecalculationAmount };
+}
 
-        const sns = await ProductSn.findAll({ where: { product_id: product.product_id, is_deleted: 0, status: { [Op.in]: ['in_stock', 'sold'] } }, transaction, lock: transaction.LOCK.UPDATE });
-        for (const sn of sns) {
-          let right = await InventoryResourceRight.findOne({ where: { sn_id: sn.sn_id, resource_type: 'EDU_SUBSIDY' }, transaction, lock: transaction.LOCK.UPDATE });
-          if (right && !['AVAILABLE', 'NOT_APPLICABLE', 'EXCEPTION'].includes(right.current_status)) continue;
-          const rightValues = {
-            rule_config_id: policyConfigId || null,
-            current_status: 'AVAILABLE', amount: selected.resourceRecalculationAmount,
-            effective_start: selected.promotionStart, effective_end: selected.promotionEnd,
-            source: 'EDUCATION_POLICY_IMPORT', supplier_id: sn.supplier_id || right?.supplier_id || null,
-            supplier_name: sn.supplier_name || right?.supplier_name || '',
-            remark: `教育优惠表格导入：${selected.sourceSheet} 第${selected.sourceRow}行`,
-            version: Number(right?.version || 0) + 1, update_time: new Date()
-          };
-          if (right && right.current_status === 'EXCEPTION') continue;
-          const unchanged = right
-            && right.current_status === 'AVAILABLE'
-            && money(right.amount) === selected.resourceRecalculationAmount
-            && String(right.effective_start || '') === String(selected.promotionStart || '')
-            && String(right.effective_end || '') === String(selected.promotionEnd || '')
-            && right.source === 'EDUCATION_POLICY_IMPORT';
-          if (unchanged) continue;
-          const beforeStatus = right?.current_status || 'NOT_APPLICABLE';
-          if (right) await right.update(rightValues, { transaction });
-          else {
-            right = await InventoryResourceRight.create({
-              right_id: generateUUID(), sn_id: sn.sn_id, sn_code: sn.sn_code,
-              product_id: product.product_id, resource_type: 'EDU_SUBSIDY', initial_status: 'AVAILABLE',
-              ...rightValues
-            }, { transaction });
-          }
-          await ResourceRightChangeOrder.create({
-            change_id: generateUUID(), change_order_no: businessNo(), sn_id: sn.sn_id, sn_code: sn.sn_code,
-            product_id: product.product_id, resource_type: 'EDU_SUBSIDY',
-            before_status: beforeStatus,
-            after_status: 'AVAILABLE', change_amount: selected.resourceRecalculationAmount,
-            change_reason: 'BATCH_ADJUST', approval_status: 'approved',
-            applicant_staff_id: ctx.state.user.staffId || null, applicant_name: ctx.state.user.name || '',
-            reviewer_staff_id: ctx.state.user.staffId || null, reviewer_name: ctx.state.user.name || '', review_time: new Date(),
-            remark: `教育优惠政策导入：${selected.sourceSheet} 第${selected.sourceRow}行`
-          }, { transaction });
-          affectedSnCount += 1;
-        }
-      });
-      results.push({ productCode, status: 'success', policyCount: policies.length, affectedInventory: affectedSnCount, clearedExpiredRights: clearedRights });
-    } catch (error) {
-      results.push({ productCode, status: 'failed', message: error.message });
-    }
+async function resolveEducationImportGroups(codes, transaction) {
+  const matched = new Map();
+  for (let start = 0; start < codes.length; start += 500) {
+    const batch = codes.slice(start, start + 500);
+    const products = await Product.findAll({
+      where: { product_code: { [Op.in]: batch }, is_deleted: 0 },
+      attributes: ['product_id', 'product_code'], raw: true, transaction
+    });
+    for (const product of products) matched.set(product.product_code.toUpperCase(), product.product_id);
+    const missing = batch.filter(code => !matched.has(code));
+    if (!missing.length) continue;
+    const aliases = await ProductPn.findAll({
+      where: { pn_code: { [Op.in]: missing }, is_deleted: 0, status: 1 },
+      attributes: ['product_id', 'pn_code'], raw: true, transaction
+    });
+    for (const alias of aliases) matched.set(alias.pn_code.toUpperCase(), alias.product_id);
   }
-  const success = results.filter(item => item.status === 'success').length;
-  const skipped = results.filter(item => item.status === 'skipped').length;
-  ctx.body = {
-    message: `教育优惠导入完成：成功${success}个商品，过期/未生效跳过${skipped}个商品，失败${results.length - success - skipped}个商品`,
-    affectedProducts: success,
-    clearedExpiredRights,
-    results: results.concat(extracted.errors.map(error => ({ ...error, status: 'failed' })))
+  const groups = new Map();
+  for (const code of codes) {
+    const productId = matched.get(code);
+    const key = productId ? 'product:' + productId : 'code:' + code;
+    if (!groups.has(key)) groups.set(key, { key, productId, codes: [] });
+    groups.get(key).codes.push(code);
+  }
+  return [...groups.values()];
+}
+
+async function applyEducationPolicyRows(rows, user, submittedAt, now, transaction, resolvedProductId = null) {
+  const current = rows.filter(row => row.promotionStart <= submittedAt && row.promotionEnd >= now);
+  const output = rows.filter(row => !current.includes(row)).map(row =>
+    educationRow(row, 'skipped', 'not_run', row.promotionStart > submittedAt ? '提交当日尚未生效' : '处理时已过期'));
+  if (!current.length) return output;
+
+  const productCode = rows[0].productCode;
+  const lock = transaction.LOCK.UPDATE;
+  let product = resolvedProductId
+    ? await Product.findByPk(resolvedProductId, { transaction, lock })
+    : await Product.findOne({ where: { product_code: productCode, is_deleted: 0 }, transaction, lock });
+  if (!product && !resolvedProductId) {
+    const pn = await ProductPn.findOne({ where: { pn_code: productCode, is_deleted: 0, status: 1 }, transaction });
+    if (pn) product = await Product.findByPk(pn.product_id, { transaction, lock });
+  }
+  if (!product || product.is_deleted) {
+    return output.concat(current.map(row => educationRow(row, 'failed', 'not_run', '系统中未找到有效商品编号或 PN')));
+  }
+  const policiesByPeriod = new Map();
+  for (const row of current) policiesByPeriod.set(row.promotionStart.toISOString() + '|' + row.promotionEnd.toISOString(), row);
+  const savedRows = [...policiesByPeriod.values()].sort((a, b) => a.promotionStart - b.promotionStart);
+  const selected = chooseEducationPolicy(savedRows, now);
+  const configs = await ProductResourceCostConfig.findAll({
+    where: { product_id: product.product_id, resource_type: 'EDU_SUBSIDY' }, transaction, lock
+  });
+  if (configs.some(config => new Date(parseJsonObject(config.rule_config_json).educationImportSubmittedAt || 0) > submittedAt)) {
+    return output.concat(current.map(row => educationRow(row, 'skipped', 'not_run', '已有更新批次保存了此商品政策')));
+  }
+  const policies = savedRows.map(({ productCode, productName, sourceIndex, ...row }) => row);
+  const values = {
+    cost_amount: selected.resourceRecalculationAmount,
+    calculation_type: 'fixed_amount',
+    calculation_value: selected.resourceRecalculationAmount,
+    effective_start: selected.promotionStart,
+    effective_end: selected.promotionEnd,
+    trigger_condition: 'sale_archived',
+    affects_performance_profit: 1,
+    performance_profit_ratio: 80,
+    rule_config_json: JSON.stringify({ educationPolicies: policies, educationImportSubmittedAt: submittedAt.toISOString() }),
+    status: 1,
+    remark: '教育优惠表格导入，主表优惠 ¥' + selected.studentDiscount.toFixed(2) + '，资源回算 ¥' + selected.resourceRecalculationAmount.toFixed(2),
+    update_user: user.name || '',
+    update_time: now
   };
+  let configId = configs[0]?.config_id;
+  if (configs.length) {
+    for (const config of configs) await config.update(values, { transaction });
+  } else {
+    const created = await ProductResourceCostConfig.create({
+      config_id: generateUUID(), product_id: product.product_id, resource_type: 'EDU_SUBSIDY',
+      supplier_id: '', supplier_name: '', ...values, create_user: user.name || ''
+    }, { transaction });
+    configId = created.config_id;
+  }
+  let counts;
+  try {
+    counts = await syncEducationPolicyRights(product, configId, selected, user, now, transaction);
+  } catch (error) {
+    error.educationStage = 'sn';
+    throw error;
+  }
+  for (const row of current) {
+    if (row === selected) output.push({ ...educationRow(row, 'saved', 'checked'), ...counts });
+    else if (savedRows.includes(row)) output.push(educationRow(row, 'saved', 'other_policy', '库存权益按本商品当前优先政策处理'));
+    else output.push(educationRow(row, 'skipped', 'not_run', '同商品同有效期重复，采用表中最后一行'));
+  }
+  return output;
+}
+
+async function syncEducationPolicyRights(product, configId, selected, user, now, transaction) {
+  const lock = transaction.LOCK.UPDATE;
+  const sns = await ProductSn.findAll({
+    where: { product_id: product.product_id, is_deleted: 0, status: { [Op.in]: ['in_stock', 'sold'] } }, transaction, lock
+  });
+  const rights = sns.length ? await InventoryResourceRight.findAll({
+    where: { sn_id: { [Op.in]: sns.map(sn => sn.sn_id) }, resource_type: 'EDU_SUBSIDY' }, transaction, lock
+  }) : [];
+  const bySn = new Map(rights.map(right => [right.sn_id, right]));
+  const counts = { inStock: 0, sold: 0, updatedInStock: 0, updatedSold: 0, unchanged: 0, protected: 0 };
+  const changes = [];
+  const remark = '教育优惠政策导入：' + selected.sourceSheet + ' 第' + selected.sourceRow + '行';
+  const second = value => Math.floor(new Date(value).getTime() / 1000);
+  for (const sn of sns) {
+    const inStock = sn.status === 'in_stock';
+    counts[inStock ? 'inStock' : 'sold']++;
+    const right = bySn.get(sn.sn_id);
+    if (right && !['AVAILABLE', 'NOT_APPLICABLE'].includes(right.current_status)) {
+      counts.protected++;
+      continue;
+    }
+    const unchanged = right && right.current_status === 'AVAILABLE'
+      && money(right.amount) === selected.resourceRecalculationAmount
+      && second(right.effective_start) === second(selected.promotionStart)
+      && second(right.effective_end) === second(selected.promotionEnd)
+      && right.source === 'EDUCATION_POLICY_IMPORT' && right.rule_config_id === configId;
+    if (unchanged) {
+      counts.unchanged++;
+      continue;
+    }
+    const beforeStatus = right?.current_status || 'NOT_APPLICABLE';
+    const rightValues = {
+      rule_config_id: configId, current_status: 'AVAILABLE', amount: selected.resourceRecalculationAmount,
+      effective_start: selected.promotionStart, effective_end: selected.promotionEnd,
+      source: 'EDUCATION_POLICY_IMPORT', supplier_id: sn.supplier_id || right?.supplier_id || null,
+      supplier_name: sn.supplier_name || right?.supplier_name || '', remark,
+      version: Number(right?.version || 0) + 1, update_time: now
+    };
+    if (right) await right.update(rightValues, { transaction });
+    else await InventoryResourceRight.create({
+      right_id: generateUUID(), sn_id: sn.sn_id, sn_code: sn.sn_code, product_id: product.product_id,
+      resource_type: 'EDU_SUBSIDY', initial_status: 'AVAILABLE', ...rightValues
+    }, { transaction });
+    changes.push({
+      change_id: generateUUID(), change_order_no: businessNo(), sn_id: sn.sn_id, sn_code: sn.sn_code,
+      product_id: product.product_id, resource_type: 'EDU_SUBSIDY', before_status: beforeStatus,
+      after_status: 'AVAILABLE', change_amount: selected.resourceRecalculationAmount, change_reason: 'BATCH_ADJUST',
+      approval_status: 'approved', applicant_staff_id: user.staffId, applicant_name: user.name,
+      reviewer_staff_id: user.staffId, reviewer_name: user.name, review_time: now, remark
+    });
+    counts[inStock ? 'updatedInStock' : 'updatedSold']++;
+  }
+  if (changes.length) await ResourceRightChangeOrder.bulkCreate(changes, { transaction });
+  return counts;
 }
 
 function policyForSaleDate(rule, saleDate) {
@@ -1180,13 +1180,31 @@ async function listCostConfigs(ctx) {
 }
 
 async function listEducationPolicies(ctx) {
-  await listCostConfigs(ctx);
+  requireAnyRole(ctx, ['boss', 'admin', 'finance', 'manager']);
   const keyword = String(ctx.query.pn || '').trim().toLowerCase();
-  ctx.body = ctx.body.flatMap(config => {
-    if (config.resource_type !== 'EDU_SUBSIDY' || Number(config.status) === 0) return [];
-    const pn = config.Product?.product_code || config.product_id;
+  const configs = await ProductResourceCostConfig.findAll({
+    where: { resource_type: 'EDU_SUBSIDY', status: { [Op.ne]: 0 },
+      ...(ctx.query.productId ? { product_id: ctx.query.productId } : {}) },
+    include: [{ model: Product, attributes: ['name', 'product_code'], where: { is_deleted: 0 }, required: true }],
+    order: [['update_time', 'DESC']]
+  });
+  const pnsByProduct = new Map();
+  if (configs.length) {
+    const aliases = await ProductPn.findAll({
+      where: { product_id: { [Op.in]: [...new Set(configs.map(config => config.product_id))] }, status: 1, is_deleted: 0 },
+      attributes: ['product_id', 'pn_code'], raw: true, order: [['is_primary', 'DESC'], ['pn_code', 'ASC']]
+    });
+    for (const alias of aliases) {
+      if (!pnsByProduct.has(alias.product_id)) pnsByProduct.set(alias.product_id, []);
+      pnsByProduct.get(alias.product_id).push(alias.pn_code);
+    }
+  }
+  ctx.body = configs.flatMap(config => {
+    const productCode = config.Product.product_code;
+    const pnCodes = pnsByProduct.get(config.product_id) || [];
+    const pn = pnCodes.join(' / ');
     const productName = config.Product?.name || '-';
-    if (keyword && ![pn, productName].some(value => String(value || '').toLowerCase().includes(keyword))) return [];
+    if (keyword && ![productCode, productName, ...pnCodes].some(value => String(value || '').toLowerCase().includes(keyword))) return [];
     const policies = parseJsonObject(config.rule_config_json).educationPolicies;
     const entries = Array.isArray(policies) && policies.length ? policies : [{
       studentDiscount: (String(config.remark || '').match(/主表优惠\s*¥?([\d.]+)/) || [])[1] || 0,
@@ -1194,7 +1212,7 @@ async function listEducationPolicies(ctx) {
       promotionStart: config.effective_start,
       promotionEnd: config.effective_end
     }];
-    return entries.map(entry => ({ pn, productName, update_time: config.update_time,
+    return entries.map(entry => ({ productCode, pn, productName, update_time: config.update_time,
       studentDiscount: Number(entry.studentDiscount), resourceRecalculationAmount: Number(entry.resourceRecalculationAmount),
       promotionStart: entry.promotionStart, promotionEnd: entry.promotionEnd, sourceSheet: entry.sourceSheet || '-' }));
   });
@@ -3295,7 +3313,7 @@ async function releaseSaleRights(order, items, transaction) {
 module.exports = {
   listEducationPolicies,
   LEGACY_RESOURCE_TYPES, buildSalesResourceSummary, summariesForSns,
-  listRights, exportRights, snRights, saveSnRights, batchAdjustRights, importBatchRights, importEducationPolicies, supplementEducationResource, batchRefreshRights, reverseSaleUseResource, submitClaim, reviewClaim, listChanges, listCostConfigs, listCostAdjustments, saveCostConfig,
+  listRights, exportRights, snRights, saveSnRights, batchAdjustRights, importBatchRights, readEducationImport, resolveEducationImportGroups, applyEducationPolicyRows, educationRow, cleanupExpiredEducationPolicies, supplementEducationResource, batchRefreshRights, reverseSaleUseResource, submitClaim, reviewClaim, listChanges, listCostConfigs, listCostAdjustments, saveCostConfig,
   listResourceCategories, saveResourceCategory, deleteResourceCategory,
   listGoodsTypes, saveGoodsType, deleteGoodsType,
   listNbPolicies, importNbPolicy,

@@ -78,7 +78,11 @@ router.get('/resource-rights/cost-adjustments', resourceRights.listCostAdjustmen
 router.post('/resource-rights/cost-configs', resourceRights.saveCostConfig);
 router.post('/resource-rights/batch-adjust', resourceRights.batchAdjustRights);
 router.post('/resource-rights/batch-import', upload.single('file'), resourceRights.importBatchRights);
-router.post('/resource-rights/education-policy/import', upload.single('file'), resourceRights.importEducationPolicies);
+const educationImportTasks = require('./educationImportTasks');
+router.post('/resource-rights/education-policy/import', upload.single('file'), educationImportTasks.create);
+router.get('/resource-rights/education-policy/import/tasks', educationImportTasks.list);
+router.get('/resource-rights/education-policy/import/tasks/:taskId', educationImportTasks.get);
+router.post('/resource-rights/education-policy/import/tasks/:taskId/resume', educationImportTasks.resume);
 router.get('/sales-cash-rebates/policies', resourceRights.listSalesCashRebatePolicies);
 router.get('/sales-cash-rebates/policies/template', resourceRights.downloadSalesCashRebateTemplate);
 router.post('/sales-cash-rebates/policies/import', upload.single('file'), resourceRights.importSalesCashRebatePolicies);

@@ -2384,13 +2384,13 @@ async function createProductImportTask(ctx, importType) {
 }
 
 async function getProductImportTask(ctx) {
-  const task = await ProductImportTask.findByPk(ctx.params.taskId);
+  const task = await ProductImportTask.findOne({ where: { task_id: ctx.params.taskId, import_type: { [Op.in]: ['product', 'price'] } } });
   if (!task) ctx.throw(404, '导入任务不存在');
   ctx.body = { code: 0, data: importTaskData(task) };
 }
 
 async function downloadProductImportErrors(ctx) {
-  const task = await ProductImportTask.findByPk(ctx.params.taskId);
+  const task = await ProductImportTask.findOne({ where: { task_id: ctx.params.taskId, import_type: { [Op.in]: ['product', 'price'] } } });
   if (!task) ctx.throw(404, '导入任务不存在');
 
   const rows = importTaskErrorRows(task);
@@ -2748,7 +2748,7 @@ async function importPrices(ctx) {
 
 async function processProductImportTask(taskId) {
   const task = await ProductImportTask.findByPk(taskId);
-  if (!task || IMPORT_TASK_TERMINAL_STATUSES.has(task.status)) return;
+  if (!task || !['product', 'price'].includes(task.import_type) || IMPORT_TASK_TERMINAL_STATUSES.has(task.status)) return;
 
   await task.update({ status: 'processing', start_time: task.start_time || new Date(), error_message: null });
   try {
@@ -2799,7 +2799,7 @@ function scheduleProductImportTask(taskId) {
 
 async function recoverProductImportTasks() {
   const tasks = await ProductImportTask.findAll({
-    where: { status: { [Op.in]: ['queued', 'processing'] } },
+    where: { import_type: { [Op.in]: ['product', 'price'] }, status: { [Op.in]: ['queued', 'processing'] } },
     attributes: ['task_id'],
     order: [['create_time', 'ASC']]
   });

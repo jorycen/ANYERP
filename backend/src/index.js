@@ -169,6 +169,7 @@ function initializeDatabaseInBackground(retryDelayMs = Number(process.env.DB_STA
       // Historical repairs remain explicit operator actions; never rewrite
       // business documents, balances, permissions or existing configurations.
       await runSchemaMigrations();
+      await require('./models').ProductImportTask.sync();
       await require('./utils/couponMigration').ensureCouponColumns(require('./models').sequelize);
       await require('./utils/focusCategoryMigration').ensureFocusCategoryColumn(require('./models').sequelize);
       // Add missing approval definitions only; never rewrite existing flows or documents.
@@ -188,6 +189,11 @@ function initializeDatabaseInBackground(retryDelayMs = Number(process.env.DB_STA
         await recoverProductImportTasks();
       } catch (error) {
         console.error('[Startup] product import recovery failed:', error.message);
+      }
+      try {
+        await require('./modules/inventory/educationImportTasks').recover();
+      } catch (error) {
+        console.error('[Startup] education policy import recovery failed:', error.message);
       }
       console.log('[Startup] database initialization completed');
     } catch (error) {

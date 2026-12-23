@@ -52,7 +52,8 @@
           <ResourcePolicyExport section="resource-rights/education-policy" :params="educationPolicyQuery" file-name="教育优惠政策" />
         </div>
         <el-table :data="educationPolicies" border stripe v-loading="educationPolicyLoading">
-          <el-table-column prop="pn" label="商品编号/PN" min-width="150" />
+          <el-table-column prop="productCode" label="商品编号" min-width="120" />
+          <el-table-column prop="pn" label="PN" min-width="150" show-overflow-tooltip />
           <el-table-column prop="productName" label="商品名称" min-width="180" />
           <el-table-column label="学生优惠" width="125" align="right"><template #default="{row}">¥{{ money(row.studentDiscount) }}</template></el-table-column>
           <el-table-column label="资源回算金额" width="140" align="right"><template #default="{row}">¥{{ money(row.resourceRecalculationAmount) }}</template></el-table-column>
@@ -301,22 +302,51 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="educationImportDialog" title="上传教育优惠表" width="760px" destroy-on-close>
-      <el-alert title="选择教育优惠Excel文件后开始导入；完成后可在此查看成功商品、更新库存SN数及失败原因。" type="info" :closable="false" style="margin-bottom:14px" />
+    <el-dialog v-model="educationImportDialog" title="教育优惠导入任务" width="min(1120px, 96vw)" destroy-on-close @closed="stopEducationPolling">
+      <el-alert title="提交后可关闭窗口，重新打开可查看最近任务或续跑未完成记录。同日重复提交同一文件会返回原任务。" type="info" :closable="false" style="margin-bottom:14px" />
       <input ref="educationFileInput" type="file" accept=".xlsx,.xls" style="display:none" @change="onEducationFileChange" />
       <el-button :disabled="educationImporting" @click="educationFileInput?.click()">选择Excel文件</el-button>
-      <span v-if="educationFile || educationSubmittedFileName" class="file-name">{{ educationFile?.name || educationSubmittedFileName }}</span>
-      <el-button v-if="educationImportResult" link type="primary" @click="clearEducationImportResult">清除上次结果</el-button>
-      <el-alert v-if="educationImporting" title="正在导入，请等待结果。" type="info" :closable="false" />
+      <span v-if="educationFile" class="file-name">{{ educationFile.name }}</span>
+      <div class="filter-bar" style="margin-top:14px">
+        <el-select v-model="selectedEducationTaskId" placeholder="选择最近的导入任务" style="width:min(460px, 100%)" @change="selectEducationTask">
+          <el-option v-for="task in educationTasks" :key="task.taskId" :value="task.taskId" :label="`${task.fileName} · ${new Date(task.createTime).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })} · ${educationTaskLabels[task.status] || task.status}`" />
+        </el-select>
+        <el-button @click="refreshEducationTasks()">刷新任务</el-button>
+        <el-button v-if="educationImportResult?.canResume" type="primary" :loading="educationImporting" @click="resumeEducationTask">续跑未完成或失败项</el-button>
+      </div>
+      <el-alert v-if="educationTaskNotice" :title="educationTaskNotice" type="warning" :closable="false" />
       <div v-if="educationImportResult" class="import-result">
-        <el-result :icon="educationImportResult.pendingConfirmation || educationImportResult.failed ? 'warning' : 'success'" :title="educationImportResult.message" :sub-title="educationImportResult.pendingConfirmation ? undefined : `成功 ${educationImportResult.success} 个商品，过期/未生效跳过 ${educationImportResult.skipped} 个，失败 ${educationImportResult.failed} 条，清理过期权益 ${educationImportResult.clearedRights} 条，更新在库SN ${educationImportResult.affectedSn} 台`" />
-        <el-table v-if="educationImportResult.rows.length" :data="educationImportResult.rows" border max-height="300">
-          <el-table-column prop="productCode" label="商品编号" min-width="150" />
+        <p>
+          <el-tag>{{ educationTaskLabels[educationImportResult.status] || educationImportResult.status }}</el-tag>
+          {{ educationImportResult.fileName }}
+          · 已处理 {{ educationImportResult.processedRows }} / {{ educationImportResult.totalRows }} 行
+          · 政策保存 {{ educationImportResult.savedRows }} 行
+          · 失败 {{ educationImportResult.failedRows }} 行
+        </p>
+        <p>任务号 {{ educationImportResult.taskNo }} · 在库更新 {{ educationImportResult.updatedInStock }} 台 · 已售权益更新 {{ educationImportResult.updatedSold }} 台 · 清理过期金额 {{ educationImportResult.clearedExpiredRights }} 条</p>
+        <el-alert v-if="educationImportResult.errorMessage" :title="educationImportResult.errorMessage" type="warning" :closable="false" />
+        <el-table v-if="educationImportResult.rows?.length" :data="educationImportResult.rows" border max-height="360">
+          <el-table-column prop="productCode" label="商品编号/PN" min-width="145" />
           <el-table-column prop="sheet" label="工作表" min-width="120" />
           <el-table-column prop="row" label="行号" width="80" />
-          <el-table-column label="结果" width="90"><template #default="{row}"><el-tag :type="row.status==='success'?'success':row.status==='skipped'?'info':'danger'">{{ row.status==='success'?'成功':row.status==='skipped'?'已跳过':'失败' }}</el-tag></template></el-table-column>
-          <el-table-column label="更新SN" width="100"><template #default="{row}">{{ row.affectedInventory ?? '-' }}</template></el-table-column>
-          <el-table-column prop="message" label="说明/失败原因" min-width="220" />
+          <el-table-column label="政策保存" width="125">
+            <template #default="{row}">
+              {{ educationPolicyLabels[row.policyStatus] }}
+              <span v-if="row.policyStatus === 'saved'"> · ¥{{ money(row.resourceRecalculationAmount) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="库存 SN 结果" min-width="250">
+            <template #default="{row}">
+              <span v-if="row.snStatus === 'checked'">
+                {{ row.inStock === 0 ? '无在库 SN' : `在库 ${row.inStock} / 已更新 ${row.updatedInStock}` }}
+                · 已售更新 {{ row.updatedSold }} · 已同值 {{ row.unchanged }} · 受保护 {{ row.protected }}
+              </span>
+              <span v-else-if="row.snStatus === 'other_policy'">由该商品优先政策行处理</span>
+              <span v-else-if="row.snStatus === 'failed'">更新失败，已回滚</span>
+              <span v-else>未执行</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="message" label="说明/失败原因" min-width="190" />
         </el-table>
       </div>
       <template #footer>
@@ -368,7 +398,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import api from '../api'
@@ -427,7 +457,8 @@ const educationSupplementForm = reactive({ snId:'', snCode:'', orderNo:'', attac
 const payloadList = res => res.data?.list || res.data || []
 const payloadTotal = res => res.data?.pagination?.total || res.data?.total || 0
 const money = value => Number(value || 0).toFixed(2)
-const dateText = value => value ? String(value).slice(0, 10) : '—'
+const policyDateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' })
+const dateText = value => value && Number.isFinite(new Date(value).getTime()) ? policyDateFormat.format(new Date(value)) : '—'
 const nbPolicyDateFormatter = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' })
 function nbPolicyDateText(value) {
   if (!value) return '—'
@@ -684,49 +715,118 @@ async function submitBatchImport(){
   finally{batchImporting.value=false}
 }
 
-const educationSubmittedFileName = ref('')
-function clearEducationImportResult(){
-  educationImportResult.value=null
-  educationSubmittedFileName.value=''
+const educationTasks = ref([])
+const selectedEducationTaskId = ref('')
+const educationTaskNotice = ref('')
+const educationTaskLabels = { queued: '排队中', processing: '处理中', completed: '已完成', partial_failed: '部分失败', failed: '失败' }
+const educationPolicyLabels = { saved: '已保存', skipped: '已跳过', failed: '失败' }
+let educationPollTimer
+let educationRequestVersion = 0
+
+function stopEducationPolling() {
+  clearTimeout(educationPollTimer)
+  educationRequestVersion++
 }
-function openEducationImport(){ educationImportDialog.value=true }
-function onEducationFileChange(event){
-  const file=event.target.files?.[0]
-  event.target.value=''
-  if(!file)return
-  educationFile.value=file
-  educationImportResult.value=null
+
+onBeforeUnmount(stopEducationPolling)
+
+function setEducationTask(task) {
+  selectedEducationTaskId.value = task.taskId
+  educationImportResult.value = task
+  const index = educationTasks.value.findIndex(item => item.taskId === task.taskId)
+  if (index < 0) educationTasks.value.unshift(task)
+  else educationTasks.value[index] = task
 }
-async function submitEducationImport(){
-  const file = educationFile.value
-  if(!file)return ElMessage.warning('请选择教育优惠表')
-  educationImporting.value=true
-  try{
-    const res=await api.importEducationSubsidyPolicies(file)
-    const data=res.data || res
-    const rows=data.results||[]
-    const success=rows.filter(item=>item.status==='success').length
-    const failed=rows.filter(item=>item.status==='failed').length
-    const skipped=rows.filter(item=>item.status==='skipped').length
-    educationImportResult.value={message:data.message||'教育优惠表导入完成',success,failed,skipped,clearedRights:Number(data.clearedExpiredRights||0)+rows.reduce((sum,item)=>sum+Number(item.clearedExpiredRights||0),0),affectedSn:rows.reduce((sum,item)=>sum+Number(item.affectedInventory||0),0),rows}
-    if(failed) ElMessage.warning(data.message||'教育优惠表部分导入失败')
-    else ElMessage.success(data.message||'教育优惠表导入完成')
-    await loadRights()
-    await loadEducationPolicies()
-  }catch(e){
-    const message=e.response?.data?.message||e.message||'教育优惠表导入失败'
-    const responseMissing=[502,503,504].includes(e.response?.status) || (!e.response && (/网络连接失败|请求超时|Network Error|timeout/i.test(String(message)) || ['ERR_NETWORK','ECONNABORTED','ETIMEDOUT'].includes(e.code)))
-    if(responseMissing){
-      await Promise.all([loadRights(),loadEducationPolicies()])
-      const uncertainMessage='上传请求未收到最终响应，系统已刷新数据；请以政策列表和库存权益结果核对，避免重复上传。'
-      educationImportResult.value={message:uncertainMessage,pendingConfirmation:true,rows:[]}
-      ElMessage.warning(uncertainMessage)
-    }else{
-      educationImportResult.value={message,success:0,failed:1,skipped:0,clearedRights:0,affectedSn:0,rows:[{status:'failed',message}]}
-      ElMessage.error(message)
-    }
+
+function scheduleEducationPoll(task) {
+  if (educationImportDialog.value && ['queued', 'processing'].includes(task.status)) {
+    educationPollTimer = setTimeout(() => selectEducationTask(task.taskId), 2000)
   }
-  finally{educationImporting.value=false}
+}
+
+async function selectEducationTask(id) {
+  stopEducationPolling()
+  if (!id) return
+  const version = educationRequestVersion
+  if (educationImportResult.value?.taskId !== id) educationImportResult.value = null
+  try {
+    const result = await api.getEducationImportTask(id)
+    if (version !== educationRequestVersion || !educationImportDialog.value) return
+    const wasActive = ['queued', 'processing'].includes(educationImportResult.value?.status)
+    const task = result.data
+    setEducationTask(task)
+    educationTaskNotice.value = ''
+    if (wasActive && !['queued', 'processing'].includes(task.status)) {
+      await Promise.all([loadRights(), loadEducationPolicies()])
+    }
+    scheduleEducationPoll(task)
+  } catch (error) {
+    if (version !== educationRequestVersion || !educationImportDialog.value) return
+    educationTaskNotice.value = error.response?.data?.message || '暂时无法读取任务，请刷新任务查看原批次。'
+  }
+}
+
+async function refreshEducationTasks(autoSelect = true) {
+  try {
+    const result = await api.listEducationImportTasks()
+    if (!educationImportDialog.value) return
+    educationTasks.value = result.data || []
+    const id = selectedEducationTaskId.value || (autoSelect ? educationTasks.value[0]?.taskId : '')
+    if (id) await selectEducationTask(id)
+  } catch (error) {
+    educationTaskNotice.value = error.response?.data?.message || '任务列表加载失败，请刷新重试。'
+  }
+}
+
+function openEducationImport() {
+  educationTaskNotice.value = ''
+  educationImportDialog.value = true
+  refreshEducationTasks()
+}
+
+function onEducationFileChange(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (file) educationFile.value = file
+}
+
+async function submitEducationImport() {
+  const file = educationFile.value
+  if (!file || educationImporting.value) return
+  stopEducationPolling()
+  educationTaskNotice.value = ''
+  educationImporting.value = true
+  try {
+    const result = await api.importEducationSubsidyPolicies(file)
+    educationFile.value = null
+    setEducationTask(result.data)
+    scheduleEducationPoll(result.data)
+  } catch (error) {
+    const status = error.response?.status
+    if (!status || [502, 503, 504].includes(status)) {
+      educationTaskNotice.value = '尚未收到受理回执，请先刷新任务；同日再次选择同一文件会复用原任务。'
+      selectedEducationTaskId.value = ''
+      educationImportResult.value = null
+      await refreshEducationTasks(false)
+    } else {
+      educationTaskNotice.value = error.response?.data?.message || '导入文件未受理'
+    }
+  } finally { educationImporting.value = false }
+}
+
+async function resumeEducationTask() {
+  if (educationImporting.value || !educationImportResult.value?.canResume) return
+  stopEducationPolling()
+  educationTaskNotice.value = ''
+  educationImporting.value = true
+  try {
+    const result = await api.resumeEducationImportTask(educationImportResult.value.taskId)
+    setEducationTask(result.data)
+    scheduleEducationPoll(result.data)
+  } catch (error) {
+    educationTaskNotice.value = error.response?.data?.message || '续跑请求结果待确认，请刷新原任务。'
+    await refreshEducationTasks()
+  } finally { educationImporting.value = false }
 }
 
 async function loadNbPolicies(){
