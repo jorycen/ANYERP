@@ -23,6 +23,7 @@ const {
 const { assertPeriodOpen } = require('./expenseAccountingController');
 const { accessibleDistributorIds, canAccessDistributor, distributorWhere } = require('../../utils/distributorScope');
 const { recordBusinessAction } = require('../../utils/businessActionLog');
+const { dailyDetailScope, isDailyDetailSettled } = require('./dailySettlementStatus');
 
 function buildDailyPaymentMethodWhere(paymentMethod) {
   const method = String(paymentMethod || '').trim();
@@ -63,10 +64,6 @@ async function getAccountBalance(accountId, transaction = null) {
  * 直接查询 DailyStatementDetail 平铺展示
  */
 const pendingDailySettlement = { settled: 0, settled_at: { [Op.is]: null } };
-
-function isDailyDetailSettled(detail) {
-  return Boolean(detail.settled_at) || Number(detail.settled || 0) !== 0;
-}
 
 async function getStatementDetails(ctx, businessWhere, daily = false) {
   const { storeId, startDate, endDate, settled, paymentMethod, settlementAccountId, customerName, businessType, unionpayOrderNo, page = 1, pageSize = 20 } = ctx.query;
@@ -253,13 +250,7 @@ async function getStatementDetails(ctx, businessWhere, daily = false) {
 }
 
 async function getDailyDetails(ctx) {
-  return getStatementDetails(ctx, [
-    { business_type: { [Op.ne]: 'national_subsidy_receivable' } },
-    {
-      business_type: { [Op.is]: null },
-      payment_method: { [Op.notLike]: '国补%-政策补贴应收' }
-    }
-  ], true);
+  return getStatementDetails(ctx, dailyDetailScope, true);
 }
 
 async function getNationalSubsidyReceivables(ctx) {

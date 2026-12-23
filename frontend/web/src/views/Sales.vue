@@ -70,6 +70,7 @@
               <th class="money-column">实付金额</th>
               <th class="remark-column">备注</th>
               <th>状态</th>
+              <th v-if="!queryOnly">下账状态</th>
               <th class="operation-column">操作</th>
             </tr>
           </thead>
@@ -86,6 +87,12 @@
               <td class="money-column">¥{{ row.actual_payment || 0 }}</td>
               <td class="remark-column" :title="row.remark || ''">{{ row.remark || '-' }}</td>
               <td><el-tag :type="getStatusType(row.order_status)">{{ getStatusText(row.order_status) }}</el-tag></td>
+              <td v-if="!queryOnly">
+                <el-tag v-if="dailySettlementLabels[row.daily_settlement_status]" :type="dailySettlementLabels[row.daily_settlement_status].type">
+                  {{ dailySettlementLabels[row.daily_settlement_status].text }}
+                </el-tag>
+                <span v-else>{{ row.record_type ? '-' : '不可用' }}</span>
+              </td>
               <td class="operation-column">
               <el-button link type="primary" @click="handleEditDraft(row)" v-if="!queryOnly && !row.record_type && row.order_status === 'draft'">编辑</el-button>
               <el-button link type="success" @click="handleSubmitDraft(row)" v-if="!queryOnly && !row.record_type && row.order_status === 'draft'">提交</el-button>
@@ -735,6 +742,11 @@ import { getStoreId, isStoreUser, isDistributorAccount, hasRole, isSalesQueryOnl
 
 const route = useRoute()
 const queryOnly = isSalesQueryOnly()
+const dailySettlementLabels = {
+  settled: { text: '已下账', type: 'success' },
+  partial: { text: '部分下账', type: 'warning' },
+  unsettled: { text: '未下账', type: 'info' }
+}
 const querySummary = ref({ orderCount: 0, totalAmount: 0, actualPayment: 0 })
 const traceReadonly = computed(() => !queryOnly && Boolean(route.query.orderId) && String(route.query.trace || '') === '1')
 const stores = ref([])
@@ -1043,6 +1055,7 @@ const getSalesQueryParams = (includePagination = true) => {
   if (includePagination) {
     params.page = queryParams.page
     params.pageSize = queryParams.pageSize
+    if (!queryOnly) params.includeDailySettlement = '1'
   }
   return params
 }

@@ -69,6 +69,7 @@ const {
   activateOrderCareCredit, releaseOrderCareCredit, reverseForSalesReturn
 } = require('./staffCareCredit');
 const { loadProfitAdjustments, presentProfit } = require('./profitPresentation');
+const { loadOrderDailySettlement } = require('./orderDailySettlement');
 const { careCostDetails } = require('./staffCareCredit');
 
 async function isRentalDemoSn(sn, transaction = null) {
@@ -467,7 +468,7 @@ async function list(ctx) {
   const {
     storeId, startDate, endDate, customerPhone, customerName, orderNo,
     status, createUser, submitUser, productName, productCode, pnCode, snCode,
-    invoiceInfo, subsidyPerson, scope, onlyReportedToMall, page = 1, pageSize = 20
+    invoiceInfo, subsidyPerson, scope, onlyReportedToMall, includeDailySettlement, page = 1, pageSize = 20
   } = ctx.query;
   const user = ctx.state.user;
 
@@ -681,9 +682,17 @@ async function list(ctx) {
   const profitAdjustments = await loadProfitAdjustments(pageRows
     .filter(row => row.record_type !== 'sales_return')
     .map(row => row.order_id));
+  const dailySettlement = includeDailySettlement === '1' && !isMallReportViewer(getUserRoles(user))
+    ? await loadOrderDailySettlement(pageRows.filter(row => !row.record_type).map(row => row.order_id))
+    : new Map();
   const rows = pageRows.map(row => row.record_type === 'sales_return'
     ? row
-    : { ...row, can_delete_draft: row.order_status === 'draft' && canEditSalesDraft(user, row), ...presentProfit(row.gross_profit_amount, profitAdjustments.get(row.order_id)) });
+    : {
+      ...row,
+      can_delete_draft: row.order_status === 'draft' && canEditSalesDraft(user, row),
+      ...presentProfit(row.gross_profit_amount, profitAdjustments.get(row.order_id)),
+      ...(dailySettlement.has(String(row.order_id)) ? { daily_settlement_status: dailySettlement.get(String(row.order_id)) } : {})
+    });
 
   ctx.body = formatPaginatedResult(rows, {
     page: normalizedPage,
