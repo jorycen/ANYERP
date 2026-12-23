@@ -1,6 +1,7 @@
 const { splitInstantRetail } = require('./performanceAllocation');
 const crypto = require('node:crypto');
 const { attribute } = require('./profitAttribution');
+const usedRecovery = require('./usedRecoveryCorrection');
 const money = value => Math.round(Number(value) * 100) / 100;
 const amount = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? null : money(value);
 const date = value => value instanceof Date ? new Date(value.getTime() + 28800000).toISOString().slice(0, 10) : String(value || '').slice(0, 10);
@@ -10,7 +11,9 @@ function row(event, sales, product, operations, reason = '') {
   const pending = values.some(value => value === null);
   const labels = { sale: '销售', return: '退货', reward_redemption: '会员兑换', policy: '政策收益',
     adjustment: '财务调整', performance_adjustment: '经营纠错', management_pending: '旧快照待核对' };
-  const result = { ...event, entryTypeLabel: labels[event.entryType] || event.entryType,
+  const entryTypeLabel = event.entryType === 'performance_adjustment' && event.adjustmentType === usedRecovery.TYPE
+    ? usedRecovery.LABEL : labels[event.entryType] || event.entryType;
+  const result = { ...event, entryTypeLabel,
     costState: event.costState || (['sale','return'].includes(event.entryType) ? event.grossProfit === null ? 'pending' : event.grossCost === 0 ? 'confirmed_zero' : 'known' : 'not_applicable'),
     salesGrossProfit: values[0], productGrossProfit: values[1], operationsGrossProfit: values[2],
     companyGrossProfit: pending ? null : money(values.reduce((sum, value) => sum + value, 0)),

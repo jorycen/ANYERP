@@ -6,6 +6,7 @@ const { summarizeProductSettlementItems } = require('./productSettlement')._test
 const { recordBusinessAction } = require('../../utils/businessActionLog');
 const { isDealerAccount } = require('../../middleware/permission');
 const {fingerprint}=require('./correctionFingerprint');
+const usedRecovery = require('./usedRecoveryCorrection');
 
 const TYPE = 'price_correction';
 const INVOICE_TYPE = 'invoice_amount';
@@ -13,7 +14,7 @@ const HISTORICAL_TAX_TYPE = 'historical_tax';
 const isInvoiceCorrection = type => [INVOICE_TYPE, HISTORICAL_TAX_TYPE].includes(type);
 // 保留销售订单已存的类型原文；金额纠错不能借兼容映射改变票种。
 const ISSUED_INVOICE_TYPES = new Set(['普通发票', '开普票', '增值税发票', '开专票', '专票13%']);
-const isCorrection = type => type === TYPE || isInvoiceCorrection(type);
+const isCorrection = type => type === TYPE || type === usedRecovery.TYPE || isInvoiceCorrection(type);
 const money = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 const plain = row => row?.toJSON ? row.toJSON() : { ...row };
 function fail(message, status = 409) { throw Object.assign(new Error(message), { status }); }
@@ -23,6 +24,7 @@ function json(value, fallback = {}) {
 }
 function validate(body) {
   if (body.adjustmentType && !isCorrection(body.adjustmentType)) fail('不支持的业务纠错类型', 400);
+  if (body.adjustmentType === usedRecovery.TYPE) return usedRecovery.validate(body);
   if (body.adjustmentType === HISTORICAL_TAX_TYPE) return { type: HISTORICAL_TAX_TYPE, periodMode: 'current' };
   if (body.adjustmentType === INVOICE_TYPE) {
     if (!['number', 'string'].includes(typeof body.invoiceAmount) || !/^\d{1,9}(\.\d{1,2})?$/.test(String(body.invoiceAmount ?? ''))) fail('开票金额须为非负金额，最多两位小数', 400);
@@ -111,6 +113,7 @@ function productPatch(items, itemId, unitPrice) {
 }
 
 async function select(ctx, orderId, input = null, transaction = null, includeInvoiceOptions = false) {
+  if (input?.type === usedRecovery.TYPE) return usedRecovery.select(ctx, orderId, input, transaction);
   const invoiceOrOptions = isInvoiceCorrection(input?.type) || (!input && includeInvoiceOptions);
   if (!orderId || typeof orderId !== 'string' || orderId.length > 32) fail('请选择有效订单', 400);
   const options = { transaction, ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}) };
@@ -233,10 +236,12 @@ async function select(ctx, orderId, input = null, transaction = null, includeInv
   const previewHash = fingerprint(input,before,plain(order));
   return { order, snapshot, settlement, items, originalItem, result, previewHash };
 }
-async function apply(ctx, adjustment, transaction) {
+async function apply(ctx, adjustment, transaction, postingTime = new Date()) {
   if (!transaction) fail('纠错必须与最终审批使用同一事务');
   const saved = json(adjustment.correction_data);
   if (!saved.input || !saved.previewHash) fail('纠错申请缺少原始依据，请重新提交');
+  if (adjustment.adjustment_type === usedRecovery.TYPE) return usedRecovery.apply(ctx, adjustment, saved, transaction, postingTime);
+  if (saved.input.type === usedRecovery.TYPE) fail('二手回收纠错类型与申请依据不一致');
   const selected = await select(ctx, adjustment.order_id, saved.input, transaction);
   if (selected.previewHash !== saved.previewHash && !require('./correctionFingerprint').matchesSavedBasis(saved, selected, adjustment)) fail('纠错商品、毛利或结算依据已变化，请重新核对业务依据');
   if (isInvoiceCorrection(adjustment.adjustment_type)) {
@@ -256,6 +261,9 @@ async function apply(ctx, adjustment, transaction) {
     comment: adjustment.reason, detail: { adjustmentId: adjustment.adjustment_id, evidence: saved.evidence, ...selected.result }, transaction });
 }
 function previewResponse(result, user) {
+  if (result.correctionType === usedRecovery.TYPE) return {
+    correctionType: usedRecovery.TYPE, recoveryReference: result.recoveryReference, salesDelta: result.salesDelta
+  };
   const { before, after, ...impact } = result;
   const productProfitVisible = isDealerAccount(user);
   return { ...impact, productProfitVisible,
@@ -272,6 +280,11 @@ function display(row, user) {
     file_size: file.file_size, create_time: file.create_time
   }));
   const r = saved.result;
+  if (row.adjustment_type === usedRecovery.TYPE) return {
+    ...output, correction_type_name: usedRecovery.LABEL, correction_evidence: saved.evidence,
+    correction_reference: r?.recoveryReference, correction_sales_delta: r?.salesDelta,
+    correction_target_month: r?.targetMonth || '终审通过月份', correction_applied_at: saved.appliedAt || null
+  };
   if (r) Object.assign(output, { correction_type_name: '结算定价错误', correction_evidence: saved.evidence,
     correction_product: `${r.productName || r.itemId}${r.snCode ? ' / ' + r.snCode : ''}`,
     correction_before_price: r.beforeUnitPrice, correction_after_price: r.afterUnitPrice,

@@ -857,6 +857,7 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
       typeName: correction.correction_type_name || (row.adjustment_no.startsWith('AUTO-CARE-') ? 'Care可用金抵扣' : '审批调整'),
       reason: row.reason, status: row.status, approvedAt: row.admin_review_time || correction.correction_applied_at || null,
       postingTime: commissionDates.adjustmentTime(row), amount: roundMoney(row.signed_amount),
+      ...(correction.correction_reference ? { reference: correction.correction_reference } : {}),
       product: correction.correction_product,
       beforeValue: correction.correction_before_price ?? correction.correction_before_invoice_amount,
       afterValue: correction.correction_after_price ?? correction.correction_after_invoice_amount,
@@ -1278,7 +1279,7 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
     sendExcel(ctx, exportRows, EMPLOYEE_PROFIT_EXPORT_HEADERS, `个人毛利明细_${startDate || '全部'}_${endDate || '全部'}.xlsx`, '销售商品毛利', { textHeaders: ['订单号', 'PN', 'SN'], sheets: [
       {name:'审批调整明细',rows:list.flatMap(order => (order.approvalAdjustments || []).map(detail => ({
         原销售单号: order.sourceOrderNo, 审批单号: detail.adjustmentNo, 调整类型: detail.typeName,
-        商品及SN: detail.product, 原因: detail.reason, 审批通过时间: detail.approvedAt,
+        商品及SN: detail.product, 凭据编号: detail.reference, 原因: detail.reason, 审批通过时间: detail.approvedAt,
         业绩入账时间: detail.postingTime, 调整前: detail.beforeValue, 调整后: detail.afterValue,
         销售毛利调整前: detail.salesBefore, 销售毛利调整后: detail.salesAfter, 销售业绩差额: detail.amount,
         产品毛利调整前: detail.productBefore, 产品毛利调整后: detail.productAfter, 产品毛利差额: detail.productDelta

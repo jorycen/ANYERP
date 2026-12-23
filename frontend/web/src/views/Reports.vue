@@ -431,8 +431,15 @@
           <span>{{ adjustmentOrder?.orderNo }} / {{ adjustmentOrder?.employeeName }}</span>
         </el-form-item>
         <el-form-item label="基础毛利">¥{{ formatMoney(adjustmentOrder?.baseGrossProfit) }}</el-form-item>
-        <el-form-item label="纠错类型"><el-select v-model="adjustmentForm.adjustmentType" @change="onCorrectionTypeChange"><el-option label="结算定价错误" value="price_correction" /><el-option :label="correctionInvoiceStatus === '不开票' ? '补开票' : '开票金额更正'" value="invoice_amount" /><el-option v-if="historicalMallCouponAvailable || (correctionInvoiceStatus && correctionInvoiceStatus !== '不开票')" :label="historicalMallCouponAvailable ? '商场券税费差额调整' : '历史税费差额调整'" value="historical_tax" /></el-select></el-form-item>
-        <el-alert v-if="correctionError" :title="correctionError" type="warning" :closable="false" />
+        <el-form-item label="纠错类型">
+          <el-select v-model="adjustmentForm.adjustmentType" @change="onCorrectionTypeChange">
+            <el-option label="结算定价错误" value="price_correction" />
+            <el-option :label="correctionInvoiceStatus === '不开票' ? '补开票' : '开票金额更正'" value="invoice_amount" />
+            <el-option v-if="historicalMallCouponAvailable || (correctionInvoiceStatus && correctionInvoiceStatus !== '不开票')" :label="historicalMallCouponAvailable ? '商场券税费差额调整' : '历史税费差额调整'" value="historical_tax" />
+            <el-option label="二手回收增加毛利" value="used_recovery" />
+          </el-select>
+        </el-form-item>
+        <el-alert v-if="correctionError && !isUsedRecovery" :title="correctionError" type="warning" :closable="false" />
         <el-alert v-if="adjustmentForm.adjustmentType === 'price_correction' && !correctionLoading && !correctionError && !correctionOptions.length" title="本订单无可纠错的公司结算定价商品；可按实际情况选择开票金额纠错。" type="warning" :closable="false" />
         <el-form-item v-if="adjustmentForm.adjustmentType === 'price_correction'" label="订单商品" required>
           <el-select v-model="adjustmentForm.itemId" :loading="correctionLoading" placeholder="选择需纠错的商品 / SN" style="width:100%" @change="onCorrectionItemChange">
@@ -446,23 +453,32 @@
         <el-form-item label="差额归属">审批通过当月单独计入，保留原归档毛利</el-form-item>
         <el-form-item v-if="adjustmentForm.adjustmentType === 'invoice_amount'" label="原开票金额"><span v-if="correctionInvoiceAmount !== null">¥{{ formatMoney(correctionInvoiceAmount) }}</span><span v-else>待核实</span></el-form-item>
         <el-form-item v-if="adjustmentForm.adjustmentType === 'invoice_amount'" label="正确开票金额" required><el-input-number v-model="adjustmentForm.invoiceAmount" :min="0" :max="999999999.99" :precision="2" placeholder="请输入新的开票金额" controls-position="right" style="width:220px" /></el-form-item>
+        <template v-if="isUsedRecovery">
+          <el-form-item label="实际净收益" required>
+            <el-input-number v-model="adjustmentForm.netProfit" :min="0.01" :max="999999999.99" :precision="2" controls-position="right" style="width:220px" />
+          </el-form-item>
+          <el-form-item label="凭据编号" required>
+            <el-input v-model.trim="adjustmentForm.recoveryReference" maxlength="128" placeholder="填写本笔回收或转售收益的唯一凭据编号" />
+          </el-form-item>
+        </template>
         <el-form-item v-if="(adjustmentForm.adjustmentType === 'price_correction' && adjustmentForm.unitPrice === 0) || (adjustmentForm.adjustmentType === 'invoice_amount' && adjustmentForm.invoiceAmount === 0)" label="零元确认"><el-checkbox v-model="adjustmentForm.confirmZero">{{ adjustmentForm.adjustmentType === 'invoice_amount' ? '确认本订单开票金额为零元，开票类型保持不变' : '确认本商品结算定价为零元' }}</el-checkbox></el-form-item>
-        <el-form-item :label="adjustmentForm.adjustmentType === 'price_correction' ? '定价依据' : '票税依据'" required>
-          <el-input v-model="adjustmentForm.evidence" type="textarea" :rows="2" maxlength="2000" show-word-limit placeholder="填写发票、合同、已批准通知等凭据编号及内容" />
+        <el-form-item :label="isUsedRecovery ? '结算依据' : adjustmentForm.adjustmentType === 'price_correction' ? '定价依据' : '票税依据'" required>
+          <el-input v-model="adjustmentForm.evidence" type="textarea" :rows="2" maxlength="2000" show-word-limit :placeholder="isUsedRecovery ? '说明回收支出、转售收入、直接费用及结算凭据' : '填写发票、合同、已批准通知等凭据编号及内容'" />
         </el-form-item>
-        <el-form-item label="错误说明" required>
+        <el-form-item :label="isUsedRecovery ? '收益说明' : '错误说明'" required>
           <el-input v-model="adjustmentForm.reason" type="textarea" :rows="4" maxlength="1000" show-word-limit />
         </el-form-item>
         <el-form-item label="影响预览">
-          <el-button :loading="correctionPreviewing" :disabled="correctionLoading || (adjustmentForm.adjustmentType === 'price_correction' ? !adjustmentForm.itemId : adjustmentForm.invoiceAmount == null) || !!correctionError" @click="previewCorrection">预览纠错影响</el-button>
+          <el-button :loading="correctionPreviewing" :disabled="!canPreviewCorrection" @click="previewCorrection">预览纠错影响</el-button>
         </el-form-item>
         <el-descriptions v-if="correctionPreview" :column="1" border>
           <el-descriptions-item v-if="adjustmentForm.adjustmentType === 'price_correction'" label="结算定价">¥{{ formatMoney(correctionPreview.beforeUnitPrice) }} → ¥{{ formatMoney(correctionPreview.afterUnitPrice) }}</el-descriptions-item>
-          <el-descriptions-item v-else label="开票金额">¥{{ formatMoney(correctionPreview.beforeInvoiceAmount) }} → ¥{{ formatMoney(correctionPreview.afterInvoiceAmount) }}</el-descriptions-item>
-          <el-descriptions-item v-if="adjustmentForm.adjustmentType !== 'price_correction'" label="开票类型">{{ correctionPreview.beforeInvoiceStatus }} → {{ correctionPreview.afterInvoiceStatus }}</el-descriptions-item>
+          <el-descriptions-item v-else-if="!isUsedRecovery" label="开票金额">¥{{ formatMoney(correctionPreview.beforeInvoiceAmount) }} → ¥{{ formatMoney(correctionPreview.afterInvoiceAmount) }}</el-descriptions-item>
+          <el-descriptions-item v-if="!isUsedRecovery && adjustmentForm.adjustmentType !== 'price_correction'" label="开票类型">{{ correctionPreview.beforeInvoiceStatus }} → {{ correctionPreview.afterInvoiceStatus }}</el-descriptions-item>
           <el-descriptions-item label="差额归属月份">以最终审批通过月份为准</el-descriptions-item>
-          <el-descriptions-item v-if="adjustmentForm.adjustmentType !== 'price_correction'" label="税费扣减">¥{{ formatMoney(correctionPreview.vatBefore) }} → ¥{{ formatMoney(correctionPreview.vatAfter) }}</el-descriptions-item>
-          <el-descriptions-item label="销售端毛利">¥{{ formatMoney(correctionPreview.salesBefore) }} → ¥{{ formatMoney(correctionPreview.salesAfter) }}（变化 ¥{{ formatMoney(correctionPreview.salesDelta) }}）</el-descriptions-item>
+          <el-descriptions-item v-if="!isUsedRecovery && adjustmentForm.adjustmentType !== 'price_correction'" label="税费扣减">¥{{ formatMoney(correctionPreview.vatBefore) }} → ¥{{ formatMoney(correctionPreview.vatAfter) }}</el-descriptions-item>
+          <el-descriptions-item v-if="isUsedRecovery" label="新增销售端毛利">+¥{{ formatMoney(correctionPreview.salesDelta) }}</el-descriptions-item>
+          <el-descriptions-item v-else label="销售端毛利">¥{{ formatMoney(correctionPreview.salesBefore) }} → ¥{{ formatMoney(correctionPreview.salesAfter) }}（变化 ¥{{ formatMoney(correctionPreview.salesDelta) }}）</el-descriptions-item>
           <el-descriptions-item label="处理说明">{{ correctionPreview.note }}</el-descriptions-item>
         </el-descriptions>
         <el-form-item label="证明附件">
@@ -482,7 +498,7 @@
       </el-form>
       <template #footer>
         <el-button @click="adjustmentApplyVisible = false">取消</el-button>
-        <el-button type="primary" :loading="adjustmentSubmitting" :disabled="!correctionPreview || !!correctionError || correctionPreviewing" @click="submitAdjustment">提交申请</el-button>
+        <el-button type="primary" :loading="adjustmentSubmitting" :disabled="!correctionPreview || !canPreviewCorrection || correctionPreviewing" @click="submitAdjustment">提交申请</el-button>
       </template>
     </el-dialog>
 
@@ -494,7 +510,12 @@
         <el-table-column prop="applicant_name" label="申请人" width="90" />
         <el-table-column label="纠错内容 / 历史调整" min-width="260">
           <template #default="{ row }">
-            <div v-if="['price_correction', 'invoice_amount', 'historical_tax'].includes(row.adjustment_type)">
+            <div v-if="row.adjustment_type === 'used_recovery'">
+              <div>{{ row.correction_type_name }}　+¥{{ formatMoney(row.correction_sales_delta) }}</div>
+              <div>凭据：{{ row.correction_reference }} · 归属：{{ row.correction_target_month }}</div>
+              <div>依据：{{ row.correction_evidence }}</div>
+            </div>
+            <div v-else-if="['price_correction', 'invoice_amount', 'historical_tax'].includes(row.adjustment_type)">
               <div>{{ row.correction_type_name }}</div>
               <div>{{ row.correction_product }}</div>
               <div v-if="row.adjustment_type === 'price_correction'">结算定价：¥{{ formatMoney(row.correction_before_price) }} → ¥{{ formatMoney(row.correction_after_price) }}</div>
@@ -639,7 +660,14 @@ const salesPerformanceParams = reactive({
 })
 const inventoryParams = reactive({ storeId: '' })
 const employeeParams = reactive({ dateRange: recentSevenDayRange(), storeId: '', staffName: '', orderNo: '', page: 1, pageSize: 20 })
-const adjustmentForm = reactive({ adjustmentType: 'price_correction', itemId: '', unitPrice: undefined, invoiceAmount: undefined, invoiceStatus: '', periodMode: 'current', confirmZero: false, evidence: '', reason: '' })
+const adjustmentForm = reactive({ adjustmentType: 'price_correction', itemId: '', unitPrice: undefined, invoiceAmount: undefined, invoiceStatus: '', periodMode: 'current', confirmZero: false, evidence: '', reason: '', netProfit: undefined, recoveryReference: '' })
+const isUsedRecovery = computed(() => adjustmentForm.adjustmentType === 'used_recovery')
+const canPreviewCorrection = computed(() => {
+  if (isUsedRecovery.value) return adjustmentForm.netProfit > 0 && Boolean(adjustmentForm.recoveryReference)
+  if (correctionLoading.value || correctionError.value) return false
+  if (adjustmentForm.adjustmentType === 'price_correction') return Boolean(adjustmentForm.itemId)
+  return adjustmentForm.invoiceAmount != null
+})
 const correctionInvoiceAmount = ref(null)
 const correctionInvoiceStatus = ref('')
 const historicalMallCouponAvailable = ref(false)
@@ -650,7 +678,7 @@ const correctionPreview = ref(null)
 const correctionError = ref('')
 let correctionRequestVersion = 0
 let correctionOptionsRequestVersion = 0
-watch(() => [adjustmentForm.adjustmentType, adjustmentForm.itemId, adjustmentForm.unitPrice, adjustmentForm.invoiceAmount, adjustmentForm.invoiceStatus, adjustmentForm.periodMode, adjustmentForm.confirmZero], () => {
+watch(() => [adjustmentForm.adjustmentType, adjustmentForm.itemId, adjustmentForm.unitPrice, adjustmentForm.invoiceAmount, adjustmentForm.invoiceStatus, adjustmentForm.periodMode, adjustmentForm.confirmZero, adjustmentForm.netProfit, adjustmentForm.recoveryReference], () => {
   correctionRequestVersion += 1
   correctionPreview.value = null
 }, { flush: 'sync' })
@@ -888,7 +916,7 @@ const previewCorrection = async () => {
 const resetAdjustmentForm = () => {
   correctionRequestVersion += 1
   correctionOptionsRequestVersion += 1
-  Object.assign(adjustmentForm, { adjustmentType: 'price_correction', itemId: '', unitPrice: undefined, invoiceAmount: undefined, invoiceStatus: '', periodMode: 'current', confirmZero: false, evidence: '', reason: '' })
+  Object.assign(adjustmentForm, { adjustmentType: 'price_correction', itemId: '', unitPrice: undefined, invoiceAmount: undefined, invoiceStatus: '', periodMode: 'current', confirmZero: false, evidence: '', reason: '', netProfit: undefined, recoveryReference: '' })
   correctionInvoiceAmount.value = null
   correctionInvoiceStatus.value = ''
   historicalMallCouponAvailable.value = false
@@ -917,6 +945,10 @@ const submitAdjustment = async () => {
     formData.append('itemId', adjustmentForm.itemId)
     formData.append('unitPrice', String(adjustmentForm.unitPrice))
     if (adjustmentForm.adjustmentType === 'invoice_amount') { formData.append('invoiceAmount', String(adjustmentForm.invoiceAmount)); formData.append('invoiceStatus', adjustmentForm.invoiceStatus); formData.append('periodMode', adjustmentForm.periodMode) }
+    if (isUsedRecovery.value) {
+      formData.append('netProfit', String(adjustmentForm.netProfit))
+      formData.append('recoveryReference', adjustmentForm.recoveryReference)
+    }
     formData.append('confirmZero', String(adjustmentForm.confirmZero))
     formData.append('evidence', adjustmentForm.evidence.trim())
     formData.append('previewHash', correctionPreview.value.previewHash)

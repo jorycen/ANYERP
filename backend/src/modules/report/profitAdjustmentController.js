@@ -12,6 +12,7 @@ const { Op, Transaction } = require('sequelize');
 const { generateUUID, formatPaginatedResult, buildPendingFirstOrder } = require('../../utils');
 const { assertNoPendingOrderAdjustment } = require('./pendingOrderAdjustment');
 const correction = require('./settlementPriceCorrection');
+const usedRecovery = require('./usedRecoveryCorrection');
 
 const UPLOAD_DIR = path.resolve(__dirname, '../../../uploads/performance-profit-adjustments');
 const ALLOWED_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.pdf', '.xls', '.xlsx', '.doc', '.docx']);
@@ -78,7 +79,10 @@ async function createProfitAdjustment(ctx) {
   if (!correction.isCorrection(type)) ctx.throw(400, '不再支持手工增加或减少毛利，请按实际业务来源申请纠错');
   const input = correction.validate(body);
   const evidence = String(body.evidence || '').trim();
-  if (evidence.length < 2 || evidence.length > 2000) ctx.throw(400, correction.isInvoiceCorrection(type) ? '请填写2至2000字的票税依据或凭据编号' : '请填写2至2000字的定价依据或凭据编号');
+  if (evidence.length < 2 || evidence.length > 2000) {
+    const label = type === usedRecovery.TYPE ? '回收及转售结算依据' : correction.isInvoiceCorrection(type) ? '票税依据或凭据编号' : '定价依据或凭据编号';
+    ctx.throw(400, `请填写2至2000字的${label}`);
+  }
   if (!body.previewHash) ctx.throw(400, '请先预览本次纠错影响');
   if (!trimmedReason) ctx.throw(400, '请填写调整原因');
   if (trimmedReason.length > 1000) ctx.throw(400, '调整原因不能超过1000字');
@@ -86,7 +90,7 @@ async function createProfitAdjustment(ctx) {
 
   const order = await getAccessibleOrder(orderId, user);
   if (!order) ctx.throw(404, '订单不存在或无权操作');
-  if (!ARCHIVED_STATUSES.includes(String(order.order_status || ''))) {
+  if (type !== usedRecovery.TYPE && !ARCHIVED_STATUSES.includes(String(order.order_status || ''))) {
     ctx.throw(400, '只有已归档订单可以申请毛利调整');
   }
 
@@ -149,7 +153,7 @@ async function createProfitAdjustment(ctx) {
     throw error;
   }
 
-  ctx.body = { code: 0, message: type === correction.HISTORICAL_TAX_TYPE ? '历史税费差额申请已提交，审批通过后单独计入毛利' : type === correction.INVOICE_TYPE ? '开票金额纠错申请已提交，审批通过后更新订单开票金额及毛利' : '结算定价纠错申请已提交，审批通过后同步销售端和产品端毛利', data: { adjustmentId } };
+  ctx.body = { code: 0, message: type === usedRecovery.TYPE ? '二手回收毛利申请已提交，终审通过后计入销售端毛利' : type === correction.HISTORICAL_TAX_TYPE ? '历史税费差额申请已提交，审批通过后单独计入毛利' : type === correction.INVOICE_TYPE ? '开票金额纠错申请已提交，审批通过后更新订单开票金额及毛利' : '结算定价纠错申请已提交，审批通过后同步销售端和产品端毛利', data: { adjustmentId } };
 }
 
 async function getCorrectionOptions(ctx) {
@@ -160,7 +164,7 @@ async function previewCorrection(ctx) {
   const selected = await correction.select(ctx, body.orderId, correction.validate(body));
   const impact = correction.previewResponse(selected.result, ctx.state.user);
   ctx.body = { code: 0, data: { ...impact, previewHash: selected.previewHash,
-    note: '差额在最终审批通过月份单独入账，原订单归档毛利及产品结算快照保持；后续预览沿已批准调整继续计算。补开票同步实际开票信息，实际发票另行开具。' } };
+    note: impact.correctionType === usedRecovery.TYPE ? usedRecovery.NOTE : '差额在最终审批通过月份单独入账，原订单归档毛利及产品结算快照保持；后续预览沿已批准调整继续计算。补开票同步实际开票信息，实际发票另行开具。' } };
 }
 
 async function listProfitAdjustments(ctx) {
@@ -246,8 +250,9 @@ async function reviewProfitAdjustment(ctx, action) {
     if (!storeIds.includes(adjustment.store_id)) ctx.throw(403, '无权审核该申请');
     if (action === 'approve' && !correction.isCorrection(adjustment.adjustment_type)) ctx.throw(409, '历史手工增减申请不能继续批准，请拒绝后按实际业务来源重新申请');
     if (!await require('../approval/businessRuntime').advance(ctx, 'profit_adjustment', adjustment, transaction, action, comment)) { responseMessage = '本次审批已记录，等待下一审批人'; return; }
-    if (action === 'approve') await correction.apply(ctx, adjustment, transaction);
-    await adjustment.update({ status: action === 'approve' ? 'approved' : 'rejected', admin_reviewer_id: user.staffId, admin_reviewer_name: user.name, admin_review_comment: comment, admin_review_time: new Date(), update_time: new Date() }, { transaction });
+    const reviewTime = new Date();
+    if (action === 'approve') await correction.apply(ctx, adjustment, transaction, reviewTime);
+    await adjustment.update({ status: action === 'approve' ? 'approved' : 'rejected', admin_reviewer_id: user.staffId, admin_reviewer_name: user.name, admin_review_comment: comment, admin_review_time: reviewTime, update_time: reviewTime }, { transaction });
   });
 
   ctx.body = {

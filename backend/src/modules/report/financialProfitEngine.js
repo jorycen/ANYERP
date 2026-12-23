@@ -243,7 +243,8 @@ async function loadFacts(filters, calculateOrder, transaction) {
   }
   const performanceDate = commissionDates.adjustmentSql('pa');
   const performance = await select(`SELECT ADJUSTMENT_ID eventKey, STORE_ID storeId, ORDER_ID orderId, ORDER_NO orderNo, ADJUSTMENT_NO entryNo, DATE(${performanceDate}) businessDate,
-      SIGNED_AMOUNT amount, CORRECTION_DATA correctionData FROM T_PERFORMANCE_PROFIT_ADJUSTMENT pa WHERE STATUS = 'approved' AND STORE_ID IN (:storeIds)
+      SIGNED_AMOUNT amount, ADJUSTMENT_TYPE adjustmentType, CORRECTION_DATA correctionData
+      FROM T_PERFORMANCE_PROFIT_ADJUSTMENT pa WHERE STATUS = 'approved' AND STORE_ID IN (:storeIds)
       AND DATE(${performanceDate}) BETWEEN :start AND :end`, p, transaction);
   const managementAdjustments = performance.map(({correctionData,...row}) => ({ ...row, businessDate: date(row.businessDate), amount: money(row.amount),
     productAmount: parse(correctionData || '{}').postingVersion === 'APPROVED_DIFFERENCE_V2' ? money(parse(correctionData).result?.productDelta || 0) : 0 }));
