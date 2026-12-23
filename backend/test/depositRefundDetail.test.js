@@ -12,11 +12,13 @@ test('定金审批使用原单及原收款明细，审批响应隐藏完整账�
     assert.equal(id, 'receipt-1');
     return { account_name: '门店收款账户' };
   });
-  const record = { deposit_id: 'deposit-1', DepositOrder: { deposit_no: 'D1', amount: '100.00', payment_method: '刷卡' },
+  const record = { deposit_id: 'deposit-1', DepositOrder: { deposit_no: 'D1', amount: '100.00', payment_method: '刷卡', remark: '原单备注内容' },
+    refund_proof_urls: '["cloud://example/refund.jpg","javascript:alert(1)"]',
     amount: '100.00', reason: '客户取消预订', refund_method: 'specified', refund_bank_info: '开户行：中国银行；户名：张三；账号：1234 5678 9012' };
   const display = async () => {
     const row = await approvalRow({ toJSON: () => ({ ...record }) });
     assert.equal(row.refund_bank_info, undefined);
+    assert.deepEqual(row.refund_proof_files, ['cloud://example/refund.jpg']);
     return Object.fromEntries(row.approval_fields.map(({ label, value }) => [label, value]));
   };
   const fields = await display();
@@ -24,6 +26,7 @@ test('定金审批使用原单及原收款明细，审批响应隐藏完整账�
   assert.equal(fields['原收款金额'], '¥100.00');
   assert.equal(fields['原收款账户'], '门店收款账户');
   assert.equal(fields['退款原因'], record.reason);
+  assert.equal(fields['原单备注'], '原单备注内容');
   record.refund_method = 'original';
   record.reason = '小程序定金退款申请';
   assert.equal((await display())['退款去向'], '原路退回');

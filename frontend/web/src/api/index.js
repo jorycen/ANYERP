@@ -344,6 +344,7 @@ export default {
   createDeposit: (data) => api.post('/sales/deposits', data),
   archiveDeposit: (id) => api.post(`/sales/deposits/${id}/archive`),
   refundDeposit: (id, data) => api.post(`/sales/deposits/${id}/refund`, data),
+  withdrawDepositRefund: (id) => api.post(`/sales/deposit-refunds/${id}/withdraw`),
   getDepositRefunds: (params) => api.get('/sales/deposit-refunds', { params }),
   reviewDepositRefund: (id, data) => api.post(`/sales/deposit-refunds/${id}/review`, data),
   getAvailableDeposits: (params) => api.get('/sales/deposits/available', { params }),

@@ -45,7 +45,8 @@ async function context(type, row, transaction) {
   const d = registry[type];
   let storeId = row[d.store || 'store_id'] || null;
   let staffId = row.applicant_staff_id || row.create_staff_id || row.applicant_id;
-  if (type === 'deposit_refund') storeId = (await M.DepositOrder.findByPk(row.deposit_id, { transaction }))?.store_id;
+  const deposit = type === 'deposit_refund' ? await M.DepositOrder.findByPk(row.deposit_id, { transaction }) : null;
+  if (type === 'deposit_refund') storeId = deposit?.store_id;
   if (type === 'resource_claim') storeId = (await M.ProductSn.findByPk(row.sn_id, { transaction }))?.store_id;
   if (['sale_share', 'sale_resource_reward'].includes(type)) storeId = (await M.Order.findByPk(row.related_sale_order_id, { transaction }))?.store_id;
   if (type === 'subsidy_receivable_adjustment') {
@@ -64,7 +65,7 @@ async function context(type, row, transaction) {
   if (!employee) throw Object.assign(new Error('审批申请人员工记录不存在'), { status: 409 });
   if (type === 'product_application' && !storeId) storeId = employee.store_id;
   const store = storeId ? await M.Store.findByPk(storeId, { transaction }) : null;
-  return { subject_staff_id: Number(staffId), store_id: storeId || null, store_name: store?.name || '', distributor_id: store?.distributor_id || row.distributor_id || row.applicant_distributor_id || employee.distributor_id, employee };
+  return { subject_staff_id: Number(staffId), store_id: storeId || null, store_name: store?.name || '', distributor_id: store?.distributor_id || row.distributor_id || row.applicant_distributor_id || employee.distributor_id, employee, depositStatus: deposit?.status };
 }
 function visible(user, info) {
   const { canAccessDistributor } = require('../../utils/distributorScope');
@@ -87,6 +88,7 @@ async function begin(type, row, transaction, { historical = false } = {}) {
     initialNodeIndex: historical ? legacyIndex(type, row) : 0, historical,
     title: `${row[registry[type].no] || row[registry[type].id]}`, summary: row.reason || row.remark || '',
     payload: { managedBusiness: true, businessNo: row[registry[type].no] || '', manualPath: registry[type].manual || null,
+      ...(type === 'deposit_refund' && !historical ? { depositStatusBeforeRefund: info.depositStatus } : {}),
       ...(type === 'sale_resource_reward' ? { resource_type: row.resource_type, sn_code: row.sn_code,
         related_sale_order_id: row.related_sale_order_id, change_amount: row.change_amount,
         reward_snapshot_json: row.reward_snapshot_json, attachment_url: row.attachment_url } : {}) }

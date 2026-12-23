@@ -4369,21 +4369,30 @@ async function archiveDeposit(ctx) {
 async function refundDeposit(ctx) {
   const { depositId } = ctx.params;
   const user = ctx.state.user;
-  const { amount, reason, refundChoice, refund_choice, refundMethod, refund_method, refundProofUrls, refund_proof_urls, refundBankInfo, refund_bank_info } = ctx.request.body || {};
+  const { amount, reason, refundChoice, refund_choice, refundMethod, refund_method, refundProofUrls, refund_proof_urls, refundBankInfo, refund_bank_info, previousRefundId } = ctx.request.body || {};
   const actualReason = require('../approval/depositRefundDetail').refundReason(reason);
   if (!actualReason) ctx.throw(400, '请填写实际退款原因');
   const refundChoiceValue = String(refundChoice || refund_choice || 'yes');
   const refundMethodValue = String(refundMethod || refund_method || '');
   const refundProofValues = refundProofUrls || refund_proof_urls || [];
-  const refundProofJson = JSON.stringify(Array.isArray(refundProofValues) ? refundProofValues : [refundProofValues]);
-  const refundBankInfoValue = String(refundBankInfo || refund_bank_info || '').trim();
+  const suppliedBankInfo = String(refundBankInfo || refund_bank_info || '').trim();
   if (!['yes', 'no'].includes(refundChoiceValue)) ctx.throw(400, '退款选项无效');
   if (refundChoiceValue === 'yes' && !['original', 'specified'].includes(refundMethodValue)) ctx.throw(400, '请选择退款方式');
-  if (refundChoiceValue === 'yes' && refundMethodValue === 'original' && (!Array.isArray(refundProofValues) || refundProofValues.length === 0)) ctx.throw(400, '请上传原支付单截图');
-  if (refundChoiceValue === 'yes' && refundMethodValue === 'specified' && !refundBankInfoValue && (!Array.isArray(refundProofValues) || refundProofValues.length === 0)) ctx.throw(400, '请上传收款截图或填写银行卡信息');
-
   if (!depositId) ctx.throw(400, '缺少定金单ID');
   await sequelize.transaction(async (transaction) => {
+    const previous = previousRefundId && await DepositRefund.findByPk(previousRefundId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (previousRefundId && (!previous || previous.deposit_id !== depositId || String(previous.create_staff_id) !== String(user.staffId)
+      || !['cancelled', 'rejected'].includes(previous.status))) ctx.throw(409, '该退款申请不可重新提交');
+    const reusePrevious = previous && refundChoiceValue === 'yes' && previous.refund_method === refundMethodValue;
+    const hasNewProof = Array.isArray(refundProofValues) && refundProofValues.length > 0;
+    const oldProof = reusePrevious && !suppliedBankInfo
+      ? require('../approval/depositRefundDetail').refundProofUrls(previous.refund_proof_urls) : [];
+    const proof = refundChoiceValue === 'no' ? [] : (hasNewProof ? refundProofValues : oldProof);
+    const bankInfo = refundChoiceValue === 'yes' && refundMethodValue === 'specified'
+      ? suppliedBankInfo || (reusePrevious && !hasNewProof ? previous.refund_bank_info : '') || '' : '';
+    if (refundChoiceValue === 'yes' && refundMethodValue === 'original' && !proof.length) ctx.throw(400, '请上传原支付单截图');
+    if (refundChoiceValue === 'yes' && refundMethodValue === 'specified' && !bankInfo && !proof.length) ctx.throw(400, '请上传收款截图或填写银行卡信息');
+
     const deposit = await DepositOrder.findOne({
       where: { deposit_id: depositId, is_deleted: 0 },
       transaction,
@@ -4398,7 +4407,7 @@ async function refundDeposit(ctx) {
 
     const availableAmount = getDepositAvailableAmount(deposit);
     const refundAmount = amount === undefined || amount === null || amount === ''
-      ? availableAmount
+      ? (previous ? money(previous.amount) : availableAmount)
       : money(amount);
     if (refundAmount <= 0) ctx.throw(400, '退款金额必须大于0');
     if (Math.abs(refundAmount - availableAmount) > 0.01) {
@@ -4413,8 +4422,8 @@ async function refundDeposit(ctx) {
       reason: actualReason,
       refund_choice: refundChoiceValue,
       refund_method: refundChoiceValue === 'yes' ? refundMethodValue : '',
-      refund_proof_urls: refundProofJson,
-      refund_bank_info: refundBankInfoValue,
+      refund_proof_urls: JSON.stringify(proof),
+      refund_bank_info: bankInfo,
       status: 'pending',
       approval_stage: 'pending_store',
       create_staff_id: user.staffId,
@@ -4426,10 +4435,45 @@ async function refundDeposit(ctx) {
       update_time: new Date()
     }, { transaction });
 
+    if (previous) {
+      await recordBusinessAction({ businessType: 'deposit_refund', businessId: refund.refund_id,
+        businessNo: refund.refund_no, action: 'resubmit', user,
+        detail: { previousRefundNo: previous.refund_no }, transaction });
+    }
     return refund;
   });
 
   ctx.body = { code: 0, message: '退定金申请已提交，等待店长审批' };
+}
+
+async function withdrawDepositRefund(ctx) {
+  const user = ctx.state.user;
+  await sequelize.transaction(async transaction => {
+    const refund = await DepositRefund.findByPk(ctx.params.refundId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!refund) ctx.throw(404, '退定金申请不存在');
+    if (String(refund.create_staff_id) !== String(user.staffId)) ctx.throw(403, '只有申请人可以撤回');
+    if (refund.status !== 'pending') ctx.throw(409, '该退定金申请已处理，无法撤回');
+    const deposit = await DepositOrder.findByPk(refund.deposit_id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!deposit || deposit.status !== 'refund_pending') ctx.throw(409, '原定金单状态已变化');
+    assertDepositStoreVisible(deposit, user);
+    const instance = await saveModels.ApprovalFlowInstance.findOne({
+      where: { business_type: 'deposit_refund', business_id: refund.refund_id },
+      order: [['create_time', 'DESC']], transaction, lock: transaction.LOCK.UPDATE
+    });
+    if (!instance || instance.status !== 'pending') ctx.throw(409, '审批已处理，无法撤回');
+    const previousStatus = JSON.parse(instance.payload_json || '{}')?.depositStatusBeforeRefund;
+    const restoreStatus = ['submitted', 'available', 'archived'].includes(previousStatus)
+      ? previousStatus : (deposit.archive_time ? 'archived' : 'available');
+    const now = new Date();
+    // Status change closes the managed instance and its outstanding tasks through the approval hook.
+    await refund.update({ status: 'cancelled', approval_stage: 'cancelled' }, { transaction });
+    await deposit.update({ status: restoreStatus, update_time: now }, { transaction });
+    await saveModels.ApprovalActionLog.create({
+      log_id: generateUUID(), instance_id: instance.instance_id, action: 'withdraw',
+      actor_staff_id: user.staffId, actor_name: user.name || '', create_time: now
+    }, { transaction });
+  });
+  ctx.body = { code: 0, message: '退款申请已撤回' };
 }
 
 function depositRefundReviewerStage(user) {
@@ -6664,6 +6708,7 @@ module.exports = {
   createDeposit,
   archiveDeposit,
   refundDeposit,
+  withdrawDepositRefund,
   listDepositRefunds,
   syncDepositRefundToDailyStatement,
   reviewDepositRefund,

@@ -7,6 +7,15 @@ function refundReason(value) {
   return typeof value === 'string' && value.trim() !== oldReason ? value.trim() : '';
 }
 
+function refundProofUrls(value) {
+  let urls = value;
+  if (typeof value === 'string') {
+    try { urls = JSON.parse(value); } catch { urls = [value]; }
+  }
+  return (Array.isArray(urls) ? urls : [urls]).filter(url =>
+    typeof url === 'string' && /^(?:https?:\/\/|cloud:\/\/|\/uploads\/)/i.test(url));
+}
+
 function destination(row, bankInfo) {
   if (row.refund_choice === 'no') return '不办理退款';
   if (row.refund_method === 'original') return '原路退回';
@@ -32,9 +41,10 @@ async function approvalRow(record) {
     ['原定金单号', deposit.deposit_no], ['原收款时间', deposit.create_time && new Date(deposit.create_time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })],
     ['原收款金额', deposit.amount != null && '¥' + deposit.amount], ['原收款方式', deposit.payment_method],
     ['原收款账户', account?.account_name], ['退款金额', row.amount != null && '¥' + row.amount],
-    ['退款原因', reason], ['退款去向', destination(row, refund_bank_info)]
+    ['退款原因', reason], ['原单备注', deposit.remark], ['退款去向', destination(row, refund_bank_info)]
   ];
-  return { ...row, reason, approval_fields: fields.map(([label, value]) => ({ label, value: value || missing })) };
+  return { ...row, reason, refund_proof_files: refundProofUrls(row.refund_proof_urls),
+    has_refund_bank_info: Boolean(refund_bank_info), approval_fields: fields.map(([label, value]) => ({ label, value: value || missing })) };
 }
 
 async function instanceDetail(id) {
@@ -42,4 +52,4 @@ async function instanceDetail(id) {
   return row && approvalRow(row);
 }
 
-module.exports = { approvalRow, instanceDetail, refundReason };
+module.exports = { approvalRow, instanceDetail, refundReason, refundProofUrls };

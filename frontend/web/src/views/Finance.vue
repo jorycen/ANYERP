@@ -659,10 +659,6 @@
           <PaymentManagement :key="route.query.source || 'all'" embedded :initial-source="route.query.source === 'reimbursement' ? 'reimbursement' : ''" />
         </el-tab-pane>
 
-        <el-tab-pane label="客户退款" name="customerRefunds" lazy>
-          <CustomerRefunds />
-        </el-tab-pane>
-
         <el-tab-pane label="已上账返利" name="rebate">
           <RebatePostingOrders :key="rebatePostingKey" @changed="handleRebatePostingChanged" />
 
@@ -1832,7 +1828,6 @@ import FinanceBatchBar from '../components/FinanceBatchBar.vue'
 import { saveDraft, loadDraft, clearDraft, cloneDraft } from '../utils/draft'
 import { getRoleCode } from '../utils/user'
 import PaymentManagement from './PaymentManagement.vue'
-import CustomerRefunds from './CustomerRefunds.vue'
 import ExpenseInvoiceDialog from '../components/ExpenseInvoiceDialog.vue'
 
 const route = useRoute()

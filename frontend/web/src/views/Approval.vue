@@ -84,9 +84,11 @@
               <template #default="{ row }"><el-tag :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag></template>
             </el-table-column>
             <el-table-column prop="create_time" label="提交时间" width="180" />
-            <el-table-column label="操作" width="150">
+            <el-table-column label="操作" width="180">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openInstance(row.instance_id)">详情</el-button>
+                <el-button v-if="row.business_type === 'deposit_refund' && row.status === 'pending'" link type="danger" :disabled="depositRefundBusy" @click="withdrawDepositRefund(row)">撤回</el-button>
+                <el-button v-if="row.business_type === 'deposit_refund' && ['cancelled', 'rejected'].includes(row.status)" link type="warning" :disabled="depositRefundBusy" @click="editDepositRefund(row)">修改并重新提交</el-button>
                 <el-button v-if="row.status === 'rejected' && !row.payload?.managedBusiness && row.business_type !== 'monthly_indicator_evidence'" link type="warning" @click="resubmit(row)">重新提交</el-button>
               </template>
             </el-table-column>
@@ -200,6 +202,13 @@
           <el-divider>定金退款详情</el-divider>
           <el-descriptions v-if="currentInstance.moduleData?.approval_fields" :column="2" border>
             <el-descriptions-item v-for="field in currentInstance.moduleData.approval_fields" :key="field.label" :label="field.label">{{ field.value }}</el-descriptions-item>
+            <el-descriptions-item label="退款凭证" :span="2">
+              <div v-if="depositProofPreviews.length" style="display:flex;gap:8px;flex-wrap:wrap">
+                <el-image v-for="url in depositProofPreviews" :key="url" :src="url" :preview-src-list="depositProofPreviews" :initial-index="depositProofPreviews.indexOf(url)" preview-teleported fit="contain" style="width:110px;height:84px" />
+              </div>
+              <el-button v-for="(file, index) in currentInstance.moduleData.refund_proof_files || []" :key="file" link type="primary" @click="openApprovalAttachment(file)">打开凭证 {{ index + 1 }}</el-button>
+              <span v-if="!currentInstance.moduleData.refund_proof_files?.length">未记录</span>
+            </el-descriptions-item>
           </el-descriptions>
           <el-empty v-else description="定金退款明细暂不可用" />
         </template>
@@ -375,6 +384,33 @@
         <el-button v-if="detailReviewRow" type="success" @click="reviewFromDetail('approve')">通过</el-button>
         <el-button v-if="detailReviewRow" type="danger" @click="reviewFromDetail('reject')">拒绝</el-button>
         <el-button @click="detailVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="depositRefundEditVisible" title="修改定金退款并重新提交" width="560px" :close-on-click-modal="false" :show-close="!depositRefundBusy">
+      <el-form v-if="depositRefundDraft" label-width="100px">
+        <el-form-item label="原定金单">{{ depositRefundDraft.depositNo }}</el-form-item>
+        <el-form-item label="退款原因" required><el-input v-model.trim="depositRefundDraft.reason" type="textarea" maxlength="512" /></el-form-item>
+        <el-form-item label="退款方式" required>
+          <el-select v-model="depositRefundDraft.method" @change="depositRefundDraft.files = []">
+            <el-option label="原路退回" value="original" />
+            <el-option label="指定账户" value="specified" />
+            <el-option label="不办理退款" value="no" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="depositRefundDraft.method === 'specified'" label="新收款账户">
+          <el-input v-model.trim="depositRefundDraft.bankInfo" type="textarea" placeholder="填写户名、开户行和账号" />
+        </el-form-item>
+        <el-form-item v-if="depositRefundDraft.method !== 'no'" label="新退款凭证">
+          <el-upload v-model:file-list="depositRefundDraft.files" :auto-upload="false" :limit="1" accept="image/*">
+            <el-button>选择图片</el-button>
+          </el-upload>
+          <div v-if="depositRefundDraft.method === depositRefundDraft.previousMethod && (depositRefundDraft.hasProof || depositRefundDraft.hasBankInfo)">保留原退款方式时，可继续使用原凭证或收款信息。</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="depositRefundBusy" @click="depositRefundEditVisible = false">取消</el-button>
+        <el-button type="primary" :loading="depositRefundBusy" @click="submitDepositRefundEdit">重新提交</el-button>
       </template>
     </el-dialog>
 
@@ -1175,17 +1211,108 @@ async function loadModuleDetail(row) {
   }
   return source
 }
+const depositProofPreviews = ref([])
+const depositRefundBusy = ref(false)
+const depositRefundEditVisible = ref(false)
+const depositRefundDraft = ref(null)
+
+async function loadDepositProofPreviews(files, serial) {
+  const cloudFiles = files.filter(file => file.startsWith('cloud://'))
+  let cloudUrls = []
+  if (cloudFiles.length) {
+    try {
+      const result = await api.resolveCloudFileUrls(cloudFiles)
+      cloudUrls = (result.data?.items || []).map(item => item.url).filter(Boolean)
+    } catch { /* Each file can still be opened from its link. */ }
+  }
+  if (serial === detailRequestSerial) depositProofPreviews.value = [...new Set([
+    ...files.filter(file => !file.startsWith('cloud://')), ...cloudUrls
+  ])]
+}
+
+async function withdrawDepositRefund(row) {
+  if (depositRefundBusy.value) return
+  const confirmed = await ElMessageBox.confirm('撤回后，本次审批结束，申请可修改后重新提交。', '撤回退款申请', { type: 'warning' }).catch(() => false)
+  if (!confirmed || depositRefundBusy.value) return
+  depositRefundBusy.value = true
+  try {
+    const result = await api.withdrawDepositRefund(row.business_id)
+    if (result.code !== 0) throw new Error(result.message)
+    ElMessage.success('退款申请已撤回')
+    await reload()
+  } catch (error) {
+    ElMessage.error(error.response?.data?.message || error.message || '撤回失败')
+  } finally { depositRefundBusy.value = false }
+}
+
+async function editDepositRefund(row) {
+  if (depositRefundBusy.value) return
+  depositRefundBusy.value = true
+  try {
+    const instance = responseData(await api.getApprovalInstance(row.instance_id))
+    const refund = instance?.moduleData
+    if (!refund?.deposit_id || !['cancelled', 'rejected'].includes(instance.status)) throw new Error('退款申请状态已变化')
+    const method = refund.refund_choice === 'no' ? 'no' : (refund.refund_method || 'original')
+    depositRefundDraft.value = {
+      depositId: refund.deposit_id, depositNo: refund.DepositOrder?.deposit_no,
+      previousRefundId: refund.refund_id, reason: refund.reason || '', method, previousMethod: method,
+      hasBankInfo: refund.has_refund_bank_info, hasProof: Boolean(refund.refund_proof_files?.length),
+      bankInfo: '', files: []
+    }
+    depositRefundEditVisible.value = true
+  } catch (error) {
+    ElMessage.error(error.response?.data?.message || error.message || '退款申请加载失败')
+  } finally { depositRefundBusy.value = false }
+}
+
+async function submitDepositRefundEdit() {
+  if (depositRefundBusy.value) return
+  const draft = depositRefundDraft.value
+  if (!draft?.reason) return ElMessage.warning('请填写实际退款原因')
+  const file = draft.files[0]
+  const reuse = draft.method === draft.previousMethod
+  if (draft.method === 'original' && !file && !(reuse && draft.hasProof)) return ElMessage.warning('请上传原支付单截图')
+  if (draft.method === 'specified' && !file && !draft.bankInfo && !(reuse && (draft.hasProof || draft.hasBankInfo))) {
+    return ElMessage.warning('请填写收款账户或上传截图')
+  }
+  depositRefundBusy.value = true
+  try {
+    const refundProofUrls = []
+    if (draft.method !== 'no' && file) {
+      if (!file.refundProofUrl) {
+        const result = await api.uploadFile(file.raw, 'deposit-refund-proof')
+        file.refundProofUrl = result.data?.fileId || result.data?.url || result.fileId || result.url
+        if (!file.refundProofUrl) throw new Error('退款凭证上传失败')
+      }
+      refundProofUrls.push(file.refundProofUrl)
+    }
+    const result = await api.refundDeposit(draft.depositId, {
+      previousRefundId: draft.previousRefundId, reason: draft.reason,
+      refundChoice: draft.method === 'no' ? 'no' : 'yes', refundMethod: draft.method,
+      refundBankInfo: draft.bankInfo, refundProofUrls
+    })
+    if (result.code !== 0) throw new Error(result.message)
+    depositRefundEditVisible.value = false
+    ElMessage.success('退款申请已重新提交')
+    await reload()
+  } catch (error) {
+    ElMessage.error(error.response?.data?.message || error.message || '退款申请提交失败')
+  } finally { depositRefundBusy.value = false }
+}
+
 async function openInstance(id, row = null) {
   purchaseApprovalEdit.value = null
 
   const serial = ++detailRequestSerial
   currentInstance.value = null
+  depositProofPreviews.value = []
   detailReviewRow.value = row
   detailVisible.value = true
   try {
     const instance = responseData(await api.getApprovalInstance(id))
     if (serial === detailRequestSerial) {
       currentInstance.value = instance
+      if (instance.business_type === 'deposit_refund') loadDepositProofPreviews(instance.moduleData?.refund_proof_files || [], serial)
       if (instance.business_type === 'purchase_request') {
         const data = responseData(await api.getPurchaseRequestDetail(instance.business_id))
         if (serial !== detailRequestSerial) return

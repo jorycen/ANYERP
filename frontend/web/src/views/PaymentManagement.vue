@@ -6,7 +6,7 @@
         <span>付款管理</span>
       </template>
 
-      <el-form inline @submit.prevent="searchAllPayments">
+      <el-form v-if="!showCustomerRefunds" inline @submit.prevent="searchAllPayments">
         <el-form-item label="全局关键词">
           <el-input v-model.trim="paymentKeyword" clearable maxlength="100" placeholder="付款批次、结算单、来源单、收款方或备注"
             style="width: min(360px, 70vw)" @clear="searchAllPayments" />
@@ -19,17 +19,22 @@
         <el-tab-pane label="已付款明细" name="paidDetails" />
       </el-tabs>
       <div v-show="paymentListView === 'payable'">
-      <div v-if="paymentCandidateSummary" class="section-header">
-        <strong>当前待付 ¥{{ paymentCandidateSummary.payableAmount.toFixed(2) }}</strong>
-        <span v-if="paymentCandidateSummary.refundAmount">供应商待退款 ¥{{ paymentCandidateSummary.refundAmount.toFixed(2) }}</span>
-      </div>
       <div class="section-header">
         <el-radio-group v-model="paymentCandidateSourceFilter" @change="changePaymentSource">
           <el-radio-button value="">全部待付</el-radio-button>
           <el-radio-button value="expense">费用待付</el-radio-button>
           <el-radio-button value="reimbursement">报销待付</el-radio-button>
           <el-radio-button value="supplier">采购待付</el-radio-button>
+          <el-radio-button value="customer_refund">退款管理</el-radio-button>
         </el-radio-group>
+      </div>
+      <CustomerRefunds v-if="showCustomerRefunds" />
+      <template v-else>
+      <div v-if="paymentCandidateSummary" class="section-header">
+        <strong>当前待付 ¥{{ paymentCandidateSummary.payableAmount.toFixed(2) }}</strong>
+        <span v-if="paymentCandidateSummary.refundAmount">供应商待退款 ¥{{ paymentCandidateSummary.refundAmount.toFixed(2) }}</span>
+      </div>
+      <div class="section-header">
         <div class="toolbar">
           <el-select v-model="paymentAccountId" placeholder="选择付款账户" clearable filterable style="width: 260px">
             <el-option
@@ -141,7 +146,7 @@
         @size-change="loadPaymentCandidates"
         @current-change="loadPaymentCandidates"
       />
-
+      </template>
       </div>
       <div v-show="paymentListView === 'paid'">
       <div class="section-header batch-header">
@@ -625,6 +630,7 @@ import * as XLSX from 'xlsx'
 import api from '../api'
 import ExpenseInvoiceDialog from '../components/ExpenseInvoiceDialog.vue'
 import DocumentRemarkEditor from '../components/DocumentRemarkEditor.vue'
+import CustomerRefunds from './CustomerRefunds.vue'
 
 const props = defineProps({
   initialSource: { type: String, default: '' },
@@ -667,6 +673,7 @@ const paymentCandidateStatusFilter = ref('')
 const paymentCandidateSourceFilter = ref(props.initialSource || '')
 const paymentCandidateSummary = ref(null)
 const paymentListView = ref('payable')
+const showCustomerRefunds = computed(() => paymentListView.value === 'payable' && paymentCandidateSourceFilter.value === 'customer_refund')
 const paymentKeyword = ref('')
 const appliedPaymentKeyword = ref('')
 function searchAllPayments() {
@@ -696,7 +703,7 @@ const changePaymentSource = () => {
   paymentCandidateTotal.value = 0
   selectedPaymentCandidates.value = []
   paymentCandidateStatusFilter.value = ''
-  searchPaymentCandidates()
+  if (!showCustomerRefunds.value) searchPaymentCandidates()
 }
 const paidDetailSourceLabels = { supplier: '采购', expense: '费用', reimbursement: '报销' }
 const paidDetailFilters = reactive({ recordStatus: 'active', settlementType: '', distributorId: '' })
@@ -909,6 +916,7 @@ const loadDistributorOptions = async () => {
 }
 
 const loadPaymentCandidates = async () => {
+  if (paymentCandidateSourceFilter.value === 'customer_refund') return
   paymentCandidatesLoading.value = true
   paymentCandidateSummary.value = null
   try {

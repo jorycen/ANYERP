@@ -251,3 +251,32 @@ test('本人店长节点自动跳过，单节点需求直接通过，采购继�
   assert.equal(purchase.current_node_index, 1);
   assert.equal(tasks[0].assignee_staff_id, 3);
 });
+
+test('定金退款的财务申请人取单据店长，门店员工取档案店长', async t => {
+  const { startInstance } = require('../src/modules/approval/service');
+  let roles = [{ role_code: 'finance' }];
+  const applicant = { staff_id: 4, store_id: 'HOME', distributor_id: 'D', status: 1, is_deleted: 0,
+    role_code: 'staff', async getRoles() { return roles; } };
+  t.mock.method(M.ApprovalFlowDefinition, 'findOne', async () => ({
+    definition_id: 'FLOW', flow_code: 'deposit_refund', business_type: 'deposit_refund',
+    version: 1, config_json: JSON.stringify({ nodes: [{ name: '店长审批', approvers: [{ type: 'store_manager' }] }] })
+  }));
+  t.mock.method(M.Staff, 'findByPk', async () => applicant);
+  t.mock.method(M.Staff, 'findAll', async ({ where }) => where.staff_id[require('sequelize').Op.in]
+    .map(staff_id => ({ staff_id, distributor_id: 'D' })));
+  t.mock.method(M.Store, 'findByPk', async id => ({ manager_staff_id: id === 'WAREHOUSE' ? 3 : 44 }));
+  t.mock.method(M.ApprovalFlowInstance, 'create', async values => ({
+    ...values, async update(fields) { Object.assign(this, fields); }
+  }));
+  t.mock.method(M.ApprovalActionLog, 'create', async () => {});
+  const tasks = t.mock.method(M.ApprovalTask, 'bulkCreate', async () => {});
+  const actor = { staffId: 4, accessibleStoreIds: ['WAREHOUSE'] };
+  const input = { businessId: 'DR1', flowCode: 'deposit_refund', businessType: 'deposit_refund', storeId: 'WAREHOUSE' };
+  const finance = await startInstance(input, actor, {});
+  assert.equal(JSON.parse(finance.definition_snapshot_json).managerStoreId, 'WAREHOUSE');
+  assert.equal(tasks.mock.calls[0].arguments[0][0].assignee_staff_id, 3);
+  roles = [];
+  const staff = await startInstance({ ...input, businessId: 'DR2' }, actor, {});
+  assert.equal(JSON.parse(staff.definition_snapshot_json).managerStoreId, 'HOME');
+  assert.equal(tasks.mock.calls[1].arguments[0][0].assignee_staff_id, 44);
+});

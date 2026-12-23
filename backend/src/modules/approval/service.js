@@ -332,6 +332,11 @@ async function startInstance(input, actor, transaction) {
   if (!input.historical && config.nodes.some(n=>n.approvers.some(r=>r.type==='store_manager'))) {
     const applicant=Number(actor.staffId)===Number(subjectStaffId)?subject:await getSubject(actor.staffId,transaction);
     config.managerStoreId=applicant.store_id || null;
+    if (flow.business_type === 'deposit_refund' && input.storeId) {
+      const roles = await applicant.getRoles({ attributes: ['role_code'], transaction });
+      const roleCodes = [applicant.role_code, ...roles.map(role => role.role_code)];
+      if (roleCodes.some(code => ['admin', 'boss', 'finance'].includes(code))) config.managerStoreId = input.storeId;
+    }
   }
   if (!input.payload?.managedBusiness && actor.distributorId && subject.distributor_id !== actor.distributorId && !actor.roles?.includes('boss')) {
     throw new Error('审批主题员工不在当前经销商范围内');
