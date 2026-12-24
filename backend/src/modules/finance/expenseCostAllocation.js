@@ -154,6 +154,22 @@ async function summarizeAllocatedExpenses({ storeIds = [], dateMode = 'date', st
     });
   });
 
+  // Actual recoveries after reimbursement reverse the product expense once, in the recovery period.
+  // They are separate source facts; never rewrite the original paid expense or closed month.
+  const recovered = await sequelize.query(`SELECT RECOVERY_ID AS recoveryId, STORE_ID AS storeId,
+      AMOUNT AS amount, RECOVERY_DATE AS recoveryDate, ACCOUNTING_MONTH AS accountingMonth, EXPENSE_ID AS originalExpenseId
+    FROM T_SN_SALES_BONUS_RECOVERY
+    WHERE DESTINATION='company' AND STORE_ID IN (:storeIds)
+      AND ${dateMode === 'accounting_month' ? 'ACCOUNTING_MONTH IN (:monthKeys)' : dateMode === 'financial_period'
+        ? "CONCAT(ACCOUNTING_MONTH,'-01') BETWEEN :startDate AND :endDate" : 'RECOVERY_DATE BETWEEN :startDate AND :endDate'}`,
+    { replacements, type: QueryTypes.SELECT, transaction });
+  for (const row of recovered) {
+    const value = -amount(row.amount);
+    productAmount += value;
+    entries.push({ expenseId: `bonus-recovery:${row.recoveryId}`, originalExpenseId: row.originalExpenseId,
+      storeId: row.storeId, category: 'product', expenseType: '销售红包追回', amount: value,
+      businessDate: dateMode === 'financial_period' ? row.accountingMonth + '-01' : row.recoveryDate });
+  }
   return {
     entries,
     amount: amount(total),

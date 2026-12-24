@@ -11,8 +11,9 @@ function row(event, sales, product, operations, reason = '') {
   const pending = values.some(value => value === null);
   const labels = { sale: '销售', return: '退货', reward_redemption: '会员兑换', policy: '政策收益',
     adjustment: '财务调整', performance_adjustment: '经营纠错', management_pending: '旧快照待核对' };
-  const entryTypeLabel = event.entryType === 'performance_adjustment' && event.adjustmentType === usedRecovery.TYPE
-    ? usedRecovery.LABEL : labels[event.entryType] || event.entryType;
+  const entryTypeLabel = event.entryType === 'performance_adjustment' && event.adjustmentType === 'negative_bearer'
+    ? '负毛利承担调整' : event.entryType === 'performance_adjustment' && event.adjustmentType === usedRecovery.TYPE
+      ? usedRecovery.LABEL : labels[event.entryType] || event.entryType;
   const result = { ...event, entryTypeLabel,
     costState: event.costState || (['sale','return'].includes(event.entryType) ? event.grossProfit === null ? 'pending' : event.grossCost === 0 ? 'confirmed_zero' : 'known' : 'not_applicable'),
     salesGrossProfit: values[0], productGrossProfit: values[1], operationsGrossProfit: values[2],
@@ -37,9 +38,9 @@ function buildEvents(facts) {
     if (event.entryType !== 'policy') continue;
     events.push(row(event, 0, event.productAllocation, 0));
   }
-  for (const event of (facts.managementAdjustments || []).filter(event => Number(event.amount) !== 0 || Number(event.productAmount||0)!==0)) events.push(row({ ...event,
+  for (const event of (facts.managementAdjustments || []).filter(event => Number(event.amount) !== 0 || Number(event.productAmount||0)!==0 || Number(event.operationsAmount||0)!==0)) events.push(row({ ...event,
     eventKey: `performance:${event.eventKey}`, entryNo: event.entryNo || String(event.eventKey), entryType: 'performance_adjustment',
-    status: 'realized', grossProfit: null, grossCost: null, costState: 'not_applicable' }, event.amount, event.productAmount||0, 0));
+    status: 'realized', grossProfit: null, grossCost: null, costState: 'not_applicable' }, event.amount, event.productAmount||0, event.operationsAmount||0));
   for (const event of facts.rewardEvents || []) events.push(row({
     eventKey: `reward:${event.id}`, entryType: 'reward_redemption', entryNo: event.order_no,
     orderNo: '', storeId: event.store_id, storeName: event.store_name, businessDate: date(event.created_at),

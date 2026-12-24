@@ -497,6 +497,7 @@ async function submitExpenseLocked(ctx, transaction) {
 
   const record = await Expense.findByPk(id, {transaction,lock:transaction.LOCK.UPDATE});
   if (!record || record.is_deleted) ctx.throw(404, '支出记录不存在');
+  await require('../sales/snSalesBonus').assertExpense(record, null, transaction);
   if (!canAccessDistributor(user,record.distributor_id)) ctx.throw(403,'无权提交该经销商费用');
   const resubmitting = record.source_type === 'expense' && record.status === 'rejected';
   if (resubmitting && !canManageRejectedExpense(user, record)) ctx.throw(403, '无权重新提交该报销单');
@@ -1052,6 +1053,7 @@ async function createExpense(ctx) {
     if (existingRecord) await validateSavedSchedule(existingRecord, transaction);
     if (!isDraft) assertExpenseSubmissionMonths(ctx, expensePayload, paymentMethod === 'PROFIT_DEDUCTION' ? recipient.performanceMonth : undefined);
     await validateSavedSchedule(expensePayload, transaction);
+    if (existingRecord) await require('../sales/snSalesBonus').assertExpense(existingRecord, expensePayload, transaction);
     if (existingRecord) {
       record = await existingRecord.update(expensePayload, { transaction });
     } else {
@@ -1545,6 +1547,7 @@ async function updateExpenseAttribution(ctx) {
   const user = ctx.state.user || {};
   const record = await Expense.findByPk(ctx.params.id);
   if (!record || record.is_deleted) ctx.throw(404, '报销单不存在');
+  if(String(record.related_order_no || '').startsWith('SNBONUS:')) ctx.throw(400,'销售红包固定归属产品端，请从原报销草稿补充资料');
   if (record.source_type !== 'expense') ctx.throw(400, '采购垫付费用沿用原审批流程，不支持修改归属');
   if (record.status !== 'pending_approval') ctx.throw(400, '只有审批中的费用可以修改归属');
 

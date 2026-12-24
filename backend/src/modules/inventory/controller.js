@@ -613,7 +613,7 @@ async function resolveSnPriceScope(ctx, snId, { requireInStock = false } = {}) {
 async function getSnInventoryList(ctx) {
   const {
     keyword = '', storeId = '', locationId = '', status = '', resourceType = '', resourceStatus = '',
-    specialOnly = '', minAgeDays = '', maxAgeDays = '', productType = '', sortBy = '', page = 1, pageSize = 20
+    bonusOnly = '', specialOnly = '', minAgeDays = '', maxAgeDays = '', productType = '', sortBy = '', page = 1, pageSize = 20
   } = ctx.query;
   const user = ctx.state.user || {};
   const exportMode = Boolean(ctx.state.inventoryExportMode);
@@ -674,6 +674,7 @@ async function getSnInventoryList(ctx) {
     replacements.resourceStatus = resourceStatus;
   }
   if (String(specialOnly) === '1') where.push('sp.PRICE_ID IS NOT NULL');
+  if (String(bonusOnly) === '1') where.push('bp.POLICY_ID IS NOT NULL');
   if (['computer', 'phone', 'tablet', 'desktop', 'accessory', 'option', 'used'].includes(String(productType))) {
     where.push(`${inventoryProductTypeSql()} = :productType`);
     replacements.productType = String(productType);
@@ -700,7 +701,10 @@ async function getSnInventoryList(ctx) {
     LEFT JOIN T_SN_DISTRIBUTOR_PRICE sp
       ON sp.SN_ID = sn.SN_ID
      AND sp.DISTRIBUTOR_ID = st.DISTRIBUTOR_ID
-     AND sp.STATUS = 1`;
+     AND sp.STATUS = 1 AND (sp.EFFECTIVE_START IS NULL OR sp.EFFECTIVE_START <= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00')) AND (sp.EFFECTIVE_END IS NULL OR sp.EFFECTIVE_END >= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00'))
+    LEFT JOIN T_SN_SALES_BONUS_POLICY bp ON bp.SN_ID=sn.SN_ID AND bp.DISTRIBUTOR_ID=st.DISTRIBUTOR_ID
+      AND bp.STATUS=1 AND bp.EFFECTIVE_START <= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00') AND bp.EFFECTIVE_END >= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00')
+      AND NOT EXISTS (SELECT 1 FROM T_SN_SALES_BONUS_AWARD ba WHERE ba.POLICY_ID=bp.POLICY_ID)`;
   const whereSql = ` WHERE ${where.join(' AND ')}`;
   const countRows = await sequelize.query(
     `SELECT COUNT(*) AS total ${joins}${whereSql}`,
@@ -737,6 +741,7 @@ async function getSnInventoryList(ctx) {
        COALESCE(pp.STANDARD_PRICE, 0) AS unified_sale_price,
        COALESCE(pp.RETAIL_PRICE, 0) AS retail_price,
        COALESCE(pp.MIN_SALE_PRICE, 0) AS min_sale_price,
+       bp.POLICY_ID AS bonus_policy_id, bp.AMOUNT AS bonus_amount, bp.EFFECTIVE_END AS bonus_end,
        sp.PRICE_ID AS special_price_id,
        sp.SPECIAL_PRICE AS special_price,
        sp.REMARK AS special_price_remark,
@@ -1400,7 +1405,7 @@ async function buildSpecialProductMap(productIds, distributorId, storeId = '', s
        FROM T_PRODUCT_SN sn
        INNER JOIN T_SN_DISTRIBUTOR_PRICE sp ON sp.SN_ID = sn.SN_ID
                                             AND sp.DISTRIBUTOR_ID = :distributorId
-                                            AND sp.STATUS = 1
+                                            AND sp.STATUS = 1 AND (sp.EFFECTIVE_START IS NULL OR sp.EFFECTIVE_START <= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00')) AND (sp.EFFECTIVE_END IS NULL OR sp.EFFECTIVE_END >= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00'))
                                             AND sp.SPECIAL_PRICE > 0
       WHERE sn.PRODUCT_ID IN (:productIds)
         AND sn.STATUS = 'in_stock'
@@ -4528,6 +4533,7 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
         approval_stage: 'completed',
         update_time: new Date()
       }, { transaction: t });
+      await require('../sales/snSalesBonus').syncReturns(salesReturn.order_id, t);
       const orderItemsForReturn = await OrderItem.findAll({
         where: { order_id: salesReturn.order_id },
         attributes: ['item_id', 'quantity'],

@@ -37,7 +37,7 @@ test('明细损坏或金额不守恒拒绝；历史单据兼容单类型',()=>{
 test('门店分类、总体分类和财务明细同源，整单只计一次',async t=>{
  const M=require('../src/models');let call=0;
  const expense={expenseId:'E',expenseType:'多类型费用',amount:30,sourceStoreId:'S1',distributorId:'D',businessDate:'2026-11-16',attributionType:'STORE',expenseItemsJson:JSON.stringify([{expenseTypeId:'A',expenseType:'交通',amount:10},{expenseTypeId:'B',expenseType:'住宿',amount:20}]),attributionDetails:[{target_type:'store',target_id:'S1',amount:15},{target_type:'store',target_id:'S2',amount:15}]};
- t.mock.method(M.sequelize,'query',async()=>++call<=2?[{storeId:'S1',storeName:'一店',distributorId:'D'},{storeId:'S2',storeName:'二店',distributorId:'D'}]:[expense]);
+ t.mock.method(M.sequelize,'query',async sql=>sql.includes('T_SN_SALES_BONUS_RECOVERY')?[]:++call<=2?[{storeId:'S1',storeName:'一店',distributorId:'D'},{storeId:'S2',storeName:'二店',distributorId:'D'}]:[expense]);
  const result=await require('../src/modules/finance/expenseCostAllocation').summarizeAllocatedExpenses({storeIds:['S1','S2'],startDate:'2026-11-01',endDate:'2026-11-30'});
  a.equal(result.amount,30);a.equal(result.expenseCount,1);a.equal(result.entries.length,4);
  a.equal(result.byType.find(r=>r.expenseType==='住宿').amount,20);

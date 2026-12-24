@@ -793,7 +793,10 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
                 ROUND(MAX(pa.SIGNED_AMOUNT) * CASE WHEN MAX(pa.PRODUCT_ID) IS NOT NULL THEN 1
                   WHEN MAX(oit.ITEM_SUBTOTAL) <> 0 THEN SUM(COALESCE(oi.SUBTOTAL, 0)) / MAX(oit.ITEM_SUBTOTAL)
                   ELSE COUNT(*) / GREATEST(MAX(oit.ITEM_COUNT), 1) END, 2) AS signedAmount,
-                MAX(pa.REASON) AS reason, MAX(pa.ADJUSTMENT_TYPE) AS adjustmentType, MAX(pa.ADJUSTMENT_NO) AS adjustmentNo
+                MAX(pa.REASON) AS reason, MAX(pa.ADJUSTMENT_TYPE) AS adjustmentType, MAX(pa.ADJUSTMENT_NO) AS adjustmentNo,
+                CASE WHEN MAX(JSON_UNQUOTE(JSON_EXTRACT(pa.CORRECTION_DATA, '$.responsibilityVersion'))) = 'NEGATIVE_BEARER_V1'
+                  AND MAX(JSON_UNQUOTE(JSON_EXTRACT(pa.CORRECTION_DATA, '$.bearer.type'))) = 'store'
+                  THEN 0 ELSE NULL END AS storeSignedAmount
            FROM T_PERFORMANCE_PROFIT_ADJUSTMENT pa JOIN T_ORDER o ON o.ORDER_ID = pa.ORDER_ID
            ${orderItemTotalsJoin()}
            JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID AND (pa.PRODUCT_ID IS NULL OR pa.PRODUCT_ID = oi.PRODUCT_ID)
@@ -808,7 +811,10 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
               pa.SIGNED_AMOUNT AS signedAmount,
               pa.REASON AS reason,
               pa.ADJUSTMENT_TYPE AS adjustmentType,
-              pa.ADJUSTMENT_NO AS adjustmentNo
+              pa.ADJUSTMENT_NO AS adjustmentNo,
+              CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(pa.CORRECTION_DATA, '$.responsibilityVersion')) = 'NEGATIVE_BEARER_V1'
+                AND JSON_UNQUOTE(JSON_EXTRACT(pa.CORRECTION_DATA, '$.bearer.type')) = 'store'
+                THEN 0 ELSE NULL END AS storeSignedAmount
          FROM T_PERFORMANCE_PROFIT_ADJUSTMENT pa
          INNER JOIN T_ORDER o ON o.ORDER_ID = pa.ORDER_ID
         WHERE pa.STATUS = 'approved'

@@ -36,7 +36,7 @@ function aggregateOperatingProfit(orders, adjustments, filters = {}) {
   }
   for (const adjustment of adjustments) {
     const order = orderMap.get(String(adjustment.orderId));
-    if (order) get(order.store_id, order.store_name).approvedAdjustment += Number(adjustment.signedAmount || 0);
+    if (order) get(order.store_id, order.store_name).approvedAdjustment += Number(adjustment.storeSignedAmount ?? adjustment.signedAmount ?? 0);
   }
   if (filters.employeeId) {
     const { buildEmployeePerformance } = require('./dashboardService');

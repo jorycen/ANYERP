@@ -85,6 +85,12 @@ router.get('/subsidy-photos/batch-download', subsidyPhotoRoles, downloadAllSubsi
 router.get('/subsidy-photos/:orderId/download', subsidyPhotoRoles, downloadSubsidyPhotosArchive);
 router.get('/subsidy-photos/:orderId/files/:photoId', subsidyPhotoRoles, downloadSubsidyPhoto);
 router.post('/subsidy-photos/:orderId', subsidyPhotoRoles, subsidyPhotoUpload.array('files', 20), replaceSubsidyPhotos);
+const snSalesBonus = require('./snSalesBonus');
+const snBonusMenu = require('../../utils/webMenuAccess').requireMenu('/sales/sn-bonus');
+router.get('/sn-bonus', requireRole('boss', 'admin', 'finance'), snBonusMenu, snSalesBonus.list);
+router.post('/sn-bonus/register', requireRole('boss'), snBonusMenu, snSalesBonus.register);
+router.post('/sn-bonus/batches/:batchId/rebuild-expense', requireRole('boss'), snBonusMenu, snSalesBonus.rebuild);
+router.post('/sn-bonus/:awardId/recover', requireRole('boss', 'finance'), snBonusMenu, snSalesBonus.recover);
 router.get('/return-requests', listSalesReturnRequests);
 router.post('/return-requests', enforceStoreOwnership, requestSalesReturn);
 router.post('/return-requests/:returnId/review', reviewSalesReturn);

@@ -42,6 +42,8 @@ router.get('/summary-export-ticket', createSummaryExportTicket);
 router.get('/summary-export', exportSummaryList);
 router.post('/supplier-inventory/import', requireRole('manager', 'admin'), upload.single('file'), importSupplierInventory);
 router.get('/sn-inventory-list', getSnInventoryList);
+router.get('/sn/:snId/sales-policy', requireRole('admin'), require('../sales/snSalesBonus').getPolicy);
+router.put('/sn/:snId/sales-policy', requireRole('admin'), require('../sales/snSalesBonus').setPolicy);
 router.get('/sn-inventory-list/export', exportSnInventoryList);
 router.put('/sn/:snId/special-price', requireRole('admin'), setSnSpecialPrice);
 router.delete('/sn/:snId/special-price', requireRole('admin'), cancelSnSpecialPrice);

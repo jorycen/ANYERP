@@ -27,6 +27,18 @@ function policyIncomeSql() {
     e.AMOUNT AS GROSS_PROFIT_AMOUNT, 0 AS COST_PENDING_AMOUNT, 'posted' AS STATUS, 'REBATE_FULL_MATCH_V1' AS FORMULA_VERSION
     FROM T_PRODUCT_PROFIT_INCOME e JOIN T_STORE s ON s.STORE_ID = e.STORE_ID`;
 }
+function bearerIncomeSql() {
+  const date = require('./commissionDates').adjustmentSql('pa');
+  return `SELECT 'bearer' AS ENTRY_TYPE, pa.ADJUSTMENT_ID AS ENTRY_ID, pa.ADJUSTMENT_NO AS ENTRY_NO,
+    pa.ORDER_ID AS SOURCE_ORDER_ID, pa.ORDER_NO AS SOURCE_ORDER_NO, s.DISTRIBUTOR_ID, s.REGION_ID,
+    pa.STORE_ID, ${date} AS BUSINESS_DATE, 0 AS PRODUCT_PRICING_AMOUNT, 0 AS PURCHASE_COST_AMOUNT,
+    -pa.SIGNED_AMOUNT AS GROSS_PROFIT_AMOUNT, 0 AS COST_PENDING_AMOUNT, 'posted' AS STATUS,
+    'NEGATIVE_BEARER_V1' AS FORMULA_VERSION
+    FROM T_PERFORMANCE_PROFIT_ADJUSTMENT pa JOIN T_STORE s ON s.STORE_ID = pa.STORE_ID
+    WHERE pa.STATUS = 'approved' AND pa.ADJUSTMENT_TYPE = 'negative_bearer'
+      AND JSON_UNQUOTE(JSON_EXTRACT(pa.CORRECTION_DATA, '$.responsibilityVersion')) = 'NEGATIVE_BEARER_V1'
+      AND JSON_UNQUOTE(JSON_EXTRACT(pa.CORRECTION_DATA, '$.bearer.type')) = 'product'`;
+}
 function pendingPolicySql() {
   const snapshot = "IF(JSON_VALID(t.REWARD_SNAPSHOT_JSON), t.REWARD_SNAPSHOT_JSON, '{}')";
   return `SELECT CASE WHEN r.RESOURCE_TYPE = 'EDU_SUBSIDY' THEN 'education' ELSE 'manufacturer' END AS ENTRY_TYPE,
@@ -47,4 +59,4 @@ function pendingPolicySql() {
         OR (r.RESOURCE_TYPE = 'EDU_SUBSIDY' AND r.SOURCE_TYPE = 'SALE_USE'
           AND JSON_EXTRACT(${snapshot}, '$.accountingVersion') = 2))`;
 }
-module.exports = { externalAmountSql, externalIncomeSql, policyIncomeSql, pendingPolicySql };
+module.exports = { externalAmountSql, externalIncomeSql, policyIncomeSql, pendingPolicySql, bearerIncomeSql };

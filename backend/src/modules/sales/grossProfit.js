@@ -615,7 +615,7 @@ async function resolveSupplierContext(items, order, transaction) {
   return { snMap, latestInboundByProduct, supplierMap };
 }
 
-async function buildProductPricingDetails(orderId, transaction) {
+async function buildProductPricingDetails(orderId, transaction, pricingAt = null) {
   const order = await Order.findByPk(orderId, { transaction, raw: true });
   const items = await OrderItem.findAll({ where: { order_id: orderId }, transaction });
   const productIds = [...new Set(items.map(item => item.product_id).filter(Boolean))];
@@ -659,6 +659,7 @@ async function buildProductPricingDetails(orderId, transaction) {
         where: {
           distributor_id: store.distributor_id,
           status: 1,
+          ...require('./snBonusRules').validWhere(pricingAt || order.archive_time || new Date()),
           [Op.or]: [
             ...(snIds.length ? [{ sn_id: { [Op.in]: snIds } }] : []),
             ...(snCodes.length ? [{ sn_code: { [Op.in]: snCodes } }] : [])
@@ -814,7 +815,11 @@ async function createSalesReturnGrossProfitLedger({ returnRequest, transaction =
     transaction,
     lock: transaction?.LOCK?.UPDATE
   });
-  if (existing.length > 0) return existing;
+  if (existing.length > 0) {
+    const sourceOrder = await Order.findByPk(returnRequest.order_id, { transaction, lock: transaction?.LOCK?.UPDATE });
+    if (sourceOrder) await require('./negativeProfitTransfer').reverseReturn(sourceOrder, returnRequest, transaction);
+    return existing;
+  }
 
   const order = await Order.findByPk(returnRequest.order_id, { transaction, lock: transaction?.LOCK?.UPDATE });
   if (!order) throw new Error(`销售退单对应的原订单不存在：${returnRequest.order_id}`);
@@ -892,6 +897,7 @@ async function createSalesReturnGrossProfitLedger({ returnRequest, transaction =
       create_time: new Date()
     }, { transaction }));
   }
+  await require('./negativeProfitTransfer').reverseReturn(order, returnRequest, transaction);
   return rows;
 }
 
@@ -1031,6 +1037,7 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
   force = false,
   final = null,
   persist = true,
+  pricingAt = null,
   requireComplete = false
 } = {}) {
   const order = await Order.findByPk(orderId, { transaction });
@@ -1056,7 +1063,7 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
     : EXTERNAL_SHARE_FORMULA_VERSION;
   const [paymentDetails, productPricingDetails, supplementDetails] = await Promise.all([
     buildPaymentDetails(order, existing, transaction),
-    frozenInputs ? Promise.resolve(parseJsonArray(existing.product_pricing_details)) : buildProductPricingDetails(orderId, transaction),
+    frozenInputs ? Promise.resolve(parseJsonArray(existing.product_pricing_details)) : buildProductPricingDetails(orderId, transaction, pricingAt),
     buildSupplementDetails(orderId, transaction)
   ]);
   if (!frozenInputs && String(order.invoice_status).trim() !== '不开票' && mallCouponTax(paymentDetails).faceAmount > 0) {
@@ -1274,6 +1281,7 @@ async function refreshOutdatedGrossProfitSnapshots({ onProgress } = {}) {
 }
 
 module.exports = {
+  normalizeGrossProfitParticipants,
   FORMULA_VERSION,
   CURRENT_FORMULA_VERSIONS,
   EXTERNAL_SHARE_FORMULA_VERSION,

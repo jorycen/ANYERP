@@ -2892,6 +2892,8 @@ async function getRecentPriceChanges(ctx) {
           JOIN T_PRODUCT p ON p.PRODUCT_ID = l.PRODUCT_ID
          WHERE l.STATUS = 'effective'
            AND l.PRICE_FIELD IN ('retail_price', 'standard_price', 'min_sale_price')
+           AND l.OLD_PRICE > 0
+           AND l.NEW_PRICE > 0
            AND l.OLD_PRICE <> l.NEW_PRICE
            AND p.IS_DELETED = 0
            AND p.STATUS = 1

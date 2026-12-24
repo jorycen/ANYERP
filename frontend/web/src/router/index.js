@@ -41,6 +41,7 @@ const routes = [
         name: 'Dashboard',
         component: () => import('../views/Dashboard.vue')
       },
+      { path: 'sales/sn-bonus', name:'SalesSnBonus', component:()=>import('../views/SalesSnBonus.vue'), meta:{requireMenu:true} },
       {
         path: 'sales/order',
         name: 'Sales',

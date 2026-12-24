@@ -81,7 +81,9 @@ async function captureSn(value,options={}){
 }
 async function captureInventory(value,options={}){
   if(!ready)return;const M=require('../../models'),F=require('./foundation'),inv=value.toJSON?value.toJSON():value;
-  const previous=options.previousInventory||(value.isNewRecord===false?value._previousDataValues:null);
+  // Use the pre-write balance frozen in hook options. A materialized post-save
+  // instance must not turn the received quantity into unknown opening stock.
+  const previous=options.foundationNewInventory ? null : options.previousInventory||(value.isNewRecord===false?value._previousDataValues:null);
   if(!options.transaction)return M.sequelize.transaction(transaction=>captureInventory(inv,{...options,previousInventory:previous,transaction}));
   const transaction=options.transaction,product=await M.Product.findByPk(inv.product_id,{raw:true,transaction});if(!product||Number(product.need_sn)===1)return;
   const price=await M.ProductPrice.findOne({where:{product_id:inv.product_id,status:1},raw:true,transaction});
@@ -130,6 +132,11 @@ async function captureInventory(value,options={}){
   }
 }
 function install(M){
+  M.Inventory.addHook('beforeSave','inventoryFoundationBeforeSave', (row,opts)=>{
+    opts.foundationNewInventory=row.isNewRecord;
+    if (!row.isNewRecord && !opts.previousInventory) opts.previousInventory={...row._previousDataValues};
+  });
+  M.Inventory.addHook('beforeBulkCreate','inventoryFoundationNewBatch', (rows,opts)=>{opts.foundationNewInventory=true;});
   const attach=(model,capture)=>{
     model.addHook('afterSave','inventoryFoundation',capture);
     model.addHook('afterBulkCreate','inventoryFoundation',async(rows,opts)=>{for(const row of rows)await capture(row,opts);});

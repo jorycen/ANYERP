@@ -1,5 +1,43 @@
 const test=require('node:test'),a=require('node:assert/strict'),M=require('../src/models'),F=require('../src/modules/inventory/foundation'),I=require('../src/modules/inventory/foundationIntake'),V=require('../src/modules/sales/purchaseVat');
 const tx={LOCK:{UPDATE:'UPDATE'}};
+
+test('首次非SN采购保存前冻结零余额，保存后不会把新收1件误作旧库存',async t=>{
+  I.enable();const created=[];
+  t.mock.method(M.Product,'findByPk',async()=>({name:'配件',need_sn:0}));
+  t.mock.method(M.ProductPrice,'findOne',async()=>({cost_price:245}));
+  t.mock.method(M.Location,'findByPk',async()=>({type:'normal_qty'}));
+  t.mock.method(M.InventoryFoundationRef,'findByPk',async()=>null);
+  t.mock.method(M.InventoryFoundationRef,'create',async()=>{});
+  t.mock.method(M.InventoryFoundation,'findByPk',async()=>null);
+  t.mock.method(M.InventoryFoundation,'create',async x=>{created.push(x);return x;});
+  const row=M.Inventory.build({inventory_id:'I',product_id:'P',store_id:'S',location_id:'L',normal_qty:1});
+  const options={transaction:tx,foundationReceipt:{productId:'P',unitCost:'99.00',invoiceType:'专票13%',purchaseId:'PR',receiptItemId:5903}};
+  await M.Inventory.runHooks('beforeSave',row,options);
+  row.isNewRecord=false;row._previousDataValues={...row.dataValues};
+  await I.captureInventory(row,options);
+  a.equal(created[0].purchase_cost,99);a.equal(created[0].invoice_type,'专票13%');
+  a.equal(created[0].source_data.priorQuantity,0);
+  a.deepEqual(created[0].source_data.costLayers,[{origin:'purchase:PR:5903',quantity:1,unitCost:99,invoiceType:'专票13%',estimated:false}]);
+});
+
+test('既有零库存补货保存前冻结旧数量，保存后变化的实例快照不吞掉采购成本',async t=>{
+  I.enable();const created=[];
+  t.mock.method(M.Product,'findByPk',async()=>({name:'配件',need_sn:0}));
+  t.mock.method(M.ProductPrice,'findOne',async()=>({cost_price:245}));
+  t.mock.method(M.Location,'findByPk',async()=>({type:'normal_qty'}));
+  t.mock.method(M.InventoryFoundationRef,'findByPk',async()=>null);
+  t.mock.method(M.InventoryFoundationRef,'create',async()=>{});
+  t.mock.method(M.InventoryFoundation,'findByPk',async()=>null);
+  t.mock.method(M.InventoryFoundation,'create',async x=>{created.push(x);return x;});
+  const row=M.Inventory.build({inventory_id:'I',product_id:'P',store_id:'S',location_id:'L',normal_qty:0},{isNewRecord:false,raw:true});
+  row.set('normal_qty',1);
+  const options={transaction:tx,foundationReceipt:{productId:'P',unitCost:99,invoiceType:'专票13%',purchaseId:'PR',receiptItemId:5903}};
+  await M.Inventory.runHooks('beforeSave',row,options);
+  row._previousDataValues={...row.dataValues};
+  await I.captureInventory(row,options);
+  a.equal(created[0].purchase_cost,99);a.equal(created[0].invoice_type,'专票13%');
+  a.equal(created[0].source_data.priorQuantity,0);
+});
 test('SN重新入库建立新周期基础档案，旧销售所用档案保持',async t=>{
   I.enable();const old={basis_id:F.id('sn:S:original'),purchase_cost:1000},records=new Map([[old.basis_id,old]]),ref={basis_id:old.basis_id,async update(x){Object.assign(this,x);}};
   t.mock.method(M.SnLog,'findAll',async()=>[{sn_id:'S',log_id:'REENTRY',create_time:'2026-11-01'}]);

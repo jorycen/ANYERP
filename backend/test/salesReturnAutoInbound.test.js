@@ -17,6 +17,8 @@ sales.releaseDepositRedemptionForOrder = async (order, transaction) => effects.p
 require('../src/modules/inventory/controller');
 
 async function fixture(t, { sn = true, partial = false, missingLocation = false, stage = 'pending_distributor', failSettlement = false } = {}) {
+  // This fixture has no company SN rewards; the reward state machine has its own transactional tests.
+  t.mock.method(require('../src/modules/sales/snBonusModels').Award, 'findAll', async () => []);
   effects.length = 0;
   const tx = { LOCK: { UPDATE: 'UPDATE' } };
   const state = { commits: 0, rollbacks: 0, transactions: 0, logs: [] };

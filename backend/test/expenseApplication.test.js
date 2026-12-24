@@ -187,6 +187,7 @@ test('当前审批人可切换产品端或跨经销商分摊，保存前重查�
 test('经营统计计入来自其他经销商的门店分摊，合并查询不重复计整笔费用', async t => {
   let index = 0;
   t.mock.method(M.sequelize, 'query', async sql => {
+    if (sql.includes('T_SN_SALES_BONUS_RECOVERY')) return [];
     index++;
     if (index === 1 || index === 2) return [{ storeId: 'S2', storeName: '门店二', distributorId: 'D2' }];
     assert.match(sql, /JSON_TABLE/);

@@ -16,7 +16,7 @@ const {
 } = require('../../models');
 const { Op, QueryTypes } = require('sequelize');
 const { generateUUID } = require('../../utils');
-const { externalIncomeSql, policyIncomeSql, pendingPolicySql } = require('./productIncomeSql');
+const { externalIncomeSql, policyIncomeSql, pendingPolicySql, bearerIncomeSql } = require('./productIncomeSql');
 
 const PRODUCT_SETTLEMENT_FORMULA_VERSION = 'PRODUCT_GP_V1_20260831';
 const ARCHIVED_ORDER_STATUSES = new Set(['已归档', 'completed', 'archived']);
@@ -318,7 +318,7 @@ function buildProductSettlementEntrySql({
     conditions.push('entries.STATUS = :status');
     replacements.status = status;
   }
-  if (['sale', 'return', 'education', 'manufacturer', 'external', 'external_return'].includes(entryType)) {
+  if (['sale', 'return', 'education', 'manufacturer', 'external', 'external_return', 'bearer'].includes(entryType)) {
     conditions.push('entries.ENTRY_TYPE = :entryType');
     replacements.entryType = entryType;
   }
@@ -396,6 +396,8 @@ function buildProductSettlementEntrySql({
           ${pendingPolicySql()}
           UNION ALL
           ${externalIncomeSql()}
+          UNION ALL
+          ${bearerIncomeSql()}
         ) entries
         LEFT JOIN T_STORE store ON store.STORE_ID = entries.STORE_ID
        WHERE ${conditions.join(' AND ')}`,
@@ -461,7 +463,7 @@ async function listProductSettlementOrders({
     `SELECT COUNT(*) AS total,
             ROUND(COALESCE(SUM(PRODUCT_PRICING_AMOUNT), 0), 2) AS productPricingAmount,
             ROUND(COALESCE(SUM(PURCHASE_COST_AMOUNT), 0), 2) AS purchaseCostAmount,
-            ROUND(COALESCE(SUM(CASE WHEN STATUS = 'posted' AND ENTRY_TYPE IN ('sale','return') THEN GROSS_PROFIT_AMOUNT ELSE 0 END), 0), 2) AS grossProfitAmount,
+            ROUND(COALESCE(SUM(CASE WHEN STATUS = 'posted' AND ENTRY_TYPE IN ('sale','return','bearer') THEN GROSS_PROFIT_AMOUNT ELSE 0 END), 0), 2) AS grossProfitAmount,
             ROUND(COALESCE(SUM(CASE WHEN STATUS = 'posted' AND ENTRY_TYPE IN ('external','external_return') THEN GROSS_PROFIT_AMOUNT ELSE 0 END), 0), 2) AS externalFeeAmount,
             ROUND(COALESCE(SUM(CASE WHEN STATUS = 'posted' AND ENTRY_TYPE IN ('education','manufacturer') THEN GROSS_PROFIT_AMOUNT ELSE 0 END), 0), 2) AS realizedPolicyIncomeAmount,
             ROUND(COALESCE(SUM(CASE WHEN STATUS = 'policy_pending' THEN GROSS_PROFIT_AMOUNT ELSE 0 END), 0), 2) AS estimatedPolicyIncomeAmount,
@@ -502,7 +504,8 @@ async function listProductSettlementOrders({
     items: rows.map(row => ({
       items: details.get(`${row.ENTRY_TYPE}:${row.ENTRY_ID}`) || [],
       pendingCostReason: (details.get(`${row.ENTRY_TYPE}:${row.ENTRY_ID}`) || []).filter(item => item.pendingReason).map(item => `${item.product_name || item.pn_code || '商品'}：${item.pendingReason}`).join('；') || (row.STATUS === 'cost_pending' ? '缺少明细，请核查历史结算数据' : ''),
-      calculationNote: ['education', 'manufacturer'].includes(row.ENTRY_TYPE)
+      calculationNote: row.ENTRY_TYPE === 'bearer' ? '审批确认的负毛利承担；与销售端等额反向，公司总毛利不变；退货按累计比例冲回'
+        : ['education', 'manufacturer'].includes(row.ENTRY_TYPE)
         ? (row.STATUS === 'policy_pending' ? '返利池待整笔核销，暂不计入产品端毛利' : '返利整笔核销确认收益；撤销核销按原确认额负向冲回')
         : ['external', 'external_return'].includes(row.ENTRY_TYPE) ? '原销售归档快照已扣外调费转入产品端；退单按原销售冲回比例扣回'
         : row.STATUS === 'cost_pending' ? '存在待补商品，整单提货差暂不确认；待补金额为待补商品定价额' : '产品定价合计 − 实际采购成本合计；退货按原结算快照负向冲回',

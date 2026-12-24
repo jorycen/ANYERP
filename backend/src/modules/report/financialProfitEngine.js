@@ -246,8 +246,13 @@ async function loadFacts(filters, calculateOrder, transaction) {
       SIGNED_AMOUNT amount, ADJUSTMENT_TYPE adjustmentType, CORRECTION_DATA correctionData
       FROM T_PERFORMANCE_PROFIT_ADJUSTMENT pa WHERE STATUS = 'approved' AND STORE_ID IN (:storeIds)
       AND DATE(${performanceDate}) BETWEEN :start AND :end`, p, transaction);
-  const managementAdjustments = performance.map(({correctionData,...row}) => ({ ...row, businessDate: date(row.businessDate), amount: money(row.amount),
-    productAmount: parse(correctionData || '{}').postingVersion === 'APPROVED_DIFFERENCE_V2' ? money(parse(correctionData).result?.productDelta || 0) : 0 }));
+  const managementAdjustments = performance.map(({correctionData,...row}) => {
+    const transfer = require('../sales/negativeProfitTransfer').projection(correctionData, row.amount);
+    return { ...row, businessDate: date(row.businessDate), amount: transfer ? transfer.sales : money(row.amount),
+      operationsAmount: transfer?.operations || 0, bearerType: transfer?.type,
+      productAmount: transfer ? transfer.product : parse(correctionData || '{}').postingVersion === 'APPROVED_DIFFERENCE_V2'
+        ? money(parse(correctionData).result?.productDelta || 0) : 0 };
+  });
   const rewardEvents = await require('../customerOps/profitEvents').events({ storeIds: filters.storeIds },
     require('./dashboardService').buildRanges(filters).current, (sql, replacements) => select(sql, replacements, transaction));
   return { items, policyItems, rewardEvents, expenseEntries: (expenseSummary.entries || []).map(row => { const raw = finish({ ...row, eventKey: expenseEventKey(row), entryNo: row.expenseId, entryType: 'expense', businessDate: date(row.businessDate), grossRevenue: 0, grossCost: row.amount, bookCost: row.amount, grossProfit: 0, status: 'estimated', policyImpact: 0 }); return applyReview(raw, reviewMap.get(raw.eventKey)); }).concat(expenseAdjustments), periods, adjustmentRows, managementAdjustments };

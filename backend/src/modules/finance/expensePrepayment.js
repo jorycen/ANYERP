@@ -48,6 +48,10 @@ async function postPayment({ expense, paymentId, sourceType, amount, paidAt, dis
 }
 
 async function postSettlementPayment(settlement, payment, user, transaction) {
+  if (settlement.source_type === 'expense' && settlement.source_id) {
+    const rewardExpense = await Expense.findByPk(settlement.source_id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (rewardExpense) await require('../sales/snSalesBonus').assertExpense(rewardExpense, null, transaction);
+  }
   if (settlement.settlement_type !== 'expense' || !settlement.source_id) return;
   const expense = await Expense.findByPk(settlement.source_id, { transaction });
   return postPayment({

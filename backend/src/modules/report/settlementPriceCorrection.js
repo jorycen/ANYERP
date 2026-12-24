@@ -274,6 +274,8 @@ function display(row, user) {
   // Original snapshots include purchase costs and must not leak through a report/approval response.
   const output = { ...row };
   delete output.correction_data;
+  if (row.adjustment_type === 'negative_bearer') return { ...output, correction_type_name: '负毛利承担调整',
+    negative_profit_bearer: saved.bearer, correction_sales_delta: require('../sales/negativeProfitTransfer').projection(saved, row.signed_amount)?.sales };
   if (!isCorrection(row.adjustment_type)) return output;
   if (Array.isArray(output.attachments)) output.attachments = output.attachments.map(file => ({
     attachment_id: file.attachment_id, original_name: file.original_name, mime_type: file.mime_type,

@@ -195,7 +195,10 @@ async function loadActuals(storeIds, startAt, endAt, archiveScope = 'archived', 
   }
 
   const adjustmentRows = await recordDatabaseStage('taskAdjustments', () => sequelize.query(`
-    SELECT pa.ORDER_ID AS orderId, SUM(pa.SIGNED_AMOUNT) AS signedAmount, o.STORE_ID AS storeId, o.CREATE_STAFF_ID AS createStaffId, o.CREATE_USER AS createUser, o.AUXILIARY_SALES_LIST AS auxiliarySalesList
+    SELECT pa.ORDER_ID AS orderId, SUM(pa.SIGNED_AMOUNT) AS signedAmount,
+      SUM(CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(pa.CORRECTION_DATA, '$.responsibilityVersion')) = 'NEGATIVE_BEARER_V1'
+        AND JSON_UNQUOTE(JSON_EXTRACT(pa.CORRECTION_DATA, '$.bearer.type')) = 'store' THEN 0 ELSE pa.SIGNED_AMOUNT END) AS storeSignedAmount,
+      o.STORE_ID AS storeId, o.CREATE_STAFF_ID AS createStaffId, o.CREATE_USER AS createUser, o.AUXILIARY_SALES_LIST AS auxiliarySalesList
       FROM T_PERFORMANCE_PROFIT_ADJUSTMENT pa
       INNER JOIN T_ORDER o ON o.ORDER_ID = pa.ORDER_ID
      WHERE pa.STATUS = 'approved'
@@ -203,15 +206,15 @@ async function loadActuals(storeIds, startAt, endAt, archiveScope = 'archived', 
        AND COALESCE(TRIM(o.CUSTOMER_SOURCE), '') NOT LIKE :internalTransferSource
        AND ${orderStatusFilter}
        AND o.STORE_ID IN (:storeIds)
-       AND (CASE WHEN pa.ADJUSTMENT_NO LIKE 'AUTO-CARE-RET-%' OR pa.ADJUSTMENT_NO LIKE 'EDUR-%' OR pa.ADJUSTMENT_NO LIKE 'INVOICE-PERIOD-%' THEN pa.CREATE_TIME ELSE o.CREATE_TIME END) >= :startAt
-       AND (CASE WHEN pa.ADJUSTMENT_NO LIKE 'AUTO-CARE-RET-%' OR pa.ADJUSTMENT_NO LIKE 'EDUR-%' OR pa.ADJUSTMENT_NO LIKE 'INVOICE-PERIOD-%' THEN pa.CREATE_TIME ELSE o.CREATE_TIME END) < :endAt
+       AND (CASE WHEN pa.ADJUSTMENT_TYPE = 'negative_bearer' THEN pa.ADMIN_REVIEW_TIME WHEN pa.ADJUSTMENT_NO LIKE 'AUTO-CARE-RET-%' OR pa.ADJUSTMENT_NO LIKE 'EDUR-%' OR pa.ADJUSTMENT_NO LIKE 'INVOICE-PERIOD-%' THEN pa.CREATE_TIME ELSE o.CREATE_TIME END) >= :startAt
+       AND (CASE WHEN pa.ADJUSTMENT_TYPE = 'negative_bearer' THEN pa.ADMIN_REVIEW_TIME WHEN pa.ADJUSTMENT_NO LIKE 'AUTO-CARE-RET-%' OR pa.ADJUSTMENT_NO LIKE 'EDUR-%' OR pa.ADJUSTMENT_NO LIKE 'INVOICE-PERIOD-%' THEN pa.CREATE_TIME ELSE o.CREATE_TIME END) < :endAt
      GROUP BY pa.ORDER_ID, o.STORE_ID, o.CREATE_STAFF_ID, o.CREATE_USER, o.AUXILIARY_SALES_LIST`, { replacements, type: QueryTypes.SELECT }));
   await primeOrderScopes(adjustmentRows);
   for (const row of adjustmentRows) {
     if(abilityScope&&orderScopeCache.get(String(row.orderId))===false)continue;
     const storeActual = storeActuals.get(String(row.storeId)) || createActual();
-    storeActual.grossProfit += number(row.signedAmount);
-    storeActual.unallocatedProfit ||= !!number(row.signedAmount);
+    storeActual.grossProfit += number(row.storeSignedAmount ?? row.signedAmount);
+    storeActual.unallocatedProfit ||= !!number(row.storeSignedAmount ?? row.signedAmount);
     storeActuals.set(String(row.storeId), storeActual);
     const order = orders.get(String(row.orderId)) || { create_staff_id: row.createStaffId, create_user: row.createUser, auxiliary_sales_list: row.auxiliarySalesList };
     const participants = order ? normalizeParticipants(order) : [];

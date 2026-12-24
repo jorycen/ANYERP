@@ -79,6 +79,7 @@ test('cost tool scopes access, refuses stale preview, updates sale and return wi
 
 test('withdrawn excluded by recognized whitelist and product expense never charged to store', async t => {
   t.mock.method(M.sequelize, 'query', async sql => {
+    if (sql.includes('T_SN_SALES_BONUS_RECOVERY')) return [];
     if (!sql.includes('FROM T_EXPENSE')) return [{ storeId: 'S', distributorId: 'D' }];
     assert.match(sql, /STATUS IN \('pending_payment', 'pending', 'processing', 'approved', 'paid'\)/);
     return [ { expenseId: 'P', amount: 795, attributionType: 'PRODUCT_SIDE', sourceStoreId: 'S' },

@@ -710,7 +710,8 @@ test('web menus preserve custom sorting, disabled status and revocations on star
   await sequelize.query("DELETE FROM T_ROLE_MENU WHERE ROLE_ID='2' AND MENU_ID IN (SELECT MENU_ID FROM T_MENU WHERE PATH='/shop')");
   await ensureWebMenus(sequelize);
   const [rows] = await sequelize.query('SELECT * FROM T_MENU');
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 6);
+  assert.equal(rows.filter(row => row.PATH === '/sales/sn-bonus').length, 1);
   const thresholds = rows.find(r => r.PATH === '/inventory/thresholds');
   assert.equal(thresholds.SORT_ORDER, 33);
   assert.equal(thresholds.PARENT_ID, 'parent');

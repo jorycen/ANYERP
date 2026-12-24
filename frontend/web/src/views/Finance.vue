@@ -2558,6 +2558,12 @@ onMounted(() => {
   loadAccountList()
 })
 
+onMounted(async () => {
+  const id=String(route.query.expenseId || '')
+  if (!id) return
+  try { const res=await api.getExpenseDetail(id); if(res.code===0) handleEditExpense(res.data) }
+  catch(error) { ElMessage.error(error.response?.data?.message || '加载报销草稿失败') }
+})
 watch(() => route.path, syncTabFromRoute)
 watch(() => route.query.source, () => {
   if (route.path === '/finance/payable') onPayableFilterChange()

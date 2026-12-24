@@ -459,6 +459,12 @@ async function runSchemaMigrations() {
       'ALTER TABLE T_ORDER_ITEM ADD COLUMN EDUCATION_SUBSIDY_AMOUNT DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT "本商品行教育优惠金额" AFTER PRODUCT_ID'
     );
   }
+  const snBonusSchema = fs.readFileSync(path.join(__dirname, '../../db_migrations/20261224_sn_sales_bonus.sql'), 'utf8');
+  for (const statement of snBonusSchema.split(';').map(s => s.trim()).filter(Boolean)) await sequelize.query(statement);
+  await checkAndAddColumn('T_SN_DISTRIBUTOR_PRICE', 'EFFECTIVE_START', 'DATETIME NULL');
+  await checkAndAddColumn('T_SN_DISTRIBUTOR_PRICE', 'EFFECTIVE_END', 'DATETIME NULL');
+  await sequelize.query('SELECT EFFECTIVE_START, EFFECTIVE_END FROM T_SN_DISTRIBUTOR_PRICE LIMIT 0');
+  await sequelize.query("INSERT IGNORE INTO T_EXPENSE_TYPE (TYPE_ID,NAME,SORT_ORDER,STATUS,REMARK,CREATE_TIME,UPDATE_TIME) VALUES ('SN_SALES_BONUS','销售红包奖励',90,1,'公司SN销售奖励，产品端承担',NOW(),NOW())");
   await ensureSerializedInventorySchema();
   await ensureSalesCashRebateSchema();
   await backfillCompanyClaimSettlementSuppliers();

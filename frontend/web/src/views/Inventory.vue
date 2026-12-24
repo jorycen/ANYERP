@@ -329,7 +329,8 @@
             <el-table-column label="统一售价" width="110" align="right">
               <template #default="{ row }">¥{{ formatMoney(row.unified_sale_price) }}</template>
             </el-table-column>
-        <el-table-column label="SN特价" width="110" align="right">
+        <el-table-column label="公司销售红包" width="140"><template #default="{row}"><el-tag v-if="row.bonus_amount" type="warning">¥{{ formatMoney(row.bonus_amount) }}</el-tag><span v-else>-</span></template></el-table-column>
+    <el-table-column label="SN特价" width="110" align="right">
               <template #default="{ row }">
                 <el-tag v-if="row.is_special_price" type="danger">¥{{ formatMoney(row.special_price) }}</el-tag>
                 <span v-else>-</span>
@@ -349,7 +350,7 @@
                 <el-button v-if="row.status === 'in_stock'" link type="warning" @click="openSnLocationDialog(row)">调整库位</el-button>
                 <el-button v-if="canStartSnPurchase(row)" link type="success" @click="openSnPurchase(row)">发起采购申请</el-button>
                 <el-button v-if="row.status === 'in_stock'" link type="info" @click="openTransferDialog(row)">调拨</el-button>
-                <el-button v-if="canManageSnPrice" link type="primary" @click="openSnSpecialPrice(row)">{{ row.is_special_price ? '修改特价' : '设为特价' }}</el-button>
+                <el-button v-if="canManageSnPrice" link type="primary" @click="openSnSpecialPrice(row)">设置特价及销售红包</el-button>
                 <el-button v-if="canManageSnPrice && row.is_special_price" link type="danger" @click="cancelSnSpecialPrice(row)">取消特价</el-button>
                 <el-button v-if="canManageSnPrice" link type="info" @click="openSnPriceHistory(row)">记录</el-button>
               </template>
@@ -1085,7 +1086,7 @@
     </el-dialog>
 
     <!-- SN特价设置 -->
-    <el-dialog v-model="snSpecialPriceVisible" :title="snSpecialPriceForm.isSpecial ? '修改SN特价' : '设置SN特价'" width="520px">
+    <el-dialog v-model="snSpecialPriceVisible" title="设置特价及销售红包" width="620px">
       <el-descriptions :column="1" border>
         <el-descriptions-item label="SN">{{ snSpecialPriceForm.snCode }}</el-descriptions-item>
         <el-descriptions-item label="商品">{{ snSpecialPriceForm.productName }}</el-descriptions-item>
@@ -1093,17 +1094,20 @@
         <el-descriptions-item label="最低售价">¥{{ formatMoney(snSpecialPriceForm.minSalePrice) }}</el-descriptions-item>
       </el-descriptions>
       <el-form label-width="90px" class="mt-20">
-        <el-form-item label="SN特价" required>
-          <el-input-number v-model="snSpecialPriceForm.specialPrice" :min="0.01" :precision="2" :step="100" style="width: 100%" />
-        </el-form-item>
-        <el-alert
-          v-if="snSpecialPriceBelowMinimum"
-          title="该特价低于最低售价，销售开单时仍会进入现有低价审批。"
-          type="warning"
-          :closable="false"
-          show-icon
-          class="price-warning"
-        />
+        <el-form-item label="启用特价"><el-switch v-model="snSpecialPriceForm.specialEnabled" /></el-form-item>
+        <template v-if="snSpecialPriceForm.specialEnabled">
+          <el-form-item label="SN特价" required><el-input-number v-model="snSpecialPriceForm.specialPrice" :min="0.01" :precision="2" /></el-form-item>
+          <el-form-item label="特价有效期"><el-date-picker v-model="snSpecialPriceForm.specialRange" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss" start-placeholder="开始时间" end-placeholder="结束时间" /></el-form-item>
+          <el-text type="info">原有未设置有效期的特价可继续保留长期有效。</el-text>
+        </template>
+        <el-divider />
+        <el-form-item label="启用红包"><el-switch v-model="snSpecialPriceForm.bonusEnabled" /></el-form-item>
+        <template v-if="snSpecialPriceForm.bonusEnabled">
+          <el-form-item label="销售红包" required><el-input-number v-model="snSpecialPriceForm.bonusAmount" :min="0.01" :precision="2" /></el-form-item>
+          <el-form-item label="红包有效期" required><el-date-picker v-model="snSpecialPriceForm.bonusRange" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss" start-placeholder="开始时间" end-placeholder="结束时间" /></el-form-item>
+          <el-form-item label="退货再售"><el-checkbox v-model="snSpecialPriceForm.rearm">原红包已取消/追回，本次明确重新启用奖励</el-checkbox></el-form-item>
+        </template>
+        <el-alert title="按销售归档时间判断，两项可叠加；红包由公司承担，线下发放后登记并报销。" type="info" :closable="false" />
         <el-form-item label="调价备注">
           <el-input v-model="snSpecialPriceForm.remark" type="textarea" :rows="3" maxlength="512" show-word-limit />
         </el-form-item>
@@ -3316,39 +3320,35 @@ const resetSnInventoryQuery = async () => {
   loadSnInventory()
 }
 
-const openSnSpecialPrice = (row) => {
-  Object.assign(snSpecialPriceForm, {
-    snId: row.sn_id,
-    snCode: row.sn_code,
-    productName: row.product_name,
-    unifiedSalePrice: Number(row.unified_sale_price || 0),
-    minSalePrice: Number(row.min_sale_price || 0),
-    specialPrice: Number(row.special_price || row.effective_sale_price || 0),
-    remark: row.special_price_remark || '',
-    isSpecial: Boolean(row.is_special_price)
-  })
-  snSpecialPriceVisible.value = true
-}
-
-const saveSnSpecialPrice = async () => {
-  if (!Number(snSpecialPriceForm.specialPrice) || Number(snSpecialPriceForm.specialPrice) <= 0) {
-    ElMessage.warning('请输入大于0的SN特价')
-    return
-  }
-  snSpecialPriceSaving.value = true
+const policyDate = value => value ? new Intl.DateTimeFormat('sv-SE', { timeZone:'Asia/Shanghai', year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false }).format(new Date(value)) : ''
+const openSnSpecialPrice = async row => {
   try {
-    const res = await api.setSnSpecialPrice(snSpecialPriceForm.snId, {
-      specialPrice: snSpecialPriceForm.specialPrice,
-      remark: snSpecialPriceForm.remark
+    const response = await api.getSnSalesPolicy(row.sn_id)
+    const { special, bonus } = response.data
+    Object.assign(snSpecialPriceForm, {
+      snId:row.sn_id,snCode:row.sn_code,productName:row.product_name,
+      unifiedSalePrice:Number(row.unified_sale_price || 0),minSalePrice:Number(row.min_sale_price || 0),
+      specialEnabled:Number(special?.status)===1,specialPrice:Number(special?.special_price || row.effective_sale_price || 0),
+      specialRange:special?.effective_start ? [policyDate(special.effective_start),policyDate(special.effective_end)] : [],
+      bonusEnabled:Boolean(bonus),bonusAmount:bonus ? Number(bonus.amount) : undefined,
+      bonusRange:bonus ? [policyDate(bonus.effective_start),policyDate(bonus.effective_end)] : [],
+      rearm:false,remark:bonus?.remark || special?.remark || ''
     })
-    ElMessage.success(res.data?.requiresPriceApproval ? '特价已保存；销售时将进入低价审批' : 'SN特价已保存')
-    snSpecialPriceVisible.value = false
-    loadSnInventory()
-  } catch (err) {
-    ElMessage.error(err.response?.data?.message || '保存SN特价失败')
-  } finally {
-    snSpecialPriceSaving.value = false
-  }
+    snSpecialPriceVisible.value=true
+  } catch(error) { ElMessage.error(error.response?.data?.message || '加载SN政策失败') }
+}
+const saveSnSpecialPrice = async () => {
+  if(snSpecialPriceForm.bonusEnabled && snSpecialPriceForm.bonusRange?.length!==2) return ElMessage.warning('请选择红包起止时间')
+  snSpecialPriceSaving.value=true
+  try {
+    await api.setSnSalesPolicy(snSpecialPriceForm.snId, {
+      special:{enabled:snSpecialPriceForm.specialEnabled,amount:snSpecialPriceForm.specialPrice,start:snSpecialPriceForm.specialRange?.[0],end:snSpecialPriceForm.specialRange?.[1]},
+      bonus:{enabled:snSpecialPriceForm.bonusEnabled,amount:snSpecialPriceForm.bonusAmount,start:snSpecialPriceForm.bonusRange?.[0],end:snSpecialPriceForm.bonusRange?.[1],rearm:snSpecialPriceForm.rearm},
+      remark:snSpecialPriceForm.remark
+    })
+    ElMessage.success('特价及销售红包已保存');snSpecialPriceVisible.value=false;loadSnInventory()
+  } catch(error) { ElMessage.error(error.response?.data?.message || '保存失败') }
+  finally { snSpecialPriceSaving.value=false }
 }
 
 const cancelSnSpecialPrice = async (row) => {

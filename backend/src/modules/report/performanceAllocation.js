@@ -43,7 +43,7 @@ function allocateProfit(participants, grossProfit) {
 }
 
 function allocateAdjustment(participants, baseProfit, delta, adjustmentNo = '') {
-  if (!String(adjustmentNo).startsWith('AUTO-CARE-') && participants.slice(1).some(hasFixedProfit)) {
+  if (!String(adjustmentNo).startsWith('AUTO-CARE-') && !String(adjustmentNo).startsWith('AUTO-NPB-') && participants.slice(1).some(hasFixedProfit)) {
     return allocateProfit(participants.map((participant, index) =>
       index > 0 && hasFixedProfit(participant) ? { ...participant, profitAmount: '', ratio: 0 } : participant
     ), delta);

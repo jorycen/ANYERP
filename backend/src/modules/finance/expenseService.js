@@ -52,6 +52,7 @@ function directExpensePaymentBalance(payable, allocation) {
 }
 
 async function createDirectExpensePayment(expense, operator, transaction) {
+  await require('../sales/snSalesBonus').assertExpense(expense, null, transaction);
   const recipient = parseJson(expense.recipient_snapshot_json, {});
   const sourceType = expense.payment_method === 'PERSONAL_ADVANCE' ? 'reimbursement' : 'expense';
   const payable = await Payable.findOne({
@@ -262,6 +263,7 @@ async function applyExpenseApproval(instance, transaction, actor, action, commen
   const expense = await Expense.findByPk(instance.business_id, { transaction, lock: transaction.LOCK.UPDATE });
   if (!expense || expense.is_deleted) throw new Error('报销单不存在');
   if (expense.source_type !== 'expense') return expense;
+  if (action === 'approved') await require('../sales/snSalesBonus').assertExpense(expense, null, transaction);
   if (!['pending_approval', 'processing'].includes(expense.status) && action === 'approved') return expense;
   if (action === 'rejected') {
     await expense.update({

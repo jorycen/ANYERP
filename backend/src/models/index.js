@@ -635,6 +635,8 @@ const ProductImportTask = sequelize.define('ProductImportTask', {
 
 // 经销商按单台 SN 维护的销售特价。商品统一调价不得覆盖本表。
 const SnDistributorPrice = sequelize.define('SnDistributorPrice', {
+  effective_start: { type: DataTypes.DATE, allowNull: true },
+  effective_end: { type: DataTypes.DATE, allowNull: true },
   price_id: { type: DataTypes.STRING(32), primaryKey: true },
   sn_id: { type: DataTypes.STRING(32), allowNull: false },
   sn_code: { type: DataTypes.STRING(128), allowNull: false },

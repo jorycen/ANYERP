@@ -3552,12 +3552,15 @@ async function approve(ctx) {
       final: true
     });
     const negativeProfitBearer = freezeBearer(bearer, snapshot, lockedOrder);
+    await require('./negativeProfitTransfer').post({ order: lockedOrder, snapshot,
+      bearer: negativeProfitBearer, user, transaction });
     await recordBusinessAction({
       businessType: 'sales_order', businessId: lockedOrder.order_id, businessNo: lockedOrder.order_no,
       action: 'approved_and_archived', fromStatus: previousStatus, toStatus: '已归档', user,
       comment: `经销商总权限审批通过，${bearer.label}`,
       detail: { negativeProfitBearer }, transaction
     });
+    await require('./snSalesBonus').freezeOrder(lockedOrder, transaction);
     await activateOrderCareCredit(lockedOrder, transaction);
     await createProductSettlementOrder({
       orderId: lockedOrder.order_id,
@@ -3676,6 +3679,7 @@ async function reject(ctx) {
 const displaySale = require('../purchase/displaySale');
 
 async function runArchive(order, transaction, user, data) {
+  const archiveAt = new Date();
   let archivedNow=false, archivePendingApproval=false, archiveGrossProfitAmount=null;
   // 归档点击阶段先完成库存和资源权益校验。负毛利订单还要预占库存、锁定权益，
   // 校验通过后才能进入审批，避免审批期间库存或国补资格被其他订单占用。
@@ -3690,7 +3694,8 @@ async function runArchive(order, transaction, user, data) {
     calculatedBy: user?.name || 'system',
     force: true,
     final: false,
-    requireComplete: true
+    requireComplete: true,
+    pricingAt: archiveAt
   });
   archiveGrossProfitAmount = Number(grossProfitSnapshot?.gross_profit_amount || 0);
 
@@ -3710,7 +3715,7 @@ async function runArchive(order, transaction, user, data) {
     await archiveSalesOrderEffects(order, transaction, { inventoryAlreadyReserved: alreadyReserved, user });
     data.order_status = '已归档';
     data.status = '已归档';
-    data.archive_time = new Date();
+    data.archive_time = archiveAt;
     data.inventory_reserved = 0;
     archivedNow = true;
   }
@@ -3719,6 +3724,7 @@ async function runArchive(order, transaction, user, data) {
 
 async function finishArchive(order, transaction, user) {
   const orderId=order.order_id;
+  await require('./snSalesBonus').freezeOrder(order, transaction);
   await require('../customerOps/service').snapshotOrder(order, transaction);
   await calculateAndSaveOrderGrossProfit(order.order_id, {
     transaction,
@@ -4685,7 +4691,8 @@ async function getProductSns(ctx) {
       where: {
         sn_id: { [Op.in]: snIds },
         distributor_id: store.distributor_id,
-        status: 1
+        status: 1,
+        ...require('./snBonusRules').validWhere()
       },
       attributes: ['sn_id', 'special_price', 'remark'],
       raw: true
@@ -5034,6 +5041,7 @@ async function requestSalesReturn(ctx) {
     }
 
     await order.update({ order_status: 'return_pending', update_time: new Date() }, { transaction });
+    await require('./snSalesBonus').syncReturns(order.order_id, transaction);
     return {
       returnId,
       returnNo,
@@ -5213,6 +5221,7 @@ async function reviewSalesReturn(ctx) {
     }
 
     await request.update({ status: nextStatus, approval_stage: nextStage, update_time: now, ...reviewData }, { transaction });
+    await require('./snSalesBonus').syncReturns(request.order_id, transaction);
     let inbound = null;
     let resourceRestore = { restored: 0, restoredNationalSubsidy: 0, policySubsidyRefundAmount: 0 };
     if (nextStatus === 'approved') {

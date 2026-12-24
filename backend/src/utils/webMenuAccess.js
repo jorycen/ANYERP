@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const managers = ['boss', 'admin'];
 const catalog = [
+  ['sales_sn_bonus', '销售红包发放明细', 'sales', '/sales/sn-bonus', null, [...managers, 'finance']],
   ['anyshop', '商城管理', null, '/shop', 'Goods', managers],
   ['shop-referrals', '推荐管理', 'customer_ops', '/customer-ops/referrals', null, managers],
   ['inventory_thresholds', '库存经营阈值', 'inventory', '/inventory/thresholds', null, managers],
@@ -40,6 +41,7 @@ async function visibleMenus(menus, user) {
   const referrals = '/customer-ops/referrals';
   const showReferrals = menus.some(m => m.path === referrals) && await allStores(user);
   return menus.filter(m => (m.path !== referrals || showReferrals)
+    && (m.path !== '/sales/sn-bonus' || user.roles.some(role => [...managers, 'finance'].includes(role)))
     && (m.path !== '/inventory/thresholds' || user.roles.some(role => managers.includes(role))));
 }
 
