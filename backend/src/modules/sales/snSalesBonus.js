@@ -58,19 +58,20 @@ async function setPolicy(ctx) {
     const where = { sn_id: sn.sn_id, distributor_id: store.distributor_id };
     const now = new Date(), user = ctx.state.user;
     const previous = {}, next = {};
+    let specialChangeId = null;
     if (input.special !== undefined) {
       const current = await M.SnDistributorPrice.findOne({ where, ...locks(transaction) });
       previous.special = current && plain(current);
       const data = input.special.enabled ? {
         special_price: R.amount(input.special.amount), status: 1,
-        ...R.windowFields(input.special.start, input.special.end, !input.special.start && !input.special.end && !!current && !current.effective_start)
+        ...R.windowFields(input.special.start, input.special.end)
       } : { status: 0 };
       Object.assign(data, { remark: String(input.remark || '').slice(0,512), update_user: user.name, update_staff_id: user.staffId, update_time: now });
       let saved = current;
       if (current) await current.update(data, { transaction });
       else if (input.special.enabled) saved = await M.SnDistributorPrice.create({ ...where, ...data, price_id: uuid(), sn_code: sn.sn_code, create_user: user.name, create_staff_id: user.staffId }, { transaction });
       next.special = saved && plain(saved);
-      if (saved) await M.SnDistributorPriceChangeLog.create({ change_id: uuid(), price_id: saved.price_id, ...where,
+      if (saved) await M.SnDistributorPriceChangeLog.create({ change_id: specialChangeId = uuid(), price_id: saved.price_id, ...where,
         sn_code: sn.sn_code, action: input.special.enabled ? 'SET' : 'CANCEL', old_price: previous.special?.special_price,
         new_price: input.special.enabled ? data.special_price : null, remark: data.remark, operator_staff_id: user.staffId, operator_name: user.name }, { transaction });
     }
@@ -98,7 +99,8 @@ async function setPolicy(ctx) {
         } else next.bonus = plain(await Policy.create({ ...where, ...data, policy_id: uuid(), version: 1, create_time: now }, { transaction }));
       }
     }
-    await audit(user, sn.sn_id, 'save_policy', { before: previous, after: next }, transaction);
+    await audit(user, sn.sn_id, 'save_policy', { storeId: sn.store_id, distributorId: store.distributor_id,
+      specialChangeId, before: previous, after: next }, transaction);
     ctx.body = { code: 0, data: next, message: '特价及销售红包已保存' };
   });
 }

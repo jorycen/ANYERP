@@ -464,6 +464,7 @@ async function runSchemaMigrations() {
   await checkAndAddColumn('T_SN_DISTRIBUTOR_PRICE', 'EFFECTIVE_START', 'DATETIME NULL');
   await checkAndAddColumn('T_SN_DISTRIBUTOR_PRICE', 'EFFECTIVE_END', 'DATETIME NULL');
   await sequelize.query('SELECT EFFECTIVE_START, EFFECTIVE_END FROM T_SN_DISTRIBUTOR_PRICE LIMIT 0');
+  await require('../modules/inventory/snPolicySchema').ensure(sequelize);
   await sequelize.query("INSERT IGNORE INTO T_EXPENSE_TYPE (TYPE_ID,NAME,SORT_ORDER,STATUS,REMARK,CREATE_TIME,UPDATE_TIME) VALUES ('SN_SALES_BONUS','销售红包奖励',90,1,'公司SN销售奖励，产品端承担',NOW(),NOW())");
   await ensureSerializedInventorySchema();
   await ensureSalesCashRebateSchema();

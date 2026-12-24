@@ -703,7 +703,7 @@ async function getSnInventoryList(ctx) {
      AND sp.DISTRIBUTOR_ID = st.DISTRIBUTOR_ID
      AND sp.STATUS = 1 AND (sp.EFFECTIVE_START IS NULL OR sp.EFFECTIVE_START <= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00')) AND (sp.EFFECTIVE_END IS NULL OR sp.EFFECTIVE_END >= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00'))
     LEFT JOIN T_SN_SALES_BONUS_POLICY bp ON bp.SN_ID=sn.SN_ID AND bp.DISTRIBUTOR_ID=st.DISTRIBUTOR_ID
-      AND bp.STATUS=1 AND bp.EFFECTIVE_START <= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00') AND bp.EFFECTIVE_END >= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00')
+      AND bp.STATUS=1 AND (bp.EFFECTIVE_START IS NULL OR bp.EFFECTIVE_START <= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00')) AND (bp.EFFECTIVE_END IS NULL OR bp.EFFECTIVE_END >= CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+08:00'))
       AND NOT EXISTS (SELECT 1 FROM T_SN_SALES_BONUS_AWARD ba WHERE ba.POLICY_ID=bp.POLICY_ID)`;
   const whereSql = ` WHERE ${where.join(' AND ')}`;
   const countRows = await sequelize.query(
@@ -2600,7 +2600,7 @@ async function snTrace(ctx) {
     const snRows = await sequelize.query(
       `SELECT sn.SN_ID AS sn_id, sn.SN_CODE AS sn_code, sn.PN_CODE AS pn_code,
               sn.PRODUCT_ID AS product_id, sn.STATUS AS status, sn.STORE_ID AS store_id,
-              sn.INBOUND_TIME AS inbound_time, p.NAME AS product_name, st.NAME AS store_name
+              sn.INBOUND_TIME AS inbound_time, p.NAME AS product_name, st.NAME AS store_name, st.DISTRIBUTOR_ID AS distributor_id
        FROM T_PRODUCT_SN sn
        LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = sn.PRODUCT_ID
        LEFT JOIN T_STORE st ON st.STORE_ID = sn.STORE_ID
@@ -2884,6 +2884,7 @@ async function snTrace(ctx) {
         user: '-', time: snData.inbound_time
       });
     }
+    timeline.push(...await require('./snPolicyTrace').load(sequelize, traceUser, selected));
     timeline.sort((a, b) => new Date(b.time) - new Date(a.time));
 
     ctx.body = {

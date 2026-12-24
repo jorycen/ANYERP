@@ -206,3 +206,16 @@ test('公司利润锁期也阻断发放关联草稿与追回入账，不只检�
   f.financialClosed=false;await f.api.register(f.pay());f.Award.state[0].status='recovery_pending';
   f.financialClosed=true;await assert.rejects(f.api.recover(f.recover()),/公司利润.*锁定/);assert.equal(f.Recovery.state.length,0);
 });
+
+test('新特价及红包有效期留空长期生效，清空已有有效期保留金额及跟踪快照',async()=>{
+ const f=await fixture().seed();await f.ProductSn.create({sn_id:'SN',sn_code:'SN01',store_id:'S',status:'in_stock'});
+ const input={special:{enabled:true,amount:800},bonus:{enabled:true,amount:100}};
+ await f.api.setPolicy(f.ctx(input,{snId:'SN'}));
+ for(const row of [f.SnDistributorPrice.state[0],f.Policy.state[0]]){assert.equal(row.effective_start,null);assert.equal(row.effective_end,null);assert(R.active(row,new Date('2040-01-01')));}
+ assert.equal(f.logs[0].detail.specialChangeId,f.SnDistributorPriceChangeLog.state[0].change_id);
+ await f.api.setPolicy(f.ctx({special:{...input.special,start:day+' 00:00:00',end:day+' 23:59:59'},bonus:{...input.bonus,start:day+' 00:00:00',end:day+' 23:59:59'}},{snId:'SN'}));
+ await f.api.setPolicy(f.ctx(input,{snId:'SN'}));
+ assert(f.logs[2].detail.before.bonus.effective_start);assert.equal(f.logs[2].detail.after.bonus.effective_start,null);
+ assert.equal(f.Policy.state[0].amount,100);assert.equal(f.SnDistributorPrice.state[0].effective_start,null);
+ const before=JSON.stringify(f.Policy.state);await assert.rejects(f.api.setPolicy(f.ctx({bonus:{enabled:true,amount:150,start:day+' 00:00:00'}},{snId:'SN'})),/完整有效期/);assert.equal(JSON.stringify(f.Policy.state),before);
+});

@@ -7,6 +7,10 @@ test('SN追踪统一匹配当前码、历史旧码及入库JSON明细，保留�
   const hex = value => Buffer.from(value).toString('hex').toUpperCase();
   t.mock.method(sequelize, 'query', async (sql, options) => {
     const r = options.replacements;
+    if (sql.includes('FROM T_SN_DISTRIBUTOR_PRICE_CHANGE_LOG') || sql.includes('FROM T_BUSINESS_ACTION_LOG')) {
+      assert.equal(r.snId, 'SN-ID');
+      return [];
+    }
     if (r.snCodeHex) {
       assert.equal(r.snCodeHex, hex('MP2TN2T4'));
       assert.match(sql, /UPPER\(TRIM\(sn_code\)\)/);
@@ -57,6 +61,7 @@ test('SN追踪统一匹配当前码、历史旧码及入库JSON明细，保留�
 
 function mockLifecycle(t, { logs = [], inbounds = [], sales = [], returns = [], transfers = [], candidates } = {}) {
   t.mock.method(sequelize, 'query', async (sql, { replacements }) => {
+    if (sql.includes('FROM T_SN_DISTRIBUTOR_PRICE_CHANGE_LOG') || sql.includes('FROM T_BUSINESS_ACTION_LOG')) return [];
     if (replacements.snCodeHex) return [];
     if (sql.includes('FROM T_PRODUCT_SN sn')) return candidates || [{ sn_id: '1', product_id: 'A', sn_code: 'S1', pn_code: 'P1', status: 'sold' }];
     if (sql.includes('FROM T_SN_LOG')) return logs;

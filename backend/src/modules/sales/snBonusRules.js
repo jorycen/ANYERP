@@ -14,8 +14,10 @@ function instant(value) {
   if (!Number.isFinite(d.getTime()) || new Date(d.getTime() + 8*3600000).toISOString().slice(0,19) !== normalized) fail('日期时间无效');
   return d;
 }
-function windowFields(start, end, optional = false) {
-  if (!start && !end && optional) return { effective_start: null, effective_end: null };
+function windowFields(start, end, optional = true) {
+  const empty = value => value == null || (typeof value === 'string' && !value.trim());
+  if (empty(start) && empty(end) && optional) return { effective_start: null, effective_end: null };
+  if (empty(start) || empty(end)) fail('请填写完整有效期，或清空起止时间以长期生效');
   const a = instant(start), b = instant(end);
   if (a > b) fail('有效期结束时间不能早于开始时间');
   return { effective_start: a, effective_end: b };

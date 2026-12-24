@@ -352,7 +352,7 @@
                 <el-button v-if="row.status === 'in_stock'" link type="info" @click="openTransferDialog(row)">调拨</el-button>
                 <el-button v-if="canManageSnPrice" link type="primary" @click="openSnSpecialPrice(row)">设置特价及销售红包</el-button>
                 <el-button v-if="canManageSnPrice && row.is_special_price" link type="danger" @click="cancelSnSpecialPrice(row)">取消特价</el-button>
-                <el-button v-if="canManageSnPrice" link type="info" @click="openSnPriceHistory(row)">记录</el-button>
+                <el-button v-if="canManageSnPrice" link type="info" @click="openSnTrace(row)">跟踪</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -1098,13 +1098,14 @@
         <template v-if="snSpecialPriceForm.specialEnabled">
           <el-form-item label="SN特价" required><el-input-number v-model="snSpecialPriceForm.specialPrice" :min="0.01" :precision="2" /></el-form-item>
           <el-form-item label="特价有效期"><el-date-picker v-model="snSpecialPriceForm.specialRange" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss" start-placeholder="开始时间" end-placeholder="结束时间" /></el-form-item>
-          <el-text type="info">原有未设置有效期的特价可继续保留长期有效。</el-text>
+          <el-text type="info">有效期留空则长期生效；填写时须选择完整起止时间。</el-text>
         </template>
         <el-divider />
         <el-form-item label="启用红包"><el-switch v-model="snSpecialPriceForm.bonusEnabled" /></el-form-item>
         <template v-if="snSpecialPriceForm.bonusEnabled">
           <el-form-item label="销售红包" required><el-input-number v-model="snSpecialPriceForm.bonusAmount" :min="0.01" :precision="2" /></el-form-item>
-          <el-form-item label="红包有效期" required><el-date-picker v-model="snSpecialPriceForm.bonusRange" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss" start-placeholder="开始时间" end-placeholder="结束时间" /></el-form-item>
+          <el-form-item label="红包有效期"><el-date-picker v-model="snSpecialPriceForm.bonusRange" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss" start-placeholder="开始时间" end-placeholder="结束时间" /></el-form-item>
+          <el-text type="info">有效期留空则长期生效。</el-text>
           <el-form-item label="退货再售"><el-checkbox v-model="snSpecialPriceForm.rearm">原红包已取消/追回，本次明确重新启用奖励</el-checkbox></el-form-item>
         </template>
         <el-alert title="按销售归档时间判断，两项可叠加；红包由公司承担，线下发放后登记并报销。" type="info" :closable="false" />
@@ -1116,26 +1117,6 @@
         <el-button @click="snSpecialPriceVisible = false">取消</el-button>
         <el-button type="primary" :loading="snSpecialPriceSaving" @click="saveSnSpecialPrice">保存</el-button>
       </template>
-    </el-dialog>
-
-    <!-- SN特价变更记录 -->
-    <el-dialog v-model="snPriceHistoryVisible" :title="`SN特价记录 - ${snPriceHistorySnCode}`" width="760px">
-      <el-table :data="snPriceHistoryData" border stripe v-loading="snPriceHistoryLoading">
-        <el-table-column label="操作" width="90">
-          <template #default="{ row }">{{ snPriceActionText(row.action) }}</template>
-        </el-table-column>
-        <el-table-column label="调整前" width="110" align="right">
-          <template #default="{ row }">{{ row.old_price == null ? '-' : `¥${formatMoney(row.old_price)}` }}</template>
-        </el-table-column>
-        <el-table-column label="调整后" width="110" align="right">
-          <template #default="{ row }">{{ row.new_price == null ? '-' : `¥${formatMoney(row.new_price)}` }}</template>
-        </el-table-column>
-        <el-table-column prop="remark" label="备注" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="operator_name" label="操作人" width="100" />
-        <el-table-column label="操作时间" width="165">
-          <template #default="{ row }">{{ formatDate(row.create_time) }}</template>
-        </el-table-column>
-      </el-table>
     </el-dialog>
 
     <!-- 序列号查看对话框 -->
@@ -2199,10 +2180,6 @@ const snSpecialPriceBelowMinimum = computed(() => (
   Number(snSpecialPriceForm.minSalePrice || 0) > 0 &&
   Number(snSpecialPriceForm.specialPrice || 0) < Number(snSpecialPriceForm.minSalePrice || 0)
 ))
-const snPriceHistoryVisible = ref(false)
-const snPriceHistoryLoading = ref(false)
-const snPriceHistorySnCode = ref('')
-const snPriceHistoryData = ref([])
 
 // 批量维护
 const canReviewBatch = computed(() => hasRole(['admin']))
@@ -3331,14 +3308,16 @@ const openSnSpecialPrice = async row => {
       specialEnabled:Number(special?.status)===1,specialPrice:Number(special?.special_price || row.effective_sale_price || 0),
       specialRange:special?.effective_start ? [policyDate(special.effective_start),policyDate(special.effective_end)] : [],
       bonusEnabled:Boolean(bonus),bonusAmount:bonus ? Number(bonus.amount) : undefined,
-      bonusRange:bonus ? [policyDate(bonus.effective_start),policyDate(bonus.effective_end)] : [],
+      bonusRange:bonus?.effective_start ? [policyDate(bonus.effective_start),policyDate(bonus.effective_end)] : [],
       rearm:false,remark:bonus?.remark || special?.remark || ''
     })
     snSpecialPriceVisible.value=true
   } catch(error) { ElMessage.error(error.response?.data?.message || '加载SN政策失败') }
 }
 const saveSnSpecialPrice = async () => {
-  if(snSpecialPriceForm.bonusEnabled && snSpecialPriceForm.bonusRange?.length!==2) return ElMessage.warning('请选择红包起止时间')
+  for(const [enabled,range] of [[snSpecialPriceForm.specialEnabled,snSpecialPriceForm.specialRange],[snSpecialPriceForm.bonusEnabled,snSpecialPriceForm.bonusRange]]) {
+    if(enabled && range?.length && (range.length!==2 || !range[0] || !range[1])) return ElMessage.warning('请选择完整有效期，或清空以长期生效')
+  }
   snSpecialPriceSaving.value=true
   try {
     await api.setSnSalesPolicy(snSpecialPriceForm.snId, {
@@ -3366,21 +3345,6 @@ const cancelSnSpecialPrice = async (row) => {
   }
 }
 
-const openSnPriceHistory = async (row) => {
-  snPriceHistoryVisible.value = true
-  snPriceHistoryLoading.value = true
-  snPriceHistorySnCode.value = row.sn_code
-  snPriceHistoryData.value = []
-  try {
-    const res = await api.getSnSpecialPriceHistory(row.sn_id)
-    snPriceHistoryData.value = res.data || []
-  } catch (err) {
-    ElMessage.error(err.response?.data?.message || '加载SN特价记录失败')
-  } finally {
-    snPriceHistoryLoading.value = false
-  }
-}
-
 const formatMoney = value => Number(value || 0).toFixed(2)
 const resourceStatusType = status => ({
   AVAILABLE: 'success',
@@ -3389,7 +3353,6 @@ const resourceStatusType = status => ({
   CLAIMED_BACK: 'danger',
   EXCEPTION: 'danger'
 }[status] || 'info')
-const snPriceActionText = action => ({ SET: '设置', UPDATE: '修改', CANCEL: '取消' }[action] || action)
 
 // 入库单列表
 const loadInboundList = async () => {
@@ -4083,7 +4046,7 @@ const loadSnTrace = async (row, snId = '') => {
   }
 }
 
-const openSnTrace = row => loadSnTrace(row)
+const openSnTrace = row => loadSnTrace(row, row.sn_id || row.snId || '')
 const selectTraceCandidate = row => {
   traceCandidateVisible.value = false
   loadSnTrace({ ...row, sn_code: row.snCode, pn_code: row.pnCode, product_name: row.productName, product_id: row.productId }, row.snId)
