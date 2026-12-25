@@ -93,6 +93,7 @@ router.post('/sn-bonus/batches/:batchId/rebuild-expense', requireRole('boss'), s
 router.post('/sn-bonus/:awardId/recover', requireRole('boss', 'finance'), snBonusMenu, snSalesBonus.recover);
 router.get('/return-requests', listSalesReturnRequests);
 router.post('/return-requests', enforceStoreOwnership, requestSalesReturn);
+router.post('/return-refund-preview', enforceStoreOwnership, require('./controller').previewReturnRefund);
 router.post('/return-requests/:returnId/review', reviewSalesReturn);
 const customerRefund = require('./customerRefund');
 router.get('/customer-refunds', requireRole('finance', 'admin', 'boss'), customerRefund.list);

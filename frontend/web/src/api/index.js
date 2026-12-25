@@ -330,6 +330,7 @@ export default {
   getSalesDetail: (id, params) => api.get(`/sales/${id}`, { params }),
   getSalesReturnRequests: (params) => api.get('/sales/return-requests', { params }),
   submitSalesReturnRequest: (data) => api.post('/sales/return-requests', data),
+  previewReturnRefund: (data) => api.post('/sales/return-refund-preview', data),
   reviewSalesReturn: (id, data) => api.post(`/sales/return-requests/${id}/review`, data),
   getCustomerRefunds: () => api.get('/sales/customer-refunds'),
   getCustomerRefundDetail: (type, id) => api.get(`/sales/customer-refunds/${type}/${encodeURIComponent(id)}`),

@@ -99,7 +99,7 @@ async function detail(ctx) {
     isSale ? M.Order.findOne({
       where: { order_id: refund.order_id, store_id: refund.store_id },
       attributes: ['order_id', 'order_no', 'customer_name', 'operator_name', 'create_user',
-        'create_time', 'order_status', 'actual_payment', 'remark'],
+        'create_time', 'order_status', 'actual_payment', 'discount_amount', 'remark'],
       include: [{ model: M.OrderItem, attributes: ['product_name', 'pn_code', 'sn_code', 'quantity', 'subtotal'] }]
     }) : refund.DepositOrder,
     isSale ? approvalTimes([id], []) : approvalTimes([], [id])
@@ -114,6 +114,7 @@ async function detail(ctx) {
       salesperson: salesperson(type, source),
       status: '待付款',
       amount: refund[config.amount],
+      ...(isSale ? { refundPolicy: require('./refundPolicy').fromRequest(request || {}) } : {}),
       applicant: request?.create_user,
       reason: isSale ? request?.reason : refundReason(request?.reason),
       destination: request ? destination(request, request.refund_bank_info) : null,
@@ -128,6 +129,7 @@ async function detail(ctx) {
       status: isSale ? source.order_status : source.status,
       createdAt: source.create_time,
       amount: isSale ? source.actual_payment : source.amount,
+      ...(isSale ? { discountAmount: source.discount_amount } : {}),
       paymentMethod: source.payment_method,
       reservedProduct: source.reserved_product,
       remark: source.remark,

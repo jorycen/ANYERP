@@ -438,6 +438,7 @@
           <el-descriptions-item label="审批时间">{{ formatDate(currentOrder.approve_time) }}</el-descriptions-item>
           <el-descriptions-item label="审批意见" :span="2">{{ currentOrder.approve_comment || '-' }}</el-descriptions-item>
           <el-descriptions-item label="商品总额">¥{{ currentOrder.total_amount }}</el-descriptions-item>
+          <el-descriptions-item v-if="!currentOrder.record_type" label="折扣金额">{{ currentOrder.discount_amount == null ? '未记录' : `¥${Number(currentOrder.discount_amount).toFixed(2)}` }}</el-descriptions-item>
           <el-descriptions-item label="实付金额">¥{{ currentOrder.actual_payment }}</el-descriptions-item>
           <el-descriptions-item label="国补">¥{{ currentOrder.national_subsidy }}</el-descriptions-item>
           <el-descriptions-item label="教补">¥{{ currentOrder.education_subsidy }}</el-descriptions-item>
@@ -613,6 +614,17 @@
               <el-radio label="specified">指定账户</el-radio>
             </el-radio-group>
           </el-form-item>
+          <el-form-item v-if="returnForm.refundMethod === 'specified'" label="客户收到金额" required>
+            <el-input v-model="returnForm.refundAmount" placeholder="填写客户实际收到的退款金额" />
+          </el-form-item>
+          <el-button v-if="returnForm.refundMethod" :loading="returnQuoteLoading" @click="loadReturnQuote">核对退款金额</el-button>
+          <el-alert v-if="returnQuoteError" :title="returnQuoteError" type="error" :closable="false" />
+          <el-descriptions v-if="returnQuote" :column="1" border style="margin:12px 0">
+            <el-descriptions-item label="原客户付款">¥{{ returnQuote.receiptAmount }}</el-descriptions-item>
+            <el-descriptions-item label="客户收到退款">¥{{ returnQuote.customerRefundAmount }}</el-descriptions-item>
+            <el-descriptions-item label="手续费">¥{{ returnQuote.feeAmount }}</el-descriptions-item>
+            <el-descriptions-item label="退款差额毛利">¥{{ returnQuote.profitDifference }}</el-descriptions-item>
+          </el-descriptions>
           <el-form-item v-if="returnForm.refundMethod" :label="returnForm.refundMethod === 'original' ? '原支付截图' : '收款截图'">
             <el-upload v-model:file-list="returnRefundFiles" :auto-upload="false" :disabled="returnSubmitting" accept="image/*" :limit="1">
               <el-button>选择截图</el-button>
@@ -797,7 +809,28 @@ const remarkSaving = ref(false)
 const returnDialogVisible = ref(false)
 const returnSubmitting = ref(false)
 const returnOrder = ref(null)
-const returnForm = reactive({ reason: '', refundHandling: 'pending', refundRemark: '', refundMethod: '', refundBankInfo: '' })
+const returnForm = reactive({ reason: '', refundHandling: 'pending', refundRemark: '', refundMethod: '', refundBankInfo: '', refundAmount: '' })
+const returnQuote = ref(null), returnQuoteError = ref(''), returnQuoteLoading = ref(false)
+let returnQuoteSequence = 0
+watch(() => [returnForm.refundMethod, returnForm.refundAmount, returnForm.refundHandling], () => {
+  returnQuoteSequence++; returnQuote.value = null; returnQuoteError.value = ''; returnQuoteLoading.value = false
+})
+async function loadReturnQuote() {
+  const sequence = ++returnQuoteSequence
+  returnQuote.value = null; returnQuoteError.value = ''; returnQuoteLoading.value = true
+  try {
+    const result = await api.previewReturnRefund({ orderId: returnOrder.value?.order_id,
+      refundMethod: returnForm.refundMethod, refundChoice: returnForm.refundHandling === 'no_refund' ? 'no' : 'yes',
+      refundAmount: returnForm.refundMethod === 'specified' ? returnForm.refundAmount : undefined })
+    if (result.code !== 0) throw Error(result.message || '退款测算失败')
+    if (sequence !== returnQuoteSequence) return null
+    returnQuote.value = result.data
+    return result.data
+  } catch (error) {
+    if (sequence === returnQuoteSequence) returnQuoteError.value = error.response?.data?.message || error.message
+    return null
+  } finally { if (sequence === returnQuoteSequence) returnQuoteLoading.value = false }
+}
 const returnRefundFiles = ref([])
 
 const canExportOrders = computed(() => isDistributorAccount() || hasRole(['manager', 'store_manager', 'store_admin']))
@@ -1386,6 +1419,9 @@ const handleReturn = (row) => {
   returnForm.refundRemark = ''
   returnForm.refundMethod = ''
   returnForm.refundBankInfo = ''
+  returnForm.refundAmount = ''
+  returnQuote.value = null; returnQuoteError.value = ''; returnQuoteLoading.value = false
+  returnQuoteSequence++
   returnRefundFiles.value = []
   returnDialogVisible.value = true
 }
@@ -1399,6 +1435,7 @@ const submitReturn = async () => {
   try {
     const refundChoice = returnForm.refundHandling === 'no_refund' ? 'no' : 'yes'
     const refundMethod = refundChoice === 'yes' ? returnForm.refundMethod : ''
+    if (refundChoice === 'yes' && !(await loadReturnQuote())) return
     const refundProofUrls = []
     const proofFile = refundMethod ? returnRefundFiles.value[0] : null
     if (proofFile?.raw) {
@@ -1416,6 +1453,7 @@ const submitReturn = async () => {
       refundHandling: returnForm.refundHandling || 'pending',
       refundChoice,
       refundMethod,
+      refundAmount: refundMethod === 'specified' ? returnForm.refundAmount : undefined,
       refundProofUrls,
       refundBankInfo: refundMethod === 'specified' ? returnForm.refundBankInfo.trim() : '',
       refundRemark: String(returnForm.refundRemark || '').trim()

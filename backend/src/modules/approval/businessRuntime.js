@@ -213,7 +213,7 @@ async function listBusinessTasks(ctx, onlyType = null) {
             nodeName = node.name;
           }
           if (canReview) tasks.push({ business_type: type, business_id: String(row[d.id]), business_no: row[d.no] || row[d.id], node_name: nodeName, instance_id: instance?.instance_id, manual_path: d.manual || null,
-            row: type === 'deposit_refund' ? await require('./depositRefundDetail').approvalRow(row) : type === 'profit_adjustment' ? require('../report/settlementPriceCorrection').display({ ...row.toJSON(), store_name: info.store_name }, ctx.state.user) : row.toJSON() });
+            row: type === 'deposit_refund' ? await require('./depositRefundDetail').approvalRow(row) : type === 'sales_return' ? require('../sales/refundPolicy').displayRequest(row) : type === 'profit_adjustment' ? require('../report/settlementPriceCorrection').display({ ...row.toJSON(), store_name: info.store_name }, ctx.state.user) : row.toJSON() });
         } catch (error) {
           if (ctx.state.user.roles?.some(role => ['admin', 'boss'].includes(role))) issues.push({ businessType: type, message: error.message });
         }

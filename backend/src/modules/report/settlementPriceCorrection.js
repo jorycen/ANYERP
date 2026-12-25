@@ -276,6 +276,8 @@ function display(row, user) {
   // Original snapshots include purchase costs and must not leak through a report/approval response.
   const output = { ...row };
   delete output.correction_data;
+  if (row.adjustment_type === 'refund_diff') return { ...output, correction_type_name: '退款差额毛利',
+    correction_sales_delta: row.signed_amount, refund_policy: saved.refundPolicy };
   if (row.adjustment_type === 'negative_bearer') return { ...output, correction_type_name: '负毛利承担调整',
     negative_profit_bearer: saved.bearer, correction_sales_delta: require('../sales/negativeProfitTransfer').projection(saved, row.signed_amount)?.sales };
   if (!isCorrection(row.adjustment_type)) return output;

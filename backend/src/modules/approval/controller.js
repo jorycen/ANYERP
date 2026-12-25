@@ -496,6 +496,10 @@ async function getInstance(ctx) {
   if (!(await canReadInstance(ctx, row))) ctx.throw(403, '无权查看该审批实例');
   const data = toInstance(row);
   if (data.business_type === 'deposit_refund') data.moduleData = await require('./depositRefundDetail').instanceDetail(data.business_id);
+  if (data.business_type === 'sales_return') {
+    const request = await require('../../models').SalesReturnRequest.findByPk(data.business_id);
+    if (request) data.moduleData = require('../sales/refundPolicy').displayRequest(request);
+  }
   if (data.business_type === 'store_demand') {
     const demand = data.payload || {};
     data.moduleData = { store_name: demand.storeName, reason: demand.description,

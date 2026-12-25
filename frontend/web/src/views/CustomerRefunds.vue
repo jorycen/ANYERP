@@ -34,8 +34,14 @@
           <el-descriptions-item label="审批完成时间">{{ formatTime(documentDetail.approvedAt) }}</el-descriptions-item>
           <el-descriptions-item label="退款去向" :span="2">{{ documentDetail.destination || '未记录' }}</el-descriptions-item>
           <el-descriptions-item label="退款原因" :span="2">{{ documentDetail.reason || '未记录' }}</el-descriptions-item>
+          <template v-if="documentDetail.refundPolicy">
+            <el-descriptions-item label="原客户付款">¥{{ documentDetail.refundPolicy.receiptAmount }}</el-descriptions-item>
+            <el-descriptions-item label="手续费">¥{{ documentDetail.refundPolicy.feeAmount }}</el-descriptions-item>
+            <el-descriptions-item label="退款差额毛利">¥{{ documentDetail.refundPolicy.profitDifference }}</el-descriptions-item>
+          </template>
         </template>
         <template v-else>
+          <el-descriptions-item v-if="detailType === 'sales'" label="折扣金额">{{ documentDetail.discountAmount == null ? '未记录' : '¥' + documentDetail.discountAmount }}</el-descriptions-item>
           <el-descriptions-item label="开单时间">{{ formatTime(documentDetail.createdAt) }}</el-descriptions-item>
           <el-descriptions-item v-if="detailType === 'deposit'" label="收款方式">{{ documentDetail.paymentMethod || '未记录' }}</el-descriptions-item>
           <el-descriptions-item v-if="detailType === 'deposit'" label="预定商品" :span="2">{{ documentDetail.reservedProduct || '未记录' }}</el-descriptions-item>

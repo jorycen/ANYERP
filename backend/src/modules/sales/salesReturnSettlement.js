@@ -246,7 +246,10 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
       ? dailyReceipts.policySubsidyAmount
       : Number(order.national_subsidy || 0)
   });
-  const customerRefundAmount = returnRequest.refund_choice === 'no' ? 0 : calculatedRefund;
+  // Only newly approved V2 requests use the new contract. Historical returns
+  // remain frozen unless explicitly repaired after checking their payment state.
+  const refundPolicy = require('./refundPolicy').fromRequest(returnRequest);
+  const customerRefundAmount = returnRequest.refund_choice === 'no' ? 0 : refundPolicy ? refundPolicy.customerRefundAmount : calculatedRefund;
   const settlementId = generateUUID();
   const settlement = await SalesReturnSettlement.create({
     settlement_id: settlementId,
@@ -273,9 +276,10 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
       policyAmount,
       educationAmount,
       customerRefundAmount,
+      ...(refundPolicy ? { refundPolicy } : {}),
       dailyCustomerReceiptAmount: dailyReceipts.customerReceiptAmount,
       couponRefundPolicy: dailyReceipts.hasCoupon ? 'platform_original_refund_no_store_cash' : null,
-      amountSource: dailyReceipts.hasCoupon ? 'other_receipts_excluding_coupon' : dailyReceipts.customerReceiptAmount > 0 ? 'daily_statement_actual_receipt' : 'order_actual_payment_fallback'
+      amountSource: refundPolicy ? 'original_customer_payments_v2' : dailyReceipts.hasCoupon ? 'other_receipts_excluding_coupon' : dailyReceipts.customerReceiptAmount > 0 ? 'daily_statement_actual_receipt' : 'order_actual_payment_fallback'
     }),
     create_user: user?.name || user?.staffId || 'system',
     create_time: new Date(),
@@ -368,6 +372,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     await settlement.update({ red_invoice_id: redInvoice.red_invoice_id }, { transaction });
   }
   await refreshDailyStatementTotals(await getOrCreateDailyStatement(order.store_id, transaction), transaction);
+  await require('./refundPolicy').postDifference({ order, returnRequest, policy: refundPolicy, user, transaction });
   await require('../customerOps/service').reverseReturn(order, returnRequest, transaction);
   return settlement;
 }
