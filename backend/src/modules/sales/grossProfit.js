@@ -1,4 +1,5 @@
 const { isInspectionRepair } = require('../../utils/inspectionRepair');
+const historicalImportProfit = require('./historicalImportProfit');
 const { salesCostPolicy, applySalesCostPolicy } = require('./serviceCostPolicy');
 const { isMallCoupon, mallCouponTax } = require('./mallCouponTax');
 const {
@@ -356,6 +357,7 @@ function parseJsonArray(value) {
 
 function snapshotToResponse(snapshot, order = null) {
   const row = snapshot && typeof snapshot.toJSON === 'function' ? snapshot.toJSON() : (snapshot || {});
+  if (historicalImportProfit.isProtected(row)) return historicalImportProfit.response(row, order);
   if (row.tax_calculation_status === 'pending') return {
     ...pricingCompleteness(row.product_pricing_details), status:'pending', taxCalculationStatus:'pending',
     reason:row.tax_calculation_reason, pricingStatus:'pending', pricingMessage:'',
@@ -1048,6 +1050,8 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
   }
 
   const existing = await OrderGrossProfit.findOne({ where: { order_id: orderId }, transaction });
+  // A force flag upgrades formulas, it never authorizes rewriting confirmed imports.
+  if (historicalImportProfit.isProtected(existing)) return existing;
   if (
     existing &&
     existing.snapshot_status === 'final' &&
@@ -1226,7 +1230,7 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
 async function refreshOutdatedGrossProfitSnapshots({ onProgress } = {}) {
   onProgress?.({ phase: 'load_outdated_snapshots' });
   const snapshots = await OrderGrossProfit.findAll({
-    where: { formula_version: { [Op.notIn]: CURRENT_FORMULA_VERSIONS } },
+    where: { formula_version: { [Op.notIn]: [...CURRENT_FORMULA_VERSIONS, historicalImportProfit.VERSION] } },
     attributes: ['order_id', 'snapshot_status'],
     raw: true
   });
@@ -1242,7 +1246,7 @@ async function refreshOutdatedGrossProfitSnapshots({ onProgress } = {}) {
         AND gp.GROSS_PROFIT_ID IS NULL`,
     {
       replacements: {
-        formulaVersions: CURRENT_FORMULA_VERSIONS,
+        formulaVersions: [...CURRENT_FORMULA_VERSIONS, historicalImportProfit.VERSION],
         archivedStatuses: ['已归档', 'completed', 'archived', 'returned']
       },
       type: QueryTypes.SELECT

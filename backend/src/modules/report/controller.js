@@ -966,6 +966,8 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
     const totalAmount = roundMoney(orderJson.total_amount);
     const actualPayment = roundMoney(orderJson.actual_payment);
     const grossProfitSnapshot = orderJson.grossProfitSnapshot;
+    const historicalImportProfit = require('../sales/historicalImportProfit');
+    const confirmedImport = historicalImportProfit.isProtected(grossProfitSnapshot);
     const snapshotDetail = grossProfitSnapshot
       ? snapshotToResponse(grossProfitSnapshot, orderJson)
       : null;
@@ -987,7 +989,7 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
       const costAmount = grossProfitSnapshot && pricingDetail
         ? roundMoney(pricingDetail.pricingAmount)
         : baseCalculation.costAmount;
-      const grossProfit = grossProfitSnapshot
+      const grossProfit = confirmedImport ? baseCalculation.grossProfit : grossProfitSnapshot
         ? roundMoney(toNumber(grossProfitSnapshot.gross_profit_amount) * (
             totalAmount ? saleSubtotal / totalAmount : 0
           ))
@@ -1006,8 +1008,8 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
         unitCost,
         costAmount,
         grossProfit,
-        source: grossProfitSnapshot ? 'order_gross_profit_snapshot' : baseCalculation.source,
-        formula: grossProfitSnapshot
+        source: confirmedImport ? historicalImportProfit.SOURCE : grossProfitSnapshot ? 'order_gross_profit_snapshot' : baseCalculation.source,
+        formula: confirmedImport ? `历史导入明细已确认毛利 = ${grossProfit.toFixed(2)}` : grossProfitSnapshot
           ? `订单毛利 ${roundMoney(grossProfitSnapshot.gross_profit_amount).toFixed(2)} × 商品销售占比 = ${grossProfit.toFixed(2)}`
           : `${allocatedRevenue.toFixed(2)} - (${unitCost.toFixed(2)} × ${quantity}) = ${grossProfit.toFixed(2)}`
       };
@@ -1070,7 +1072,7 @@ async function getEmployeePerformanceReport(ctx, exportMode = false) {
       customAllocation,
       operationsGrossProfit: split?.operations ?? 0,
       participantAllocations,
-      grossProfitSource: usesNewSnapshot
+      grossProfitSource: confirmedImport ? historicalImportProfit.SOURCE : usesNewSnapshot
         ? 'order_gross_profit_snapshot'
         : (usesLegacyFallback ? 'legacy_fallback' : 'archived'),
       grossRate: calcRate(grossProfit - (split?.operations ?? 0), totalAmount),

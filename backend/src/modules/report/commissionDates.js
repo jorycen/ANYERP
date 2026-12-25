@@ -1,4 +1,5 @@
 const opening = require('./commissionOpeningExceptions.json');
+const historicalImportProfit = require('../sales/historicalImportProfit');
 const periodExceptions = require('./commissionPeriodExceptions.json');
 const exceptions = new Map(opening.orders.map(row => [String(row.orderId), row]));
 const salesPeriods=new Map(periodExceptions.sales.map(row=>[String(row.orderId),row.postingTime]));
@@ -8,6 +9,7 @@ const day = value => value instanceof Date || /(?:Z|[+-]\d{2}:\d{2})$/i.test(Str
 function saleTime(order) {
   const id=String(order.order_id??order.orderId),created=order.create_time??order.createdAt,archived=order.archive_time??order.archivedAt;
   if(salesPeriods.has(id))return new Date(salesPeriods.get(id));
+  if (archived == null && historicalImportProfit.isProtected(order.grossProfitSnapshot || order.gross_profit_snapshot)) return created;
   return exceptions.has(id)&&day(created).startsWith('2026-09')&&day(archived).startsWith('2026-10') ? created : archived;
 }
 function identifier(alias){if(!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(alias))throw Error('Invalid SQL alias');return alias;}
@@ -23,8 +25,11 @@ function fixedPeriodsSql(field,periods,fallback){
 function saleSql(alias='o') {
   identifier(alias);
   const ids=[...exceptions.keys()].map(id=>{if(!/^[a-f0-9]{32}$/.test(id))throw Error('Invalid opening order ID');return `'${id}'`}).join(',')||"'__NONE__'";
+  // A confirmed imported sale keeps its original import date when a returned
+  // import has no ARCHIVE_TIME. Never fabricate or rewrite the source date.
   const original=`(CASE WHEN ${alias}.ORDER_ID IN (${ids}) AND ${alias}.CREATE_TIME >= '2026-09-01' AND ${alias}.CREATE_TIME < '2026-10-01' AND ${alias}.ARCHIVE_TIME >= '2026-10-01' AND ${alias}.ARCHIVE_TIME < '2026-11-01' THEN ${alias}.CREATE_TIME ELSE ${alias}.ARCHIVE_TIME END)`;
-  return fixedPeriodsSql(`${alias}.ORDER_ID`,salesPeriods,original);
+  const importFallback=`(CASE WHEN ${alias}.ARCHIVE_TIME IS NULL AND EXISTS (SELECT 1 FROM T_ORDER_GROSS_PROFIT hist_confirmed WHERE hist_confirmed.ORDER_ID=${alias}.ORDER_ID AND hist_confirmed.FORMULA_VERSION='${historicalImportProfit.VERSION}') THEN ${alias}.CREATE_TIME END)`;
+  return fixedPeriodsSql(`${alias}.ORDER_ID`,salesPeriods,`COALESCE(${original}, ${importFallback})`);
 }
 const adjustmentSql=(alias='pa')=>fixedPeriodsSql(`${identifier(alias)}.ADJUSTMENT_ID`,adjustmentPeriods,`${alias}.ADMIN_REVIEW_TIME`);
 const adjustmentTime=row=>{

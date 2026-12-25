@@ -1,0 +1,22 @@
+// Summarize the completed read-only extraction; no database connection.
+const fs=require('fs'),path=require('path'),assert=require('node:assert/strict');
+const {group}=require('./audit-import-profit-2026-01-09');
+const dir=path.resolve(__dirname,'../backup/sales-profit-audit-2026-01-09');
+const a=JSON.parse(fs.readFileSync(path.join(dir,'audit.json'),'utf8'));
+const all=JSON.parse(fs.readFileSync(path.join(dir,'order-facts.json'),'utf8'));
+const rows=all.filter(r=>!r.deleted&&['已归档','completed','archived','returned','已退单','return_pending'].includes(r.status)&&!String(r.source||'').trim().startsWith('艾诺互调'));
+const stores=group(rows,r=>`${r.kind}|${r.storeId}|${r.store}`);
+const storeMonths=group(rows,r=>`${r.created.slice(0,7)}|${r.kind}|${r.storeId}|${r.store}`);
+const asCsv=(name,rows)=>{const keys=Object.keys(rows[0]);fs.writeFileSync(path.join(dir,name),'\ufeff'+[keys,...rows.map(r=>keys.map(k=>r[k]))].map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n'));};
+const view=g=>({范围:g.key,记录数:g.records,销售额:g.sales,明细保存毛利:g.detailProfit,报表快照毛利:g.snapshotProfit,快照减明细差额:g.difference,差异超过一分记录数:g.differentRecords,原毛利非负快照为负:g.positiveToNegative,订单明细销售额不一致:g.salesMismatch});
+asCsv('2026年1-9月按店分来源核对.csv',stores.map(view));
+asCsv('2026年1-9月按月按店分来源核对.csv',storeMonths.map(view));
+const money=n=>Number(n).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+let report=`# 2026年1—9月销售与毛利只读核查\n\n读取时间：${a.readAt}。以北京时间订单创建日筛选，排除删除、作废、未归档和艾诺互调；包含已退货原单作基础金额对照。本表不是含期间退货、审批调整的最终净经营报表，也不是已核实的财务利润。未修改数据、业务规则或服务端业务代码，未扩展2025年修复授权。\n\n## 结论\n\n1—7月16,060条HIS历史导入快照存在与2025年相同的重取价问题：明细毛利4,143,997.89元，快照1,025,855.61元，相差−3,118,142.28元。11,835条差异超过1分，2,402条明细非负而快照为负。全部V9快照，15,773条标记formula_migration，其余287条为后续业务操作标记；不把这些操作标记直接等同错误责任。\n\n8月4,808条是RET202608批次，并非ORD：全部固定12点、归档与创建相同，具有批量导入特征，但没有以HIS备注标明导入，来源仍待用户核实。明细1,287,927.58元，快照2,037,743.08元，反而高749,815.50元；4,805条formula_migration，另3条已升级V11，不能整月盲目覆盖。\n\n9月1,572条有效ORD原单，明细1,340,510.55元、快照768,441.87元，差−572,068.68元。明细和快照可能本属不同核算口径，不能将所有差额直接判为快照错误；已发现15条原单销售额与明细小计不符，说明明细本身也需核对。\n\n## 各月基础金额（元）\n\n|月份及来源|记录数|销售额|明细保存毛利|快照毛利|快照减明细|\n|---|---:|---:|---:|---:|---:|\n`;
+for(const r of a.months)report+=`|${r.key}|${r.records}|${money(r.sales)}|${money(r.detailProfit)}|${money(r.snapshotProfit)}|${money(r.difference)}|\n`;
+report+=`\n## 具体证据\n\n- HIS2026006567（温江合生汇，2026-04-26）：销售4,200元，原明细结算成本3,000元、毛利1,187.40元；V9快照成本28,799元，毛利−24,599元。商品名称为二手Y9000K，快照来源为商品标准价，说明重算没有沿用历史成本。\n- HIS2026012699（重庆光环，2026-06-08）：名称含“Legion Y9000P 定金”，销售0、明细毛利−3元；通用快照按商品成本16,000元，生成−16,000元毛利。须按导入记录原业务性质核对，不把定金/费用行当成完整电脑销售。\n- RET202608003800（龙泉吾悦，2026-08-04）：销售31,999元，明细毛利4,084.71元，但明细结算成本字段为0；迁移快照也用0成本，毛利变为31,999元。这里不能把缺失/占位成本0声称为真实零成本。\n- ORD202609120719167862（温江合生汇，2026-09-12）：销售15,999元，7行明细小计合计0、明细毛利−13,360元，快照750.65元。此类订单证明9月不能直接套用“明细毛利正确”的前提。\n\n## 关联业务与修复边界\n\n- HIS2026012609（财大，6月10日）已退货，原归档时间为空；退货RET202610080602035034于10月完成，已记销售冲回−129元、毛利冲回−128.99元；原明细毛利129元，快照128.99元。修复时须单独核对原销售入账日期及10月冲回，不能仅修正基础快照后宣称全部期间已一致。\n- ORD范围有85条退货申请、80条退货毛利流水、2条毛利调整及1,576条产品端结算记录（关联数量按本次全部原单日期范围统计，不等同有效销售数）。\n- 未见2026年1—9月财务关账期间记录；这不构成直接重写全部业务的授权。\n- 期间内另有已删除ORD记录，本次按报表规则排除，没有恢复、重复计入或删除原始记录。\n\n## 建议\n\n若用户确认2026年1—7月HIS及8月RET批次的明细毛利也是正确原始口径，可沿用2025年“直接纠正快照＋防重算”的方案，但须另列退货、归档日期空值、8月3条V11及明细成本占位的处理清单。9月ORD应按原归档成本、支付/税费、原明细金额、退货与批准调整逐单核对，不直接使用明细覆盖。当前仅完成只读核查，未做任何修复。\n\n详细证据：audit.json、order-facts.json；人工核对：2026年1-9月全部原单按月核对.csv、2026年1-9月按店分来源核对.csv、2026年1-9月按月按店分来源核对.csv。\n`;
+fs.writeFileSync(path.join(dir,'核查报告.md'),report);
+assert.equal(rows.length,22440);assert.equal(a.months.length,9);
+assert.equal(stores.reduce((s,x)=>s+x.records,0),rows.length);
+assert.equal(storeMonths.reduce((s,x)=>s+x.records,0),rows.length);
+console.log(JSON.stringify({records:rows.length,months:a.months.length,storeSourceGroups:stores.length,storeMonthSourceGroups:storeMonths.length,files:['核查报告.md','2026年1-9月全部原单按月核对.csv','2026年1-9月按店分来源核对.csv','2026年1-9月按月按店分来源核对.csv']}));

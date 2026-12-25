@@ -30,6 +30,23 @@ function destination(row, bankInfo) {
   return ['指定账户', ...labels, tail?.length === 4 ? '尾号 ' + tail : '账号尾号未记录'].join(' · ');
 }
 
+function recipientFields(row, bankInfo, proof) {
+  if (row.refund_choice === 'no') return [['退款去向', '不办理退款']];
+  if (row.refund_method === 'original') {
+    return [['退款去向', '原路退回'], ['退款收款账户', proof.length ? '客户原支付账户（见原支付单截图）' : '客户原支付账户（账号未记录）']];
+  }
+  if (row.refund_method !== 'specified') return [['退款去向', missing], ['退款收款账户', missing]];
+  // 只规范明确的字段标签，沿用去向摘要的白名单和尾号脱敏，不回显自由文本。
+  const normalized = String(bankInfo || '').normalize('NFKC')
+    .replace(/(^|[;,\s、|]+)(开户银行|开户行|银行|收款人姓名|收款人|姓名|户名|银行卡号|银行账号|卡号|账号|账户号码)(?:\s*[:=]\s*|\s+)/g,
+      (_, separator, label) => ';' + (/^(开户银行|开户行|银行)$/.test(label) ? '开户行' :
+        /^(收款人姓名|收款人|姓名|户名)$/.test(label) ? '户名' : '账号') + ':');
+  const summary = destination(row, normalized).replace(/^指定账户 · /, '');
+  const value = proof.length && summary.endsWith('账号尾号未记录')
+    ? summary.replace('账号尾号未记录', '请查看收款截图') : summary;
+  return [['退款去向', '指定账户'], ['退款收款账户', value]];
+}
+
 async function approvalRow(record) {
   const { refund_bank_info, ...row } = record.toJSON();
   const deposit = row.DepositOrder || {};
@@ -37,13 +54,15 @@ async function approvalRow(record) {
     attributes: ['settlement_account_id'] });
   const account = receipt?.settlement_account_id && await SettlementAccount.findByPk(receipt.settlement_account_id, { attributes: ['account_name'] });
   const reason = refundReason(row.reason);
+  const proof = refundProofUrls(row.refund_proof_urls);
   const fields = [
     ['原定金单号', deposit.deposit_no], ['原收款时间', deposit.create_time && new Date(deposit.create_time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })],
     ['原收款金额', deposit.amount != null && '¥' + deposit.amount], ['原收款方式', deposit.payment_method],
     ['原收款账户', account?.account_name], ['退款金额', row.amount != null && '¥' + row.amount],
-    ['退款原因', reason], ['原单备注', deposit.remark], ['退款去向', destination(row, refund_bank_info)]
+    ...recipientFields(row, refund_bank_info, proof),
+    ['退款原因', reason], ['原单备注', deposit.remark]
   ];
-  return { ...row, reason, refund_proof_files: refundProofUrls(row.refund_proof_urls),
+  return { ...row, reason, refund_proof_files: proof,
     has_refund_bank_info: Boolean(refund_bank_info), approval_fields: fields.map(([label, value]) => ({ label, value: value || missing })) };
 }
 

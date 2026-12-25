@@ -368,7 +368,11 @@ function normalizeSalesOrderListRow(order) {
   const data = order && typeof order.toJSON === 'function' ? order.toJSON() : (order || {});
   const snapshot = data.grossProfitSnapshot || data.gross_profit_snapshot || null;
   const snapshotRow = snapshot && typeof snapshot.toJSON === 'function' ? snapshot.toJSON() : (snapshot || {});
-  const pricing = pricingCompleteness(snapshotRow.product_pricing_details);
+  const history = require('./historicalImportProfit');
+  const confirmedImport = history.isProtected(snapshotRow);
+  const pricing = confirmedImport
+    ? { pricingStatus: 'complete', pricingComplete: true, pricingMessage: '使用已确认的历史导入明细毛利' }
+    : pricingCompleteness(snapshotRow.product_pricing_details);
   const hasGrossProfit = snapshotRow.gross_profit_amount !== undefined && snapshotRow.gross_profit_amount !== null &&
     (snapshotRow.snapshot_status === 'final' || pricing.pricingComplete);
   const publicSnapshot = { ...snapshotRow };
@@ -383,7 +387,7 @@ function normalizeSalesOrderListRow(order) {
     approval_stage: salesApprovalStageFromStatus(data.order_status),
     approval_stage_label: salesApprovalStageLabel(data.order_status),
     gross_profit_amount: hasGrossProfit ? Number(snapshotRow.gross_profit_amount || 0) : null,
-    gross_profit_source: hasGrossProfit ? 'order_gross_profit_snapshot' : '',
+    gross_profit_source: hasGrossProfit ? (confirmedImport ? history.SOURCE : 'order_gross_profit_snapshot') : '',
     gross_profit_snapshot_status: snapshotRow.snapshot_status || '',
     gross_profit_calculated_at: snapshotRow.calculated_at || null
   };

@@ -16,8 +16,9 @@
 </template>
 <script setup>
 import { ElMessageBox } from 'element-plus'
+import { createCouponPlanId } from '../utils/couponPlanId.js'
 const props=defineProps({modelValue:{type:Array,default:()=>[]},kind:String,accountsLoading:Boolean,accounts:{type:Array,default:()=>[]}})
 const emit=defineEmits(['update:modelValue'])
-function add(){emit('update:modelValue',[...props.modelValue,{id:crypto.randomUUID().replaceAll('-',''),name:'',status:1,rule:{faceAmount:0,purchaseAmount:0,mallRate:null,platformRate:0,mallAccountId:'',platformAccountId:'',validFrom:'',validTo:''}}])}
+function add(){emit('update:modelValue',[...props.modelValue,{id:createCouponPlanId(),name:'',status:1,rule:{faceAmount:0,purchaseAmount:0,mallRate:null,platformRate:0,mallAccountId:'',platformAccountId:'',validFrom:'',validTo:''}}])}
 async function remove(index){try{await ElMessageBox.confirm('确认移除此方案？保存时后台会检查是否已被订单使用。','移除方案');emit('update:modelValue',props.modelValue.filter((_,i)=>i!==index))}catch{}}
 </script>

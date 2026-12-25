@@ -4,6 +4,7 @@ const { QueryTypes } = require('sequelize');
 const { INTERNAL_TRANSFER_SOURCE, operatingSourceSql } = require('./operatingScope');
 const { sequelize } = require('../../models');
 const { FORMULA_VERSION: CURRENT_GROSS_PROFIT_FORMULA_VERSION } = require('../sales/grossProfit');
+const historicalImportProfit = require('../sales/historicalImportProfit');
 
 // 正向经营统计只纳入已归档销售；整单退货的原订单保留追溯，但不再重复计入正向销售。
 const ARCHIVED_STATUSES = ['已归档', 'completed', 'archived'];
@@ -278,6 +279,8 @@ function normalizeParticipants(order) {
 
 function grossProfitSql(itemAlias = 'oi', orderAlias = 'o', snapshotAlias = 'gp') {
   return `CASE
+    WHEN ${snapshotAlias}.FORMULA_VERSION = '${historicalImportProfit.VERSION}'
+    THEN ${itemAlias}.SALES_GROSS_PROFIT
     WHEN ${snapshotAlias}.GROSS_PROFIT_ID IS NOT NULL
     THEN COALESCE(${snapshotAlias}.GROSS_PROFIT_AMOUNT, 0)
       * CASE
@@ -712,9 +715,7 @@ class RealtimeSqlDashboardDataSource extends DashboardDataSource {
               o.AUXILIARY_SALES_LIST AS auxiliary_sales_list,
               o.CUSTOMER_SOURCE AS customer_source,
               ROUND(${salesAmount}, 2) AS sales_amount,
-              ROUND(SUM(CASE WHEN gp.ORDER_ID IS NOT NULL THEN gp.GROSS_PROFIT_AMOUNT
-                * CASE WHEN COALESCE(oit.ITEM_SUBTOTAL, 0) <> 0 THEN COALESCE(oi.SUBTOTAL, 0) / oit.ITEM_SUBTOTAL ELSE 1 / GREATEST(oit.ITEM_COUNT, 1) END
-                ELSE COALESCE(oi.SALES_GROSS_PROFIT, 0) END), 2) AS base_gross_profit
+              ROUND(SUM(${grossProfitSql()}), 2) AS base_gross_profit
          FROM T_ORDER o
          ${orderItemTotalsJoin()}
          INNER JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID

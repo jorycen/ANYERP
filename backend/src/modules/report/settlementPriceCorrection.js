@@ -39,6 +39,7 @@ function validate(body) {
   return { itemId, unitPrice: money(body.unitPrice) };
 }
 function snapshotPatch(snapshot, itemId, unitPrice, adjustmentId = null, invoiceInput = null, originalInvoiceStatus = undefined, historicalTax = false, historicalMallCoupon = false) {
+  require('../sales/historicalImportProfit').assertMutable(snapshot);
   const amountKeys = ['receivable_amount', 'product_pricing_amount', 'payment_fee_amount', 'invoice_amount',
     'vat_taxable_amount', 'vat_amount', 'supplement_amount', 'freight_cost_amount', 'gross_profit_amount'];
   if (amountKeys.some(key => snapshot[key] === null || snapshot[key] === undefined || typeof snapshot[key] === 'boolean' || String(snapshot[key]).trim() === '' || !Number.isFinite(Number(snapshot[key])))
@@ -131,6 +132,7 @@ async function select(ctx, orderId, input = null, transaction = null, includeInv
   const returns = await M.SalesReturnRequest.findAll({ where: { order_id: orderId, status: { [Op.notIn]: ['rejected', 'cancelled', 'canceled', 'voided'] } }, ...options });
   if (returns.length) fail('订单存在退货或退货处理中记录，本期暂不支持，请先联系财务核对关联退货');
   let snapshot = await M.OrderGrossProfit.findOne({ where: { order_id: orderId }, ...options });
+  require('../sales/historicalImportProfit').assertMutable(snapshot);
   // Never refresh an archived amount as a side effect of preview/approval.
   let settlement = await M.ProductSettlementOrder.findOne({ where: { source_order_id: orderId }, ...options });
   if (!snapshot || (!settlement && !invoiceOrOptions)) fail('缺少原归档毛利或产品端结算记录，请先核实原单');
