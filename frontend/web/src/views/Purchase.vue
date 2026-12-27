@@ -669,7 +669,11 @@
 
     <!-- 审批对话框 -->
     <el-dialog v-model="approveDialogVisible" title="审批采购申请" width="760px">
-      <PurchaseApprovalEditor v-model="purchaseApprovalEdit" />
+      <template v-if="!purchaseApprovalEdit">
+        <p>{{ currentRequest?.request_no }}　{{ currentRequest?.supplier_name }}　{{ currentRequest?.apply_user }}</p>
+        <el-skeleton :rows="3" animated />
+      </template>
+      <PurchaseApprovalEditor v-else v-model="purchaseApprovalEdit" :basis-options="approvalBasis" />
       <el-form :model="approveForm" label-width="100px">
 
         <el-form-item label="审批结果">
@@ -684,7 +688,7 @@
       </el-form>
       <template #footer>
         <el-button @click="approveDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleApproveSubmit" :loading="approveLoading">确定</el-button>
+        <el-button type="primary" @click="handleApproveSubmit" :disabled="!purchaseApprovalEdit || !approvalBasis" :loading="approveLoading">确定</el-button>
       </template>
     </el-dialog>
 
@@ -1555,23 +1559,36 @@ const formatDate = (dateStr) => {
   return `${year}-${month}-${day} ${hour}:${minute}:${second}`
 }
 
+const approvalBasis = ref(null)
+let approvalSerial = 0
 const handleApprove = async (row) => {
+  const serial = ++approvalSerial
   purchaseApprovalEdit.value = null
-  try {
-    const res = await api.getPurchaseRequestDetail(row.request_id)
-    if (res.code !== 0 || !res.data) throw new Error(res.message || '采购详情加载失败')
-    currentRequest.value = res.data
-    purchaseApprovalEdit.value = purchaseApprovalForm(res.data)
-  } catch (error) {
-    ElMessage.error(error.response?.data?.message || error.message || '采购详情加载失败')
-    return
-  }
+  approvalBasis.value = null
+  currentRequest.value = row
   approveForm.action = 'approved'
   approveForm.comment = ''
   approveDialogVisible.value = true
+  try {
+    const [res, basis] = await Promise.all([
+      api.getPurchaseRequestDetail(row.request_id, { view: 'approval' }),
+      api.getPurchaseBasisOptions()
+    ])
+    if (serial !== approvalSerial || !approveDialogVisible.value) return
+    if (res.code !== 0 || !res.data?.items?.length) throw new Error(res.message || '采购详情加载失败')
+    if (basis.code !== 0 || !basis.data?.invoiceTypes?.length) throw new Error('采购凭证加载失败，请重试')
+    currentRequest.value = res.data
+    approvalBasis.value = basis.data
+    purchaseApprovalEdit.value = purchaseApprovalForm(res.data)
+  } catch (error) {
+    if (serial !== approvalSerial || !approveDialogVisible.value) return
+    approveDialogVisible.value = false
+    ElMessage.error(error.response?.data?.message || error.message || '采购详情加载失败')
+  }
 }
 
 const handleApproveSubmit = async () => {
+  if (!purchaseApprovalEdit.value || !approvalBasis.value || approveLoading.value) return
   approveLoading.value = true
   try {
     if (approveForm.action === 'approved' && currentRequest.value.zero_cost_notice?.hasZeroCost) await ElMessageBox.confirm(currentRequest.value.zero_cost_notice.message, '零成本采购审批提醒', { type: 'warning' })

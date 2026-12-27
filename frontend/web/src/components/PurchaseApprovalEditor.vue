@@ -30,7 +30,7 @@
     <el-form v-if="!readOnly" :disabled="disabled" label-width="110px" style="margin-top:14px">
       <el-form-item v-if="!modelValue.displaySale" label="付款方式" required><el-select :model-value="modelValue.paymentMethod" @update:model-value="value => change('paymentMethod', value)"><el-option label="公司账期" value="COMPANY_CREDIT" /><el-option label="个人垫付" value="PERSONAL_ADVANCE" /></el-select></el-form-item>
       <el-form-item label="采购凭证" required>
-        <PurchaseBasisFields :invoice-type="modelValue.invoiceType"
+        <PurchaseBasisFields :initial-options="basisOptions" :invoice-type="modelValue.invoiceType"
           @change="changeBasis"/>
       </el-form-item>
     </el-form>
@@ -62,7 +62,7 @@ function reviewLine(index,flag){
 }
 const suppliers = ref([])
 const changeSale = (key,value) => change('displaySale',{...props.modelValue.displaySale,[key]:value})
-const props = defineProps({ modelValue: Object, disabled: Boolean, readOnly: Boolean })
+const props = defineProps({ basisOptions: Object, modelValue: Object, disabled: Boolean, readOnly: Boolean })
 const emit = defineEmits(['update:modelValue'])
 const change = (key, value) => emit('update:modelValue', { ...props.modelValue, [key]: value })
 const changeItem = (index, mode) => emit('update:modelValue', { ...props.modelValue,

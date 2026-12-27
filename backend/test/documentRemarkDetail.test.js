@@ -94,3 +94,20 @@ test('采购结算详情按原单号补齐历史采购关联，限定结算所�
   assert.deepEqual(query.where.request_no[Op.in], ['PO-LEGACY']);
   assert.equal(query.where.status[Op.ne], 'deleted');
 });
+
+test('采购审批详情保留金额和门店权限，不读取付款退货及操作历史', async t => {
+  t.mock.method(M.sequelize, 'query', async () => { throw Error('不应访问数据库'); });
+  const data = { request_id: 'P', store_id: 'S', reason:'说明', total_amount: 50,
+    items:[{item_id:'I',unit_price:25,quantity:2,store_allocations:'[{"storeId":"S"}]'}], adjustments:[] };
+  t.mock.method(M.PurchaseRequest,'findOne',async () => ({...data,toJSON:()=>structuredClone(data)}));
+  t.mock.method(M.Store,'findAll',async () => [{store_id:'S',name:'门店'}]);
+  const req = ctx({requestId:'P'});
+  req.query.view = 'approval';
+  await purchase.getRequestDetail(req);
+  assert.equal(req.body.data.current_total_amount,50);
+  assert.equal(req.body.data.items[0].store_allocations_parsed[0].storeName,'门店');
+  assert.equal(req.body.data.remark,'说明');
+  assert.equal(req.body.data.action_logs,undefined);
+  req.state.user.accessibleStoreIds = [];
+  await assert.rejects(purchase.getRequestDetail(req),/无权访问/);
+});

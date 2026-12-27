@@ -41,7 +41,7 @@ function legacyIndex(type, row) {
   if (d.stages) return Math.max(0, d.stages.indexOf(row.approval_stage === 'pending_distributor' ? 'pending_li' : row.approval_stage));
   return row.status === 'pending_admin' || row.order_status === 'pending_distributor_approval' ? 1 : 0;
 }
-async function context(type, row, transaction) {
+async function context(type, row, transaction, directory) {
   const d = registry[type];
   let storeId = row[d.store || 'store_id'] || null;
   let staffId = row.applicant_staff_id || row.create_staff_id || row.applicant_id;
@@ -61,10 +61,10 @@ async function context(type, row, transaction) {
     if (matches.length === 1) staffId = matches[0].staff_id;
   }
   if (!staffId) throw Object.assign(new Error('无法唯一确认历史单据申请人，请补全申请人员工信息'), { status: 409 });
-  const employee = await M.Staff.findByPk(staffId, { transaction });
+  const employee = directory?.staff.get(String(staffId)) || await M.Staff.findByPk(staffId, { transaction });
   if (!employee) throw Object.assign(new Error('审批申请人员工记录不存在'), { status: 409 });
   if (type === 'product_application' && !storeId) storeId = employee.store_id;
-  const store = storeId ? await M.Store.findByPk(storeId, { transaction }) : null;
+  const store = storeId ? directory?.stores.get(String(storeId)) || await M.Store.findByPk(storeId, { transaction }) : null;
   return { subject_staff_id: Number(staffId), store_id: storeId || null, store_name: store?.name || '', distributor_id: store?.distributor_id || row.distributor_id || row.applicant_distributor_id || employee.distributor_id, employee, depositStatus: deposit?.status };
 }
 function visible(user, info) {
@@ -158,14 +158,55 @@ async function dispatch(ctx, type, id, action, comment) {
   if (child.state.businessApproval?.status === 'pending') ctx.body = { code: 0, status: 'pending', message: '本次审批已记录，等待其他审批人或下一节点' };
 }
 
+// Only the read-only inbox batches lookups. Voting still locks and rechecks the live instance.
+async function inboxPage(type, rows, staffId) {
+  const d = registry[type];
+  const ids = rows.map(row => String(row[d.id]));
+  const staffIds = [...new Set(rows.map(row => row.applicant_staff_id || row.create_staff_id || row.applicant_id).filter(Boolean))];
+  const storeIds = [...new Set(rows.map(row => row[d.store || 'store_id']).filter(Boolean))];
+  const [instances, staff, stores] = await Promise.all([
+    M.ApprovalFlowInstance.findAll({
+      where: { business_type: type, business_id: { [Op.in]: ids } },
+      attributes: ['business_id', 'instance_id', 'status', 'current_node_index', 'resubmit_count', 'create_time'],
+      order: [['create_time', 'DESC']]
+    }),
+    staffIds.length ? M.Staff.findAll({ where: { staff_id: { [Op.in]: staffIds } } }) : [],
+    storeIds.length ? M.Store.findAll({ where: { store_id: { [Op.in]: storeIds } }, attributes: ['store_id', 'name', 'distributor_id'] }) : []
+  ]);
+  const byId = new Map();
+  for (const instance of instances) {
+    const id = String(instance.business_id);
+    if (!byId.has(id)) byId.set(id, instance);
+  }
+  const current = [...byId.values()].filter(i => i.status === 'pending').map(i => ({
+    instance_id: i.instance_id, node_index: i.current_node_index, round_no: i.resubmit_count
+  }));
+  const assigned = current.length ? await M.ApprovalTask.findAll({
+    where: { assignee_staff_id: staffId, status: 'pending', [Op.or]: current },
+    attributes: ['instance_id', 'node_name']
+  }) : [];
+  return {
+    byId, assigned: new Map(assigned.map(t => [String(t.instance_id), t])),
+    staff: new Map(staff.map(s => [String(s.staff_id), s])),
+    stores: new Map(stores.map(s => [String(s.store_id), s]))
+  };
+}
+
 async function listBusinessTasks(ctx, onlyType = null) {
   const tasks = [], issues = [];
-  for (const [type, d] of Object.entries(registry)) {
-    if (onlyType && onlyType !== type) continue;
-    if (d.retired) continue;
-    // 需要选择实物、扫码或上传凭证的人工业务必须在原业务页面处理。
-    // 手机端一直按此口径展示；统一审批中心不再重复列出调拨出/入库确认。
-    if (!onlyType && d.manual) continue;
+  // 保持注册顺序。调拨等人工确认仍留在原业务页面。
+  const types = Object.entries(registry).filter(([type, d]) =>
+    !d.retired && (onlyType ? type === onlyType : !d.manual));
+  // 限制并发，避免一个待办请求占满连接池。
+  for (let i = 0; i < types.length; i += 3) {
+    const group = await Promise.all(types.slice(i, i + 3).map(([type, d]) => listType(type, d)));
+    for (const result of group) {
+      tasks.push(...result.tasks);
+      issues.push(...result.issues);
+    }
+  }
+  async function listType(type, d) {
+    const tasks = [], issues = [];
     const model = M[d.model];
     const where = { [d.status || 'status']: { [Op.in]: d.states }, ...d.extra };
     if (model.rawAttributes.is_deleted) where.is_deleted = 0;
@@ -179,7 +220,10 @@ async function listBusinessTasks(ctx, onlyType = null) {
     while (true) {
       const rows = await model.findAll({
         where,
-        include: type === 'purchase_request' ? [{ model: M.PurchaseRequestItem, as: 'items' }] : type === 'sales_return'
+        include: type === 'purchase_request' ? [
+          { model: M.PurchaseRequestItem, as: 'items' },
+          { model: M.Supplier, attributes: ['name'], required: false }
+        ] : type === 'sales_return'
           ? [{ model: M.SalesReturnRequestItem, as: 'items' }]
           : type === 'deposit_refund' ? [{ model: M.DepositOrder, as: 'DepositOrder' }]
             : type === 'profit_adjustment' ? [{ model: M.PerformanceProfitAdjustmentAttachment, as: 'attachments', attributes: ['attachment_id', 'original_name', 'mime_type', 'file_size', 'create_time'] }] : undefined,
@@ -187,20 +231,22 @@ async function listBusinessTasks(ctx, onlyType = null) {
         limit: 200,
         offset
       });
+      const page = rows.length > 1 ? await inboxPage(type, rows, ctx.state.user.staffId) : null;
       for (const row of rows) {
         try {
           if (type === 'purchase_request') {
+            if (row.Supplier?.name) row.setDataValue('supplier_name', row.Supplier.name);
             const notice = require('../purchase/zeroCost').zeroCostNotice(row.items || []);
             if (row.setDataValue) row.setDataValue('zero_cost_notice', notice);
             else row.zero_cost_notice = notice;
           }
-          const info = await context(type, row);
+          const info = await context(type, row, undefined, page);
           if (!visible(ctx.state.user, info)) continue;
-          const instance = await latest(type, row);
+          const instance = page ? page.byId.get(String(row[d.id])) : await latest(type, row);
           if (instance && instance.status !== 'pending') throw new Error('审批与业务状态不一致，请核对原单据后重新提交');
           let nodeName, canReview = false;
           if (instance?.status === 'pending') {
-            const task = await M.ApprovalTask.findOne({ where: { instance_id: instance.instance_id, assignee_staff_id: ctx.state.user.staffId, status: 'pending', node_index: instance.current_node_index, round_no: instance.resubmit_count } });
+            const task = page ? page.assigned.get(String(instance.instance_id)) : await M.ApprovalTask.findOne({ where: { instance_id: instance.instance_id, assignee_staff_id: ctx.state.user.staffId, status: 'pending', node_index: instance.current_node_index, round_no: instance.resubmit_count } });
             canReview = Boolean(task); nodeName = task?.node_name;
           } else {
             if (configuredFlow === undefined) configuredFlow = await M.ApprovalFlowDefinition.findOne({ where: { flow_code: type, status: 'published' }, order: [['version', 'DESC']] });
@@ -221,6 +267,7 @@ async function listBusinessTasks(ctx, onlyType = null) {
       if (rows.length < 200) break;
       offset += rows.length;
     }
+    return { tasks, issues };
   }
   ctx.body = { code: 0, data: tasks, issues: [...new Map(issues.map(item => [`${item.businessType}:${item.message}`, item])).values()] };
 }

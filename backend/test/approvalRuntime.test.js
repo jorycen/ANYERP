@@ -203,3 +203,29 @@ test('无门店审批必须匹配经销商，不能依赖应付类型放行', ()
   assert.equal(S.canReadApprovalStore(user, null, 'payable_settlement', 'D2'), false);
   assert.equal(S.canReadApprovalStore(user, null, 'payable_settlement'), false);
 });
+
+test('批量待办只取本人的当前轮次与节点，已完成实例不回退历史待办', async t => {
+  const { business, ctx } = fixture(t, [node('or', [2])]);
+  const { Op } = require('sequelize');
+  t.mock.method(M.PurchaseRequest, 'findAll', async () => ['PR1','PR2','PR3'].map(request_id => ({ ...business, request_id })));
+  t.mock.method(M.Store, 'findAll', async () => [{ store_id: 'STORE', distributor_id: 'D1' }]);
+  const instances = t.mock.method(M.ApprovalFlowInstance, 'findAll', async () => [
+    { business_id: 'PR1', instance_id: 'A', status: 'pending', current_node_index: 1, resubmit_count: 2 },
+    { business_id: 'PR2', instance_id: 'B', status: 'approved' },
+    { business_id: 'PR2', instance_id: 'OLD', status: 'pending' },
+    { business_id: 'PR3', instance_id: 'C', status: 'pending', current_node_index: 0, resubmit_count: 0 }
+  ]);
+  const tasks = t.mock.method(M.ApprovalTask, 'findAll', async () => [{ instance_id:'A', node_name:'终审' }]);
+  const req = ctx(2);
+  await R.listBusinessTasks(req, 'purchase_request');
+  assert.equal(instances.mock.callCount(), 1);
+  assert.equal(tasks.mock.callCount(), 1);
+  const where = tasks.mock.calls[0].arguments[0].where;
+  assert.equal(where.assignee_staff_id, 2);
+  assert.equal(where.status, 'pending');
+  assert.deepEqual(where[Op.or], [
+    { instance_id:'A', node_index:1, round_no:2 },
+    { instance_id:'C', node_index:0, round_no:0 }
+  ]);
+  assert.deepEqual(req.body.data.map(x => x.business_id), ['PR1']);
+});

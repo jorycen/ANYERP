@@ -172,7 +172,7 @@
         </el-descriptions>
         <section v-if="expenseDeductionDetail" style="margin-bottom:16px"><el-alert :closable="false" type="warning" :title="`抵扣毛利：${expenseDeductionDetail.performanceMonth}${expenseDeductionDetail.performanceEndMonth && expenseDeductionDetail.performanceEndMonth !== expenseDeductionDetail.performanceMonth ? ' 至 ' + expenseDeductionDetail.performanceEndMonth : ''}，审批全部通过后生效，无现金付款`" /><el-table :data="expenseDeductionDetail.allocations" border><el-table-column prop="staffName" label="抵扣人员" /><el-table-column prop="amount" label="分摊抵扣金额" /></el-table></section>
         <ResourceRewardProof :data="currentInstance.moduleData || currentInstance.originalData || currentInstance.payload || {}" />
-        <PurchaseApprovalEditor v-if="purchaseApprovalEdit" v-model="purchaseApprovalEdit" :read-only="!detailReviewRow" style="margin-bottom:18px" />
+        <PurchaseApprovalEditor v-if="purchaseApprovalEdit" :basis-options="approvalBasis" v-model="purchaseApprovalEdit" :read-only="!detailReviewRow" style="margin-bottom:18px" />
         <el-descriptions :column="2" border>
           <el-descriptions-item label="主题">{{ currentInstance.title }}</el-descriptions-item>
           <el-descriptions-item label="申请编号">{{ currentInstance.instance_no }}</el-descriptions-item>
@@ -381,8 +381,8 @@
       </template>
       <template #footer>
         <el-button v-if="canViewOriginal(currentInstance)" @click="openOriginalDocument">查看原始单据</el-button>
-        <el-button v-if="detailReviewRow" type="success" @click="reviewFromDetail('approve')">通过</el-button>
-        <el-button v-if="detailReviewRow" type="danger" @click="reviewFromDetail('reject')">拒绝</el-button>
+        <el-button v-if="detailReviewRow" :disabled="purchaseBlocked" type="success" @click="reviewFromDetail('approve')">通过</el-button>
+        <el-button v-if="detailReviewRow" :disabled="purchaseBlocked" type="danger" @click="reviewFromDetail('reject')">拒绝</el-button>
         <el-button @click="detailVisible = false">关闭</el-button>
       </template>
     </el-dialog>
@@ -593,6 +593,22 @@ watch(() => {
 const expenseDeductionDetail = computed(()=>currentInstance.value?.moduleData?.profit_deduction || currentInstance.value?.payload?.profitDeduction || null)
 const detailReviewRow = ref(null)
 const purchaseApprovalEdit = ref(null)
+const approvalBasis = ref(null)
+const purchaseBlocked = computed(() => {
+  const row = detailReviewRow.value
+  return Boolean(row && [row.moduleType, row.business_type, row.Instance?.business_type, currentInstance.value?.business_type]
+    .some(type => type === 'purchase' || type === 'purchase_request')
+    && (currentInstance.value?.detailLoading || !purchaseApprovalEdit.value || !approvalBasis.value))
+})
+async function purchaseOptions() {
+  const result = await api.getPurchaseBasisOptions()
+  if (result.code !== 0 || !result.data?.invoiceTypes?.length) throw Error('采购凭证加载失败，请重试')
+  return result.data
+}
+function requirePurchaseItems(data) {
+  if (!data?.items?.length) throw Error('采购明细未加载，请重新打开')
+  return data
+}
 let detailRequestSerial = 0
 const flowDialogVisible = ref(false)
 const attributionEditVisible = ref(false)
@@ -1160,7 +1176,7 @@ async function loadModuleDetail(row) {
   if (row.moduleType === 'inventory_batch') return responseData(await api.getInventoryBatchApplicationDetail(id))
   if (row.moduleType === 'return_stock') return responseList(await api.getReturnList({ returnId: id }))[0] || source
   if (row.moduleType === 'purchase') {
-    const response = responseData(await api.getPurchaseRequestDetail(id)) || {}
+    const response = requirePurchaseItems(responseData(await api.getPurchaseRequestDetail(id, { view: 'approval' })))
     const data = {
       ...source,
       ...response,
@@ -1306,25 +1322,38 @@ async function submitDepositRefundEdit() {
 
 async function openInstance(id, row = null) {
   purchaseApprovalEdit.value = null
-
+  approvalBasis.value = null
   const serial = ++detailRequestSerial
-  currentInstance.value = null
+  currentInstance.value = row?.business_type === 'purchase_request'
+    ? { ...row, moduleData: row.moduleData || {}, Tasks: [], detailLoading: true }
+    : null
   depositProofPreviews.value = []
   detailReviewRow.value = row
   detailVisible.value = true
   try {
-    const instance = responseData(await api.getApprovalInstance(id))
+    const purchaseId = row?.business_type === 'purchase_request' && (row.business_id || row.Instance?.business_id)
+    const [instance, earlyData, options] = await Promise.all([
+      api.getApprovalInstance(id).then(responseData),
+      purchaseId ? api.getPurchaseRequestDetail(purchaseId, { view: 'approval' }).then(responseData) : null,
+      row?.business_type === 'purchase_request' ? purchaseOptions() : null
+    ])
     if (serial === detailRequestSerial) {
       currentInstance.value = instance
       if (instance.business_type === 'deposit_refund') loadDepositProofPreviews(instance.moduleData?.refund_proof_files || [], serial)
       if (instance.business_type === 'purchase_request') {
-        const data = responseData(await api.getPurchaseRequestDetail(instance.business_id))
+        const [data, basis] = await Promise.all([
+          earlyData && String(purchaseId) === String(instance.business_id) ? earlyData
+            : api.getPurchaseRequestDetail(instance.business_id, { view: 'approval' }).then(responseData),
+          row ? options || purchaseOptions() : null
+        ])
         if (serial !== detailRequestSerial) return
-        purchaseApprovalEdit.value = purchaseApprovalForm(data)
+        approvalBasis.value = basis
+        purchaseApprovalEdit.value = purchaseApprovalForm(requirePurchaseItems(data))
 
       }
     }
   } catch (error) {
+    if (serial !== detailRequestSerial) return
     detailVisible.value = false
     ElMessage.error(error.response?.data?.message || error.message || '审批详情加载失败')
   }
@@ -1424,6 +1453,8 @@ async function downloadCorrectionAttachment(file) {
   } catch (error) { ElMessage.error(error.response?.status === 403 ? '当前账号无附件下载权限' : '附件下载失败，请重试') }
 }
 async function openModule(row) {
+  const purchase = ['purchase', 'purchase_request'].includes(row.moduleType)
+  approvalBasis.value = null
   purchaseApprovalEdit.value = null
 
   const serial = ++detailRequestSerial
@@ -1432,19 +1463,34 @@ async function openModule(row) {
   currentInstance.value.detailLoading = true
   detailVisible.value = true
   try {
-    const moduleData = await loadModuleDetail(row)
-    const approval = row.approvalInstanceId ? responseData(await api.getApprovalInstance(row.approvalInstanceId)) : null
+    const detail = loadModuleDetail(row)
+    const instance = () => row.approvalInstanceId ? api.getApprovalInstance(row.approvalInstanceId).then(responseData) : null
+    const [moduleData, approval] = purchase
+      ? await Promise.all([
+          Promise.all([detail, purchaseOptions()]).then(([data, basis]) => {
+            if (serial === detailRequestSerial) {
+              currentInstance.value = { ...buildModuleInstance(row, data), detailLoading: true }
+              approvalBasis.value = basis
+              purchaseApprovalEdit.value = purchaseApprovalForm(requirePurchaseItems(data))
+            }
+            return data
+          }),
+          instance()
+        ])
+      : [await detail, await instance()]
     if (serial !== detailRequestSerial) return
     currentInstance.value = { ...buildModuleInstance(row, { ...moduleData, ...(approval?.moduleData || {}) }), Tasks: approval?.Tasks || [], detailLoading: false }
-    if (['purchase', 'purchase_request'].includes(row.moduleType)) {
-      purchaseApprovalEdit.value = purchaseApprovalForm(moduleData)
-
-    }
     if (row.moduleType === 'product_application') await initializeProductApplicationEditor(moduleData)
-    if (['purchase', 'purchase_request'].includes(row.moduleType) && purchaseItemsNeedingCategory.value.length) loadApprovalProductCategories()
+    if (purchase && purchaseItemsNeedingCategory.value.length) loadApprovalProductCategories()
   } catch (error) {
     if (serial !== detailRequestSerial) return
     currentInstance.value = { ...currentInstance.value, detailLoading: false }
+    if (purchase) {
+      ++detailRequestSerial
+      approvalBasis.value = null
+      detailVisible.value = false
+      ElMessage.error(error.message || '采购详情加载失败，请重新打开')
+    }
     console.warn('加载审批发起详情失败:', error)
   }
 }
@@ -1615,6 +1661,7 @@ async function openOriginalFromRow(row) {
   await openOriginalDocument()
 }
 async function reviewFromDetail(action) {
+  if (purchaseBlocked.value) return
   const row = detailReviewRow.value
   if (!row) return
   if (action==='approve' && purchaseApprovalEdit.value?.displaySale) {

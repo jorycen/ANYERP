@@ -17,7 +17,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import api from '../api'
-defineProps({ invoiceType: String, preference: String })
+const props = defineProps({ invoiceType: String, preference: String, initialOptions: Object })
 const emit = defineEmits(['change'])
 const options = ref({ invoiceTypes: [] })
 const loadError = ref(false)
@@ -36,7 +36,10 @@ function selectInvoice(invoiceType) {
   const option = options.value.invoiceTypes.find(row => row.value === invoiceType)
   if (option) emit('change', { invoiceType })
 }
-onMounted(load)
+onMounted(() => {
+  if (props.initialOptions?.invoiceTypes?.length) options.value = props.initialOptions
+  else load()
+})
 </script>
 
 <style scoped>

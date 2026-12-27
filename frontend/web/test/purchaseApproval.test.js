@@ -24,3 +24,40 @@ test('铺货审批单只回传当前供应商、单价和原审批选项',()=>{
   assert.deepEqual(data.displayPurchase,{supplierId:'S',unitPrice:'123.45'})
   assert.equal(data.purchaseEdits.invoiceType,'收据')
 })
+
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+
+test('采购列表立即弹窗，详情与凭证并行，迟到的旧单不能覆盖新单', async () => {
+  const source = readFileSync(new URL('../src/views/Purchase.vue', import.meta.url), 'utf8')
+  const calls = []
+  const pending = {}
+  const screen = {
+    ref: value => ({ value }), purchaseApprovalForm,
+    currentRequest: {}, purchaseApprovalEdit: {}, approveDialogVisible: {}, approveForm: {},
+    ElMessage: { error: assert.fail },
+    api: {
+      getPurchaseRequestDetail(id, params) {
+        calls.push(id, params.view)
+        return new Promise(resolve => { pending[id] = resolve })
+      },
+      async getPurchaseBasisOptions() {
+        calls.push('basis')
+        return { code:0, data:{ invoiceTypes:[{value:'收据'}] } }
+      }
+    }
+  }
+  runInNewContext(source.slice(source.indexOf('const approvalBasis ='), source.indexOf('const handleApproveSubmit =')) + '\nglobalThis.open = handleApprove', screen)
+  const first = screen.open({ request_id:'A' })
+  assert.equal(screen.approveDialogVisible.value, true)
+  assert.equal(screen.purchaseApprovalEdit.value, null)
+  assert.deepEqual(calls, ['A','approval','basis'])
+  const next = screen.open({ request_id:'B' })
+  const response = id => ({ code:0, data:{ request_id:id, items:[{item_id:id}] } })
+  pending.B(response('B'))
+  await next
+  pending.A(response('A'))
+  await first
+  assert.equal(screen.currentRequest.value.request_id,'B')
+  assert.equal(screen.purchaseApprovalEdit.value.items[0].itemId,'B')
+})

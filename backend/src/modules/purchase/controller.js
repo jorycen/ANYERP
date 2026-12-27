@@ -1303,6 +1303,8 @@ async function exportRequestList(ctx) {
  * 获取采购申请详情
  */
 async function getRequestDetail(ctx) {
+  // 审批不展开入库、退货、付款及操作历史。追溯和普通详情保留完整契约。
+  const approvalOnly = ctx.query.view === 'approval' && String(ctx.query.trace || '') !== '1';
   const { requestId } = ctx.params;
 
   const request = await PurchaseRequest.findOne({
@@ -1321,7 +1323,7 @@ async function getRequestDetail(ctx) {
       },
       { model: Supplier },
       { model: PurchaseRequestItem, as: 'items' },
-      { model: Inbound, include: [{ model: InboundItem, as: 'items' }] },
+      ...(approvalOnly ? [] : [{ model: Inbound, include: [{ model: InboundItem, as: 'items' }] }]),
       { model: PurchaseAdjustment, as: 'adjustments', include: [{ model: PurchaseAdjustmentItem, as: 'items' }] }
     ]
   });
@@ -1344,7 +1346,7 @@ async function getRequestDetail(ctx) {
   const result = request.toJSON();
   attachCurrentPurchaseAmounts(result, result.adjustments || []);
   result.negative_purchase_orders = buildNegativePurchaseOrders(result.adjustments || []);
-  attachPurchasePaymentStatus(result, await getPurchasePaymentStatuses(requestId));
+  if (!approvalOnly) attachPurchasePaymentStatus(result, await getPurchasePaymentStatuses(requestId));
   result.store_name = result.Store?.name || '';
   result.applicant_store_id = result.Applicant?.store_id || '';
   result.applicant_store_name = result.Applicant?.Store?.name || '';
@@ -1355,58 +1357,57 @@ async function getRequestDetail(ctx) {
 
   // 解析门店分配，并关联门店名称
   if (result.items && result.items.length > 0) {
-    const productSnapshots = await loadPurchaseProductSnapshots(result.items);
-    // 获取所有门店
-    const stores = await Store.findAll();
-    const storeMap = new Map();
-    stores.forEach(s => storeMap.set(s.store_id, s.name));
+    const allocations = result.items.map(item => {
+      try {
+        const rows = JSON.parse(item.store_allocations || '[]');
+        return Array.isArray(rows) ? rows : [];
+      } catch { return []; }
+    });
+    const storeIds = [...new Set(allocations.flat().map(row => row.storeId).filter(Boolean))];
     const sourceSnIds = result.items.map(item => item.source_sn_id).filter(Boolean);
     const targetLocationIds = result.items.map(item => item.target_location_id).filter(Boolean);
-    const [sourceSns, targetLocations] = await Promise.all([
+    const [productSnapshots, stores, sourceSns, targetLocations] = await Promise.all([
+      loadPurchaseProductSnapshots(result.items),
+      storeIds.length ? Store.findAll({ where: { store_id: { [Op.in]: storeIds } }, attributes: ['store_id', 'name'] }) : [],
       sourceSnIds.length ? ProductSn.findAll({ where: { sn_id: { [Op.in]: sourceSnIds } }, attributes: ['sn_id', 'sn_code'] }) : [],
       targetLocationIds.length ? Location.findAll({ where: { location_id: { [Op.in]: targetLocationIds } }, attributes: ['location_id', 'name', 'type'] }) : []
     ]);
+    const storeMap = new Map(stores.map(s => [String(s.store_id), s.name]));
     const sourceSnMap = new Map(sourceSns.map(sn => [String(sn.sn_id), sn.sn_code]));
     const targetLocationMap = new Map(targetLocations.map(location => [String(location.location_id), location]));
 
-    result.items = attachCurrentPurchaseItemAmounts(result.items, result.adjustments || []).map(item => {
+    result.items = attachCurrentPurchaseItemAmounts(result.items, result.adjustments || []).map((item, index) => {
       const itemJson = item;
       const productSnapshot = productSnapshots.get(String(itemJson.product_id || ''));
       if (!itemJson.product_code && productSnapshot) itemJson.product_code = productSnapshot.product_code || '';
       if (!itemJson.manufacturer_code && productSnapshot) itemJson.manufacturer_code = productSnapshot.manufacturer_code || '';
       itemJson.source_sn_code = sourceSnMap.get(String(itemJson.source_sn_id || '')) || '';
       itemJson.target_location_name = targetLocationMap.get(String(itemJson.target_location_id || ''))?.name || '';
-      let storeAllocations = [];
-      if (itemJson.store_allocations) {
-        try {
-          storeAllocations = JSON.parse(itemJson.store_allocations);
-        } catch (e) {
-          // ignore
-        }
-      }
       // 添加门店名称
-      itemJson.store_allocations_parsed = storeAllocations.map(alloc => ({
+      itemJson.store_allocations_parsed = allocations[index].map(alloc => ({
         ...alloc,
-        storeName: storeMap.get(alloc.storeId) || alloc.storeId
+        storeName: storeMap.get(String(alloc.storeId)) || alloc.storeId
       }));
       return itemJson;
     });
   }
 
-  const inboundIds = (result.Inbounds || []).map(inbound => inbound.inbound_id).filter(Boolean);
-  const returnWhere = [{ purchase_request_id: request.request_id }];
-  if (inboundIds.length) returnWhere.push({ inbound_id: { [Op.in]: inboundIds } });
-  const returnStocks = await ReturnStock.findAll({
-    where: { [Op.or]: returnWhere },
-    include: [{ model: ReturnStockItem, as: 'items' }],
-    order: [['create_time', 'ASC'], ['return_id', 'ASC']]
-  });
-  result.document_relations = buildPurchaseDocumentRelations(
-    result,
-    returnStocks.map(row => row.toJSON())
-  );
+  if (!approvalOnly) {
+    const inboundIds = (result.Inbounds || []).map(inbound => inbound.inbound_id).filter(Boolean);
+    const returnWhere = [{ purchase_request_id: request.request_id }];
+    if (inboundIds.length) returnWhere.push({ inbound_id: { [Op.in]: inboundIds } });
+    const returnStocks = await ReturnStock.findAll({
+      where: { [Op.or]: returnWhere },
+      include: [{ model: ReturnStockItem, as: 'items' }],
+      order: [['create_time', 'ASC'], ['return_id', 'ASC']]
+    });
+    result.document_relations = buildPurchaseDocumentRelations(
+      result,
+      returnStocks.map(row => row.toJSON())
+    );
 
-  result.action_logs = await listBusinessActions('purchase_request', request.request_id);
+    result.action_logs = await listBusinessActions('purchase_request', request.request_id);
+  }
 
   result.zero_cost_notice = require('./zeroCost').zeroCostNotice(result.items || []);
   result.rebate_cost_breakdown = require('./rebateCostBasis').purchaseBreakdown(result);
