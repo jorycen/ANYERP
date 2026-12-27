@@ -35,6 +35,7 @@ test('Web和小程序采购申请都要求主动选择采购凭证类型', () =>
   const fields = read('frontend/web/src/components/PurchaseBasisFields.vue');
   assert.match(web, /<PurchaseBasisFields/);
   assert.match(fields, /请选择采购凭证类型/);
+  assert.doesNotMatch(web + fields, /quoteTaxMode|整单报价口径/);
   assert.match(web, /invoiceType:\s*''/);
   assert.match(web, /请选择采购凭证类型/);
   assert.match(inventoryWeb, /<PurchaseBasisFields/);
@@ -44,7 +45,8 @@ test('Web和小程序采购申请都要求主动选择采购凭证类型', () =>
 test('小程序从后台获取采购凭证并校验主动选择', {skip: !fs.existsSync(path.join(root,'../sdxcx'))}, () => {
   const miniJs = read('../sdxcx/pages/purchase-application/purchase-application.js');
   const miniWxml = read('../sdxcx/pages/purchase-application/purchase-application.wxml');
-  assert.match(miniWxml, /field-label required">约定凭证/);
+  assert.match(miniWxml, /field-label required">采购凭证/);
+  assert.doesNotMatch(miniJs + miniWxml, /quoteTaxMode|整单报价口径/);
   assert.match(miniJs, /invoiceTypeIndex:\s*-1/);
   assert.match(miniJs, /invoiceTypes\.some\(t=>t.value===form.invoiceType\)/);
   assert.match(miniJs, /invoiceTypes:data.invoiceTypes/);

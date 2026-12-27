@@ -1,5 +1,4 @@
 export const missingPrice = value => value == null || String(value).trim() === ''
-export const quoteLabel = mode => ({ TAX_INCLUDED:'含税报价', UNTAXED:'未税报价' })[mode] || '未记录'
 export const isZeroPrice = value => !missingPrice(value) && Number(value) === 0
 export function purchaseProof(value) {
   if (typeof value === 'string') {
@@ -20,8 +19,6 @@ export function purchaseApprovalForm(data = {}) {
     freightPlatformName: data.freight_platform_name || data.freightPlatformName || '-',
     productType: data.product_type || data.productType || [...new Set((data.items || []).map(item => item.product_type || item.productType).filter(Boolean))].join('、') || '-',
     invoiceType: data.invoice_type || data.invoiceType || '',
-    quoteTaxMode: data.quote_tax_mode || data.quoteTaxMode || '',
-    agreedTaxRate: data.agreed_tax_rate ?? data.agreedTaxRate ?? null,
     paymentMethod: data.payment_method || data.paymentMethod || '',
     items: (data.items || []).map(item => ({ itemId: item.item_id || item.itemId,
       productName: item.product_name || item.productName || '', isUsedProduct: Number(item.is_used_product || item.isUsedProduct) === 1,
@@ -31,7 +28,6 @@ export function purchaseApprovalForm(data = {}) {
 }
 export function purchaseApprovalPayload(form) {
   return { invoiceType: form.invoiceType, paymentMethod: form.paymentMethod,
-    ...(form.quoteTaxMode ? { quoteTaxMode: form.quoteTaxMode, agreedTaxRate: form.agreedTaxRate } : {}),
     items: form.items.map(item => ({ itemId: item.itemId, grossProfitCostMode: item.grossProfitCostMode,
       ...(item.proofReviewed && item.zeroCostProof ? { zeroCostProof: item.zeroCostProof } : {}) })) }
 }

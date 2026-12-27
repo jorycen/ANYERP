@@ -410,7 +410,7 @@
                 </el-radio-group>
               </el-form-item>
               <el-form-item label="采购凭证类型" required>
-                <PurchaseBasisFields :quote-tax-mode="snPurchaseForm.quoteTaxMode" :invoice-type="snPurchaseForm.invoiceType" @change="v=>Object.assign(snPurchaseForm,v,{zeroCostProof:null})" />
+                <PurchaseBasisFields :invoice-type="snPurchaseForm.invoiceType" @change="v=>Object.assign(snPurchaseForm,v,{zeroCostProof:null})" />
                 <PurchaseZeroProof :items="[snPurchaseForm]" @edit="(i,p)=>snPurchaseForm.zeroCostProof=p" />
               </el-form-item>
               <el-form-item label="目标库位" required>
@@ -2151,7 +2151,7 @@ const snPurchaseRebateBalance = ref(0)
 const snPurchaseForm = reactive({
   grossProfitCostMode: '',
   snId: '', snCode: '', productId: '', productName: '', productCode: '', pnCode: '',
-  storeId: '', storeName: '', sourceLocationName: '', supplierId: '', price: undefined, quoteTaxMode:'', agreedTaxRate:null,zeroCostProof:null,
+  storeId: '', storeName: '', sourceLocationName: '', supplierId: '', price: undefined, zeroCostProof:null,
   goodsTypeId: '', paymentMethod: 'COMPANY_CREDIT', invoiceType: '', targetLocationId: '', remark: '', rebateDeduction: 0
 })
 const snPurchaseCostModes = computed(() => {
@@ -2894,7 +2894,7 @@ const resetSnPurchaseForm = () => {
   Object.assign(snPurchaseForm, {
     grossProfitCostMode: '',
     snId: '', snCode: '', productId: '', productName: '', productCode: '', pnCode: '',
-    storeId: '', storeName: '', sourceLocationName: '', supplierId: '', price: undefined, quoteTaxMode:'', agreedTaxRate:null,zeroCostProof:null,
+    storeId: '', storeName: '', sourceLocationName: '', supplierId: '', price: undefined, zeroCostProof:null,
     goodsTypeId: '', paymentMethod: 'COMPANY_CREDIT', invoiceType: '', targetLocationId: '', remark: '', rebateDeduction: 0
   })
   snPurchaseRebateBalance.value = 0
@@ -2911,7 +2911,7 @@ const normalizeSnPurchaseRebate = () => {
 const onSnPurchaseSupplierChange = async supplierId => {
   const supplier = snPurchaseSuppliers.value.find(item => item.supplier_id === supplierId)
   snPurchaseForm.grossProfitCostMode = supplier?.purchase_cost_mode_default || (snPurchaseCostModes.value.length === 1 ? snPurchaseCostModes.value[0] : '')
-  Object.assign(snPurchaseForm,{quoteTaxMode:'',invoiceType:'',agreedTaxRate:null,price:undefined,zeroCostProof:null})
+  Object.assign(snPurchaseForm,{invoiceType:'',price:undefined,zeroCostProof:null})
   snPurchaseForm.rebateDeduction = 0
   snPurchaseRebateBalance.value = 0
   if (!supplierId) return
@@ -2959,7 +2959,7 @@ const submitSnPurchase = async () => {
   if (!['专票13%', '收据'].includes(snPurchaseForm.invoiceType)) return ElMessage.warning('请选择采购凭证类型')
   if (!snPurchaseForm.goodsTypeId) return ElMessage.warning('请选择货型')
   if (!snPurchaseForm.targetLocationId) return ElMessage.warning('请选择目标库位')
-  if (!snPurchaseForm.quoteTaxMode || snPurchaseForm.price == null) return ElMessage.warning('请填写报价口径和实际应付单价')
+  if (snPurchaseForm.price == null) return ElMessage.warning('请填写实际应付单价')
   if (Number(snPurchaseForm.price) < 0) return ElMessage.warning('采购价不能小于0')
   normalizeSnPurchaseRebate()
   if (Number(snPurchaseForm.rebateDeduction || 0) > snPurchaseRebateBalance.value) {
@@ -2971,7 +2971,7 @@ const submitSnPurchase = async () => {
     const res = await api.createPurchaseRequest({
       supplierId: snPurchaseForm.supplierId,
       storeId: snPurchaseForm.storeId,
-      invoiceType: snPurchaseForm.invoiceType, quoteTaxMode:snPurchaseForm.quoteTaxMode, agreedTaxRate:snPurchaseForm.agreedTaxRate,
+      invoiceType: snPurchaseForm.invoiceType,
       paymentMethod: snPurchaseForm.paymentMethod,
       goodsTypeId: snPurchaseForm.goodsTypeId,
       productType: goodsType?.name || '',

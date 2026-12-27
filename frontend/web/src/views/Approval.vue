@@ -1619,8 +1619,8 @@ async function reviewFromDetail(action) {
   if (!row) return
   if (action==='approve' && purchaseApprovalEdit.value?.displaySale) {
     const form=purchaseApprovalEdit.value
-    if (!form.displaySale.supplierId || !(Number(form.displaySale.unitPrice)>0) || !form.invoiceType || !form.quoteTaxMode) {
-      ElMessage.warning('请填写供应商、最终应付单价、报价口径和票种')
+    if (!form.displaySale.supplierId || !(Number(form.displaySale.unitPrice)>0) || !form.invoiceType) {
+      ElMessage.warning('请填写供应商、最终应付单价、采购凭证')
       return
     }
   }

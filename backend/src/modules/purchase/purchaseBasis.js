@@ -1,6 +1,6 @@
 'use strict';
 
-// 报价口径和约定票据是两个独立事实。price 始终是最终应付单价，不能通过税率推算。
+// 新采购按凭证确定口径。已存单据按原始记录复验，价格始终为最终应付单价。
 const options = {
   version: 1,
   quoteTaxModes: [
@@ -8,8 +8,8 @@ const options = {
     { value: 'UNTAXED', label: '未税报价' }
   ],
   invoiceTypes: [
-    { value: '专票13%', label: '专票13%', agreedTaxRate: 13 },
-    { value: '收据', label: '收据', agreedTaxRate: null }
+    { value: '专票13%', label: '专票13%', quoteTaxMode: 'TAX_INCLUDED', agreedTaxRate: 13 },
+    { value: '收据', label: '收据', quoteTaxMode: 'UNTAXED', agreedTaxRate: null }
   ]
 };
 const blank = value => value == null || (typeof value === 'string' && !value.trim());
@@ -27,16 +27,27 @@ function priceOf(value, label, draft = false) {
   return Number(value);
 }
 function normalizeHeader(source, draft = false) {
-  const mode = source.quoteTaxMode ?? source.quote_tax_mode;
   const type = source.invoiceType ?? source.invoice_type;
-  const rate = Object.hasOwn(source, 'agreedTaxRate') ? source.agreedTaxRate : source.agreed_tax_rate;
-  if (!(draft && blank(mode)) && !options.quoteTaxModes.some(x => x.value === mode)) {
-    fail('采购人须选择整单含税或未税报价，请核对供应商报价并更新客户端');
-  }
   const invoice = options.invoiceTypes.find(x => x.value === type);
-  if (!invoice && !(draft && blank(type))) fail('采购人须确认约定凭证，请选择专票13%或收据');
+  if (!invoice && !(draft && blank(type))) fail('请选择采购凭证（约定凭证为专票13%或收据）');
+  // 老客户端仍可能发送独立口径、税率，禁止把冲突组合写入新单。
+  for (const mode of [source.quoteTaxMode, source.quote_tax_mode]) {
+    if (!blank(mode) && mode !== invoice?.quoteTaxMode) fail('报价与采购凭证不一致，请更新客户端并重新选择采购凭证');
+  }
+  for (const rate of [source.agreedTaxRate, source.agreed_tax_rate]) {
+    if (!blank(rate) && (invoice?.agreedTaxRate == null || !['string','number'].includes(typeof rate)
+        || !/^13(?:\.0+)?$/.test(String(rate).trim()))) fail('税率与采购凭证不一致，请重新选择采购凭证');
+  }
+  return { quote_tax_mode: invoice?.quoteTaxMode ?? null, invoice_type: invoice?.value ?? '',
+    agreed_tax_rate: invoice?.agreedTaxRate ?? null, purchase_basis_version: options.version };
+}
+
+function storedHeader(source) {
+  const {quote_tax_mode:mode,invoice_type:type,agreed_tax_rate:rate} = source;
+  const invoice = options.invoiceTypes.find(x => x.value === type);
+  if (!invoice || !options.quoteTaxModes.some(x => x.value === mode)) fail('原采购凭证或报价记录缺失，请核实原单');
   if (invoice?.agreedTaxRate != null) {
-    if (!(draft && blank(rate)) && (!['string', 'number'].includes(typeof rate)
+    if ((!['string', 'number'].includes(typeof rate)
       || !/^13(?:\.0{1,2})?$/.test(String(rate).trim()))) fail('请确认整单约定专票税率为 13%，不要自行补填其他税率');
   } else if (!blank(rate)) fail('收据或未选凭证不能填写专票税率，空白与 0% 不同');
   return { quote_tax_mode: blank(mode) ? null : mode, invoice_type: type || '',
@@ -135,8 +146,8 @@ function verifyApprovedLine(request, item, i) {
 // 必须读取已锁定的单头及完整明细，不得以调用方的预览值代替。
 function validateStored(request, items) {
   if (!request.supplier_id || !request.distributor_id) fail('采购单缺少供应商或经销商，请核实后重提');
-  if (Number(request.purchase_basis_version) !== options.version) fail('原采购单尚未核对报价口径，请编辑补齐后提交');
-  const header = normalizeHeader(request);
+  if (Number(request.purchase_basis_version) !== options.version) fail('原采购单缺少采购凭证记录，请编辑补齐后提交');
+  const header = storedHeader(request);
   if (!Array.isArray(items) || !items.length) fail('缺少采购明细');
   let cents = 0;
   for (const [i, item] of items.entries()) {
@@ -156,11 +167,11 @@ function validateReceipt(request, requestItem, inboundItem) {
     || !requestItem.product_id || String(requestItem.product_id) !== String(inboundItem.product_id)) {
     fail('入库商品、采购主体或来源行不匹配，请采购人核实原单');
   }
-  const header = normalizeHeader(request);
+  const header = storedHeader(request);
   const facts = verifyApprovedLine(request, requestItem, 0);
   if (priceOf(inboundItem.unit_price, '入库行') !== facts.price) fail('入库单价与审批采购价不符，请采购人核对');
   return { quoteTaxMode: header.quote_tax_mode, agreedTaxRate: header.agreed_tax_rate,
     invoiceType: header.invoice_type, purchaseBasisVersion: options.version, zeroCostProof: facts.zeroCostProof };
 }
 
-module.exports = { options, priceOf, normalizeHeader, zeroProof, approvedProof, needsZeroReview, prepare, checkLineScope, validateStored, validateReceipt };
+module.exports = { options, priceOf, normalizeHeader, storedHeader, zeroProof, approvedProof, needsZeroReview, prepare, checkLineScope, validateStored, validateReceipt };

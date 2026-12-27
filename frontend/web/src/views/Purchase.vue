@@ -178,7 +178,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="采购凭证类型" required>
-          <PurchaseBasisFields v-bind="{quoteTaxMode:requestForm.quoteTaxMode,invoiceType:requestForm.invoiceType,preference:selectedPurchaseSupplier?.invoice_type}" @change="changeBasis" />
+          <PurchaseBasisFields v-bind="{invoiceType:requestForm.invoiceType,preference:selectedPurchaseSupplier?.invoice_type}" @change="changeBasis" />
         </el-form-item>
         <el-form-item label="付款方式" required>
           <el-select v-model="requestForm.paymentMethod" placeholder="请选择付款方式" style="width: 100%">
@@ -1393,8 +1393,6 @@ const handleEditDraft = async (row) => {
     editingRequestId.value = request.request_id
     draftPurchaseStoreId.value = request.store_id || ''
     requestForm.supplierId = request.supplier_id || ''
-    requestForm.quoteTaxMode=request.quote_tax_mode || ""
-    requestForm.agreedTaxRate=request.agreed_tax_rate ?? null
     requestForm.invoiceType = ['专票13%', '收据'].includes(request.invoice_type) ? request.invoice_type : ''
     requestForm.expressNo = request.express_no || ''
     requestForm.paymentMethod = request.payment_method || 'COMPANY_CREDIT'
@@ -1894,7 +1892,7 @@ function changeBasis(patch) {
   requestForm.items.forEach(item=>{item.zeroCostProof=null})
 }
 const onSupplierChange = async (supplierId) => {
-  changeBasis({quoteTaxMode:'',invoiceType:'',agreedTaxRate:null})
+  changeBasis({invoiceType:''})
   requestForm.rebateDeduction = 0
   requestForm.items.forEach(item => {
     item.rebateDeduction = 0
@@ -2047,7 +2045,7 @@ const buildPurchaseRequestPayload = () => {
   return {
     ...(editingRequestId.value && draftPurchaseStoreId.value ? { storeId: draftPurchaseStoreId.value } : {}),
     supplierId: requestForm.supplierId,
-    invoiceType: requestForm.invoiceType, quoteTaxMode:requestForm.quoteTaxMode, agreedTaxRate:requestForm.agreedTaxRate,
+    invoiceType: requestForm.invoiceType,
     expressNo: String(requestForm.expressNo || '').trim(),
     paymentMethod: requestForm.paymentMethod,
     goodsTypeId: selectedGoodsType?.goods_type_id || '',
@@ -2137,7 +2135,7 @@ const handleSubmit = async () => {
     ElMessage.warning('请选择供应商')
     return
   }
-  if (!requestForm.quoteTaxMode || requestForm.items.some(x=>!String(x.price ?? '').trim())) return ElMessage.warning('请确认整单报价口径并填写每行最终应付单价')
+  if (requestForm.items.some(x=>!String(x.price ?? '').trim())) return ElMessage.warning('请填写每行最终应付单价')
   if (!['专票13%', '收据'].includes(requestForm.invoiceType)) {
     ElMessage.warning('请选择采购凭证类型')
     return
@@ -2217,7 +2215,7 @@ const handleDialogClose = () => {
 
 const resetForm = () => {
   requestForm.supplierId = ''
-  requestForm.invoiceType = ''; requestForm.quoteTaxMode=''; requestForm.agreedTaxRate=null
+  requestForm.invoiceType = ''
   requestForm.expressNo = ''
   requestForm.paymentMethod = 'COMPANY_CREDIT'
   requestForm.productType = goodsTypeOptions.value[0]?.name || ''

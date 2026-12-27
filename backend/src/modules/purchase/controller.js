@@ -1850,7 +1850,7 @@ async function submitRequestDraft(ctx) {
     fromStatus: 'draft',
     toStatus: 'pending',
     user,
-    detail: purchaseBasis.normalizeHeader(request),
+    detail: purchaseBasis.storedHeader(request),
     transaction
   });
 

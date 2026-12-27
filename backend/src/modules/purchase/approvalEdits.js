@@ -19,10 +19,16 @@ async function applyPurchaseApprovalEdits(ctx, request, transaction, dependencie
   const versioned = request.purchase_basis_version != null || edit.quoteTaxMode !== undefined || edit.agreedTaxRate !== undefined;
   if (versioned) {
     const invoiceType = edit.invoiceType ?? request.invoice_type;
-    if (invoiceType !== request.invoice_type && !Object.hasOwn(edit, 'agreedTaxRate')) ctx.throw(400, '变更票种后请重新确认约定税率');
-    const header = basis.normalizeHeader({ invoiceType, quoteTaxMode: edit.quoteTaxMode ?? request.quote_tax_mode,
-      agreedTaxRate: Object.hasOwn(edit, 'agreedTaxRate') ? edit.agreedTaxRate : request.agreed_tax_rate });
-    Object.assign(patch, header);
+    if (invoiceType !== request.invoice_type || request.purchase_basis_version == null) {
+      Object.assign(patch, basis.normalizeHeader({ ...edit, invoiceType }));
+    } else {
+      // 原凭证未改时保留历史独立报价，禁止仅改报价或税率。
+      const original = basis.storedHeader(request);
+      if ((edit.quoteTaxMode !== undefined && edit.quoteTaxMode !== original.quote_tax_mode) ||
+          (edit.agreedTaxRate !== undefined && String(edit.agreedTaxRate ?? '') !== String(original.agreed_tax_rate ?? ''))) {
+        ctx.throw(400, '采购凭证未变更，不能单独修改报价或税率');
+      }
+    }
   }
   if (edit.items !== undefined && !Array.isArray(edit.items)) ctx.throw(400, '商品计价明细格式无效');
   const byId = new Map((request.items || []).map(item => [String(item.item_id), item]));
