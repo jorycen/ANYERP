@@ -479,8 +479,11 @@ async function list(ctx) {
   const user = ctx.state.user;
 
   const where = { is_deleted: 0 };
-  if (isMallReportViewer(getUserRoles(user)) || ['true', '1', 'yes'].includes(String(onlyReportedToMall || '').toLowerCase())) {
+  const reportedOnly = ['true', '1', 'yes'].includes(String(onlyReportedToMall || '').toLowerCase());
+  if (isMallReportViewer(getUserRoles(user)) || reportedOnly) {
     where.mall_report_status = 'reported';
+    const reportRange = buildChinaDateRange(ctx.query.reportStartDate, ctx.query.reportEndDate);
+    if (reportRange) where.mall_report_time = reportRange;
   }
   const orderStoreIds = await resolveSalesOrderStoreIds(user);
   const dealerWide = isDealerTraceAccount(user) && !isStoreManagerAccount(getUserRoles(user));
@@ -656,7 +659,7 @@ async function list(ctx) {
   }
   let returnRows = [];
   let returnCount = 0;
-  if (String(orderNo || '').trim()) {
+  if (!reportedOnly && String(orderNo || '').trim()) {
     const returnOrderWhere = { ...where };
     delete returnOrderWhere.order_no;
     const returnWhere = { return_no: { [Op.like]: `%${String(orderNo).trim()}%` } };

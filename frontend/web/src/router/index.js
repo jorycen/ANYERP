@@ -41,6 +41,7 @@ const routes = [
         name: 'Dashboard',
         component: () => import('../views/Dashboard.vue')
       },
+      { path: 'sales/mall-query', name: 'MallSalesQuery', component: () => import('../views/MallSalesQuery.vue'), meta: { requireMenu: true } },
       { path: 'sales/sn-bonus', name:'SalesSnBonus', component:()=>import('../views/SalesSnBonus.vue'), meta:{requireMenu:true} },
       {
         path: 'sales/order',
@@ -377,7 +378,7 @@ const router = createRouter({
 })
 
 const queryMirrorPaths = new Set([
-  '/', '/sales/order', '/sales/subsidy-photos', '/sales/monthly-tasks',
+  '/', '/sales/order', '/sales/mall-query', '/sales/subsidy-photos', '/sales/monthly-tasks',
   '/inventory/summary', '/inventory/sn-inventory', '/inventory/batch-maintenance',
   '/inventory/inbound', '/inventory/sn-trace', '/inventory/product-flow', '/inventory/resource-rights',
   '/inventory/transfer', '/inventory/conversion',

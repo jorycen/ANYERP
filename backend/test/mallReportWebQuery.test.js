@@ -4,6 +4,10 @@ const models = require('../src/models');
 const sales = require('../src/modules/sales/controller');
 const router = require('../src/modules/sales/routes');
 const { storeAccessMiddleware } = require('../src/middleware/auth');
+test.beforeEach(t => {
+  t.mock.method(models.PerformanceProfitAdjustment, 'findAll', async () => []);
+  t.mock.method(models.SalesReturnGrossProfitLedger, 'findAll', async () => []);
+});
 function context(query = {}, roles = ['mall_report_viewer']) {
   return { query, params: { orderId: 'ORDER-1' }, state: { user: { roles, accessibleStoreIds: ['STORE-1'] } },
     throw(status, message) { throw Object.assign(new Error(message), { status }); } };
@@ -17,8 +21,8 @@ test('查询列表和跨页汇总使用相同已上报门店范围，不能用�
     assert.equal(options.where.mall_report_status, 'reported');
     assert.deepEqual(options.where.store_id, ['STORE-1']);
     assert.equal(options.where.is_deleted, 0);
-    return [{ order_id: '1', total_amount: '100.10', actual_payment: '90.10' },
-      { order_id: '2', total_amount: '200.20', actual_payment: '180.20' }];
+    return [{ order_id: '1', create_time: '2026-12-27T01:00:00Z', total_amount: '100.10', actual_payment: '90.10' },
+      { order_id: '2', create_time: '2026-12-26T01:00:00Z', total_amount: '200.20', actual_payment: '180.20' }];
   });
   const ctx = context({ onlyReportedToMall: 'false', page: 2, pageSize: 1 });
   await sales.list(ctx);
@@ -66,4 +70,24 @@ test('查询账号不能写入业务或访问普通报表、库存', async () =>
     const ctx = Object.assign(context(), { method, path });
     await assert.rejects(() => storeAccessMiddleware(ctx, () => assert.fail(path)), { status: 403 });
   }
+});
+
+test('商场销量按北京时间筛上报日期，按单号检索不混入退单，保留商品明细', async t => {
+  const { Op } = require('sequelize');
+  t.mock.method(models.Store, 'findAll', async () => []);
+  t.mock.method(models.SalesReturnRequest, 'findAll', async () => assert.fail('不应查询退单'));
+  t.mock.method(models.Order, 'findAll', async ({ where }) => {
+    assert.equal(where.mall_report_status, 'reported');
+    assert.equal(where.mall_report_time[Op.gte].toISOString(), '2026-12-26T16:00:00.000Z');
+    assert.equal(where.mall_report_time[Op.lte].toISOString(), '2026-12-27T15:59:59.999Z');
+    assert.equal(where.create_time, undefined);
+    assert.deepEqual(where.store_id, ['STORE-1']);
+    return [{ order_id: '1', order_no: 'ORD1', mall_report_staff_name: '员工甲',
+      OrderItems: [{ sn_code: 'A' }, { sn_code: 'B' }] }];
+  });
+  const ctx = context({ onlyReportedToMall: '1', orderNo: 'ORD1',
+    reportStartDate: '2026-12-27', reportEndDate: '2026-12-27' });
+  await sales.list(ctx);
+  assert.equal(ctx.body.list[0].mall_report_staff_name, '员工甲');
+  assert.equal(ctx.body.list[0].OrderItems.length, 2);
 });

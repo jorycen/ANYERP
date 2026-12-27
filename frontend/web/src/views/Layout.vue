@@ -60,7 +60,7 @@
       </el-header>
 
       <el-main class="main-content">
-        <router-view v-if="!queryOnly || route.path === '/sales/order'" />
+        <router-view v-if="!queryOnly || ['/sales/order', '/sales/mall-query'].includes(route.path)" />
       </el-main>
     </el-container>
 
@@ -187,6 +187,7 @@ const openedMenus = computed(() => {
 const pageTitles = {
   '/': '首页',
   '/sales/order': '销售订单',
+  '/sales/mall-query': '商场销量查询',
   '/sales/sn-bonus': '销售红包发放明细',
   '/sales/subsidy-photos': '国补照片',
   '/inventory/summary': '库存汇总',
@@ -297,6 +298,7 @@ function getManagerMirrorMenus() {
     { menuCode: 'home', name: '首页', path: '/', icon: 'House' },
     { menuCode: 'sales', name: '销售管理', icon: 'Sell', children: [
       { menuCode: 'sales_order', name: '业绩查询', path: '/sales/order' },
+      { menuCode: 'sales_mall_query', name: '商场销量查询', path: '/sales/mall-query' },
       { menuCode: 'sales_sn_bonus', name:'销售红包发放明细', path:'/sales/sn-bonus' },
       { menuCode: 'sales_subsidy_photos', name: '国补照片', path: '/sales/subsidy-photos' },
       { menuCode: 'sales_monthly_tasks', name: '月度任务', path: '/sales/monthly-tasks' }
