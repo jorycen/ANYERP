@@ -16,19 +16,13 @@ async function applyPurchaseApprovalEdits(ctx, request, transaction, dependencie
     if (!['COMPANY_CREDIT', 'PERSONAL_ADVANCE'].includes(edit.paymentMethod)) ctx.throw(400, '付款方式无效');
     patch.payment_method = edit.paymentMethod;
   }
-  const versioned = request.purchase_basis_version != null || edit.quoteTaxMode !== undefined || edit.agreedTaxRate !== undefined;
-  if (versioned) {
-    const invoiceType = edit.invoiceType ?? request.invoice_type;
-    if (invoiceType !== request.invoice_type || request.purchase_basis_version == null) {
-      Object.assign(patch, basis.normalizeHeader({ ...edit, invoiceType }));
-    } else {
-      // 原凭证未改时保留历史独立报价，禁止仅改报价或税率。
-      const original = basis.storedHeader(request);
-      if ((edit.quoteTaxMode !== undefined && edit.quoteTaxMode !== original.quote_tax_mode) ||
-          (edit.agreedTaxRate !== undefined && String(edit.agreedTaxRate ?? '') !== String(original.agreed_tax_rate ?? ''))) {
-        ctx.throw(400, '采购凭证未变更，不能单独修改报价或税率');
-      }
-    }
+  // 旧客户端会回传报价和税率，审批只接受凭证选择，未换凭证时仅校验原记录。
+  const changed = edit.invoiceType !== undefined && edit.invoiceType !== request.invoice_type;
+  const versioned = request.purchase_basis_version != null || changed;
+  if (changed) {
+    Object.assign(patch, basis.normalizeHeader({ invoiceType: edit.invoiceType }));
+  } else if (versioned) {
+    basis.storedHeader(request);
   }
   if (edit.items !== undefined && !Array.isArray(edit.items)) ctx.throw(400, '商品计价明细格式无效');
   const byId = new Map((request.items || []).map(item => [String(item.item_id), item]));
