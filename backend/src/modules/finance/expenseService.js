@@ -493,8 +493,10 @@ async function createPurchaseReimbursement(request, user, transaction = null) {
     expense_party: request.Supplier?.name || '采购供应商',
     amount,
     payment_method: 'PERSONAL_ADVANCE',
-    has_invoice: request.invoice_type ? 1 : 0,
-    invoice_type: request.invoice_type || '',
+    // Preserve the purchase agreement on the request. It cannot establish receipt of a tax invoice.
+    has_invoice: 0,
+    invoice_type: request.invoice_type === '收据' ? '无发票' : expenseInvoice.normalize(request.invoice_type),
+    invoice_tax_rate: null,
     expense_date: new Date(),
     status: 'pending_approval',
     applicant_staff_id: applicantStaffId,

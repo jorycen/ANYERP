@@ -82,6 +82,7 @@ async function updateDraft(ctx) {
       patch.supplier_account_snapshot = JSON.stringify({ accountId: account.account_id, companyName: account.company_name || '', taxNo: account.tax_no || '', bankName: account.bank_name || '', accountNumber: account.account_number || '', remark: account.remark || '' });
       patch.other_payment_remark = null; patch.other_payment_image = null;
     }
+    Object.assign(patch, await require('./settlementBasis').validate(state.settlement, transaction, {items:planned.map(p=>p.item), rebuild:true}));
     const kept = new Set(planned.map(row => String(row.item.item_id)));
     for (const item of state.items) if (!kept.has(String(item.item_id))) await item.destroy({ transaction });
     for (const { item, amount } of planned) if (Number(item.amount) !== amount) await item.update({ amount, quantity: null }, { transaction });
@@ -96,6 +97,8 @@ async function updateDraft(ctx) {
 }
 async function validateForSubmit(ctx, settlement, transaction) {
   const state = await prepare(ctx, transaction, settlement);
+  const terms = await require('./settlementBasis').validate(settlement, transaction, {items:state.items, rebuild:true});
+  if (terms.purchase_basis) await settlement.update(terms,{transaction});
   validateItems(ctx, state, state.items.map(row => ({ itemId: row.item_id, amount: row.amount })));
 }
 module.exports = { getDraft, updateDraft, validateItems, validateForSubmit };

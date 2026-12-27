@@ -76,7 +76,7 @@ test('不开票订单即使保存了开票金额也不计增值税', () => {
     invoiceStatus: '不开票'
   });
 
-  assert.equal(result.invoiceAmount, 1200);
+  assert.equal(result.invoiceAmount, 0);
   assert.equal(result.vatTaxableAmount, 0);
   assert.equal(result.vatAmount, 0);
 });
@@ -101,30 +101,32 @@ test('收款方式费用按用户应收分配额而不是实际收款额计算',
   assert.equal(result.grossProfitAmount, 1188);
 });
 
-test('毛利商品成本优先使用产品定价，未定价时才回退采购成本', () => {
+test('公司定价与采购价分开，显式零定价不回退，缺价须提示', () => {
   assert.deepEqual(
     resolveUnitProductPricing(
       { standard_price: 950, cost_price: 800 },
-      { original_inventory_cost: 700, sales_settlement_cost: 600 }
+      { original_inventory_cost: 700, sales_settlement_cost: 600 }, null, {costMode:"COMPANY_PRICE"}
     ),
-    { unitPricing: 950, source: 'product_standard_price' }
+    { unitPricing: 950, source: 'product_standard_price',purchasePrice:700,grossProfitUpliftAmount:0,isCompanyPriced:true }
   );
   assert.deepEqual(
     resolveUnitProductPricing(
       { standard_price: 0, cost_price: 800 },
-      { original_inventory_cost: 700, sales_settlement_cost: 600 }
+      { original_inventory_cost: 700, sales_settlement_cost: 600 }, null, {costMode:"COMPANY_PRICE"}
     ),
-    { unitPricing: 800, source: 'product_cost_fallback' }
+    { unitPricing: 0, source: 'product_standard_price',purchasePrice:700,grossProfitUpliftAmount:0,isCompanyPriced:true }
   );
+  assert.equal(resolveUnitProductPricing({cost_price:800},{},null,{costMode:'COMPANY_PRICE'}).source,'missing_company_price');
+  assert.equal(resolveUnitProductPricing({cost_price:800},{},null,{costMode:'PURCHASE_PRICE'}).unitPricing,800);
 });
 
 test('特价SN商品毛利使用SN特价替代产品定价', () => {
   assert.deepEqual(
     resolveUnitProductPricing(
       { standard_price: 950, cost_price: 800 },
-      { specialPrice: 799 }
+      { specialPrice: 799 }, null, {costMode:"COMPANY_PRICE"}
     ),
-    { unitPricing: 799, source: 'sn_special_price' }
+    { unitPricing: 799, source: 'sn_special_price',purchasePrice:800,grossProfitUpliftAmount:0,isCompanyPriced:true }
   );
 });
 
@@ -139,7 +141,7 @@ test('非服务商毛利成本按本次采购价', () => {
       unitPricing: 4500,
       source: 'purchase_price',
       purchasePrice: 4500,
-      isServiceProvider: false
+      isCompanyPriced: false, grossProfitUpliftAmount: 200
     }
   );
 });
@@ -243,7 +245,7 @@ test('采购运费只匹配采购归属门店', () => {
   }), true);
 });
 
-test('非服务商电脑基础毛利超过500元时扣除200元外调费', () => {
+test('历史档位公式下采购价电脑基础毛利超过500元时扣除冻结额度200元', () => {
   const result = calculateGrossProfitValues({
     receivableAmount: 1000,
     productPricingDetails: [{
@@ -251,7 +253,7 @@ test('非服务商电脑基础毛利超过500元时扣除200元外调费', () =>
       quantity: 1,
       unitPricing: 400,
       pricingAmount: 400,
-      isServiceProvider: false,
+      isServiceProvider: false, isCompanyPriced:false, grossProfitUpliftAmount:200,
       externalAdjustmentEligible: true
     }],
     externalAdjustmentEligible: true

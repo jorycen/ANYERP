@@ -46,3 +46,12 @@ test('unchanged fields do not create writes or audit entries', async () => {
   const f = fixture({ invoiceType: '收据', paymentMethod: 'COMPANY_CREDIT', items: [{ itemId: 7, grossProfitCostMode: 'PURCHASE_PRICE' }] });
   await f.run(); assert.equal(f.writes.length, 0); assert.equal(f.logs.length, 0);
 });
+
+test('普通零价按申请原值审批，特殊仓零价仍需原凭据', async () => {
+  const f = fixture({items:[{itemId:7,grossProfitCostMode:'PURCHASE_PRICE'}]});
+  Object.assign(f.request,{purchase_basis_version:1,quote_tax_mode:'UNTAXED',agreed_tax_rate:null});
+  Object.assign(f.item,{unit_price:'0.00',zero_cost_proof:{source:'EXPLICIT_PURCHASE_ZERO'}});
+  await f.run();
+  f.item.source_sn_id='S';
+  await assert.rejects(f.run, /可处置/);
+});

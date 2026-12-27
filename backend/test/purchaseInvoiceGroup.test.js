@@ -4,7 +4,7 @@ const C = require('../src/modules/finance/invoiceController');
 const { invoiceAmounts, invoiceNumbers } = require('../src/modules/finance/invoiceAmounts');
 const context = body => ({ request: { body }, state: { user: { roles: ['boss'], staffId: 1, name: 'finance' } },
   throw(status, message) { throw Object.assign(new Error(message), { status }); } });
-const body = { invoiceNumbers: ['NO-1', 'NO-2'], invoiceDate: '2026-10-29', invoiceType: 'VAT', taxRate: 0.13,
+const body = { invoiceNumbers: ['NO-1', 'NO-2'], invoiceDate: '2026-10-29', invoiceType: '专票', actualTax:13, taxRate: 0.13,
   totalAmount: 113, amountWithoutTax: 999, taxAmount: 999,
   allocations: [{ paymentId: 'B', amount: 63 }, { paymentId: 'A', amount: 50 }] };
 function fixture(t, failAudit = false) {
@@ -19,6 +19,8 @@ function fixture(t, failAudit = false) {
     return { payment_id: options.where.payment_id, settlement_id: `S${options.where.payment_id}`, distributor_id: 'D',
       supplier_name: 'supplier', amount: 200, Settlement: { supplier_id: 'SUP' } };
   });
+  t.mock.method(M.Distributor,'findByPk',async()=>({distributor_id:'D'}));
+  t.mock.method(M.sequelize,'query',async sql=>{assert.match(sql,/FROM T_EXPENSE_INVOICE_EVIDENCE/);return []});
   t.mock.method(M.Supplier, 'findByPk', async () => ({ tax_no: null }));
   t.mock.method(M.PurchaseInvoiceAllocation, 'sum', async () => 0);
   t.mock.method(M.PurchaseInvoiceAllocation, 'create', async (values, options) => { assert.equal(options.transaction, tx); state.allocations.push(values); });
@@ -47,7 +49,7 @@ test('group records two numbers and one total, ignores client tax and keeps corr
 });
 test('group amount mismatch, duplicate numbers and audit failure cannot leave partial registrations', async t => {
   const state = fixture(t, true);
-  await assert.rejects(C.createInvoice(context({ ...body, totalAmount: 112 })), /付款分摊金额一致/);
+  await assert.rejects(C.createInvoice(context({ ...body, totalAmount: 112, actualTax:12.88 })), /付款分摊金额一致/);
   await assert.rejects(C.createInvoice(context({ ...body, invoiceNumbers: ['NO-1', 'no-1'] })), /重复/);
   await assert.rejects(C.createInvoice(context(body)), /audit failed/);
   assert.equal(state.headers.length, 0); assert.equal(state.numbers.length, 0); assert.equal(state.allocations.length, 0);

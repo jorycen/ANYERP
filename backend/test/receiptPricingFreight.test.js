@@ -33,12 +33,16 @@ test('two SN of same product retain different receipt modes and original uplift 
   t.mock.method(M.Product, 'findAll', async () => [{ product_id: 'p', category: '台机', gross_profit_cost_mode: 'COMPANY_PRICE' }]);
   t.mock.method(M.ProductPrice, 'findAll', async () => [{ product_id: 'p', status: 1, standard_price: 4249 }]);
   t.mock.method(M.ProductSn, 'findAll', async () => [
-    { sn_id: 'external', sn_code: 'EXT', supplier_id: 's', inbound_price: 4500, gross_profit_use_standard_price: 0, gross_profit_uplift_amount: 200 },
-    { sn_id: 'company', sn_code: 'OWN', supplier_id: 's', inbound_price: 4000, gross_profit_use_standard_price: 1, gross_profit_uplift_amount: 0 }
+    { sn_id: 'external', product_id:'p', sn_code: 'EXT', supplier_id: 's', inbound_price: 4500, gross_profit_use_standard_price: 0, gross_profit_uplift_amount: 200 },
+    { sn_id: 'company', product_id:'p', sn_code: 'OWN', supplier_id: 's', inbound_price: 4000, gross_profit_use_standard_price: 1, gross_profit_uplift_amount: 0 }
   ]);
   t.mock.method(M.Supplier, 'findAll', async () => [{ supplier_id: 's', gross_profit_uplift_amount: 999 }]);
   t.mock.method(M.SnDistributorPrice, 'findAll', async () => []);
   t.mock.method(M.sequelize, 'query', async () => []);
+  t.mock.method(require('../src/modules/inventory/foundation'),'load',async()=>new Map([
+    ['order_item:1',{basisId:'b1',identityKey:'sn:external:1',productId:'p',purchaseCost:4500,costMode:'PURCHASE_PRICE'}],
+    ['order_item:2',{basisId:'b2',identityKey:'sn:company:1',productId:'p',purchaseCost:4000,costMode:'COMPANY_PRICE',companyPrice:4249}]
+  ]));
   const rows = await GP.buildProductPricingDetails('o');
   assert.equal(rows[0].unitPricing, 4500);
   assert.equal(rows[0].isCompanyPriced, false);
@@ -49,6 +53,9 @@ test('two SN of same product retain different receipt modes and original uplift 
 
 test('non-SN receipt snapshot overrides product defaults and carries exact freight provenance', async t => {
   const item = { item_id: 1, product_id: 'p', quantity: 1 };
+  t.mock.method(require('../src/modules/inventory/foundation'),'load',async()=>new Map([
+    ['order_item:1',{basisId:'batch',productId:'p',purchaseCost:80,costMode:'PURCHASE_PRICE'}]
+  ]));
   t.mock.method(M.Order, 'findByPk', async () => ({ order_id: 'o', store_id: 'store', create_time: new Date() }));
   t.mock.method(M.OrderItem, 'findAll', async () => [{ ...item, toJSON: () => item }]);
   t.mock.method(M.Product, 'findAll', async () => [{ product_id: 'p', category: '选件', gross_profit_cost_mode: 'COMPANY_PRICE' }]);

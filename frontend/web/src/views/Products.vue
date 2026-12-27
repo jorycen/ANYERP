@@ -319,7 +319,7 @@
             <QuoteComparison v-if="showQuoteComparison" />
           </el-dialog>
           <el-alert
-            title="产品定价用于订单毛利的商品成本；零售价作为销售开单默认价格；最低销售价仅作为经营参考。"
+            title="均价按经销商分列，含已占用的自有在库商品。铺货、租赁及权属不明的样品单列排除。预计扣税按各批凭证测算，实际抵扣由财务核实。"
             type="info"
             :closable="false"
             show-icon
@@ -331,9 +331,9 @@
             <el-input v-model="priceParams.manufacturerConfig" placeholder="厂商配置信息" aria-label="厂商配置信息" clearable style="width: 200px" @keyup.enter="searchPriceData" />
             <el-button type="primary" @click="searchPriceData">搜索</el-button>
             <el-button type="success" @click="handleBatchRefreshCost" :loading="batchRefreshLoading" :disabled="selectedPriceRows.length === 0">
-              批量刷新成本 ({{ selectedPriceRows.length }})
+              刷新所选均价 ({{ selectedPriceRows.length }})
             </el-button>
-            <el-button type="success" plain @click="handleCostImport">批量导入商品成本</el-button>
+            <el-button type="success" plain @click="handleCostImport">导入主档成本</el-button>
             <el-button type="success" plain @click="handleCostExport" :loading="costExportLoading">成本导出</el-button>
             <el-button type="warning" @click="handlePriceImport">批量导入定价</el-button>
             <el-button type="primary" @click="inventoryFoundationVisible = true">库存基础资料（含已售）</el-button>
@@ -355,14 +355,35 @@
                 <el-input v-else v-model="row._stdPrice" size="small" style="width: 110px" />
               </template>
             </el-table-column>
-            <el-table-column label="库存成本" width="130">
+            <el-table-column label="经销商 · 自有在库" min-width="355">
               <template #default="{ row }">
-                <span class="cost-price">¥{{ formatNum(row.cost_price) }}</span>
-                <el-tooltip content="基于入库先进先出加权平均计算，不可修改" placement="top">
-                  <el-icon style="margin-left: 4px; color: #909399;"><InfoFilled /></el-icon>
-                </el-tooltip>
+                <span v-if="!row.stock_averages?.length">{{ row.stock_message || '均价暂不可用' }}</span>
+                <div v-for="g in row.stock_averages" :key="g.distributorId" class="stock-average">
+                  <div>
+                    <strong>{{ g.distributorName }}</strong> · {{ g.quantity }} 件
+                    <span v-if="g.zeroQuantity">（含零成本 {{ g.zeroQuantity }} 件）</span>
+                    <span v-if="g.excluded"> · 排除 {{ g.excluded }} 件</span>
+                  </div>
+                  <template v-if="g.quantity">
+                    <div>在库采购均价
+                      <strong v-if="g.purchaseAverage != null" class="cost-price">¥{{ formatNum(g.purchaseAverage) }}</strong>
+                      <span v-else>待核实（覆盖 {{ g.costCovered }}/{{ g.quantity }} 件）</span>
+                    </div>
+                    <div>预计扣税后均价
+                      <strong v-if="g.netAverage != null">¥{{ formatNum(g.netAverage) }}</strong>
+                      <span v-else>待核实（覆盖 {{ g.netCovered }}/{{ g.quantity }} 件）</span>
+                    </div>
+                  </template>
+                  <div v-if="g.reason" class="stock-reason">{{ g.reason }}</div>
+                </div>
               </template>
             </el-table-column>
+            <el-table-column label="主档成本" width="117">
+              <template #default="{ row }">
+                {{ row.cost_price == null ? '待核实' : '¥' + formatNum(row.cost_price) }}
+              </template>
+            </el-table-column>
+
             <el-table-column label="产品结算价" min-width="160">
               <template #default="{ row }">
                 <span v-if="!row.policy_settlement_prices?.length">—</span>
@@ -374,30 +395,26 @@
             </el-table-column>
             <el-table-column label="锁定成本" width="105" align="center">
               <template #default="{ row }">
-                <el-switch v-model="row._costPriceLocked" @change="toggleCostPriceLock(row)" />
+                <el-switch v-model="row._costPriceLocked" :disabled="!row._costPriceLocked && row.cost_price == null" @change="toggleCostPriceLock(row)" />
               </template>
             </el-table-column>
-            <el-table-column label="销项税率" width="125">
+            <el-table-column label="预设销项税率" width="130">
               <template #default="{ row }">
-                <span v-if="!row._editing">{{ row._outputTaxRate }}%</span>
+                <span v-if="!row._editing">{{ row._outputTaxRate == null ? '未设置' : row._outputTaxRate + '%' }}</span>
                 <el-input-number v-else v-model="row._outputTaxRate" :min="0" :max="100" :precision="2" :step="1" size="small" controls-position="right" />
               </template>
             </el-table-column>
-            <el-table-column label="进项税率" width="125">
+            <el-table-column label="预设进项税率" width="130">
               <template #default="{ row }">
-                <span v-if="!row._editing">{{ row._inputTaxRate }}%</span>
+                <span v-if="!row._editing">{{ row._inputTaxRate == null ? '未设置' : row._inputTaxRate + '%' }}</span>
                 <el-input-number v-else v-model="row._inputTaxRate" :min="0" :max="100" :precision="2" :step="1" size="small" controls-position="right" />
               </template>
             </el-table-column>
-            <el-table-column label="进项可抵扣" width="120" align="center">
+            <el-table-column label="预设进项抵扣" width="130" align="center">
               <template #default="{ row }">
-                <el-tag v-if="!row._editing" :type="row._inputTaxDeductible ? 'success' : 'info'">{{ row._inputTaxDeductible ? '是' : '否' }}</el-tag>
+                <span v-if="!row._editing && row._inputTaxDeductible == null">未设置</span>
+                <el-tag v-else-if="!row._editing" :type="row._inputTaxDeductible ? 'success' : 'info'">{{ row._inputTaxDeductible ? '是' : '否' }}</el-tag>
                 <el-switch v-else v-model="row._inputTaxDeductible" />
-              </template>
-            </el-table-column>
-            <el-table-column label="不含税库存成本" width="155">
-              <template #default="{ row }">
-                <span class="cost-price">¥{{ formatNum(row._inputTaxDeductible ? Number(row.cost_price || 0) / (1 + Number(row._inputTaxRate || 0) / 100) : row.cost_price) }}</span>
               </template>
             </el-table-column>
             <el-table-column label="零售价" width="140">
@@ -416,7 +433,7 @@
               <template #default="{ row }">
                 <template v-if="!row._editing">
                   <el-button link type="primary" @click="startEditPrice(row)">修改定价</el-button>
-                  <el-button link type="primary" @click="handleRefreshCost(row)">刷新成本</el-button>
+                  <el-button link type="primary" @click="handleRefreshCost(row)">刷新均价</el-button>
                   <el-button link type="primary" @click="showPriceHistory(row)">价格历史</el-button>
                 </template>
                 <template v-else>
@@ -773,12 +790,13 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="costImportDialogVisible" title="批量导入商品成本" width="700px">
-      <el-alert title="请填写商品编码或商品名称，并在成本价列填写新的成本；成本价为空时仍按库存入库价自动刷新。" type="info" :closable="false" show-icon style="margin-bottom: 12px;" />
+    <el-dialog v-model="costImportDialogVisible" title="导入商品主档成本" width="700px">
+      <el-alert title="仅更新未锁定的商品主档成本，保留在库单台、批次成本和公司定价。零元需在库存基础资料中核实。" type="info" :closable="false" show-icon style="margin-bottom: 12px;" />
       <div class="import-tips">
-        <p>下载模板后填写要刷新的商品编码或商品名称；无需填写成本价，系统会按当前库存对应的采购/入库价加权平均后刷新库存成本。</p>
-        <el-button type="primary" size="small" @click="downloadCostTemplate">下载成本刷新模板</el-button>
+        <p>填写商品编码或唯一商品名称、正数成本价和成本依据（原单号及明细行）。空价不会修改主档。</p>
+        <el-button type="primary" size="small" @click="downloadCostTemplate">下载主档成本模板</el-button>
       </div>
+
       <div class="upload-area">
         <el-upload :auto-upload="false" :show-file-list="false" :on-change="handleCostFileChange" accept=".xlsx,.xls" drag>
           <el-icon class="el-icon--upload"><Upload /></el-icon>
@@ -1742,6 +1760,7 @@ const priceHistoryTotal = ref(0)
 const priceHistoryProduct = ref(null)
 const priceHistoryParams = reactive({ page: 1, pageSize: 20, productId: '' })
 
+const percentValue = value => value == null ? null : Number((Number(value) * 100).toFixed(2))
 const loadPriceData = async () => {
   const sequence = ++priceLoadSequence
   priceLoading.value = true
@@ -1755,30 +1774,13 @@ const loadPriceData = async () => {
         _stdPrice: p.standard_price || 0,
         _retailPrice: p.retail_price || p.standard_price || 0,
         _minPrice: p.min_sale_price || 0,
-        _outputTaxRate: Number((Number(p.output_tax_rate ?? 0.13) * 100).toFixed(2)),
-        _inputTaxRate: Number((Number(p.input_tax_rate ?? 0.13) * 100).toFixed(2)),
-        _inputTaxDeductible: Number(p.input_tax_deductible ?? 1) === 1,
+        _outputTaxRate: percentValue(p.output_tax_rate),
+        _inputTaxRate: percentValue(p.input_tax_rate),
+        _inputTaxDeductible: p.input_tax_deductible == null ? null : Number(p.input_tax_deductible) === 1,
+
         _costPriceLocked: Number(p.cost_price_locked || 0) === 1
       }))
       priceTotal.value = res.data?.pagination?.total || res.data?.total || 0
-      const productIds = priceTableData.value.map(row => row.product_id).filter(Boolean)
-      if (productIds.length) {
-        try {
-          const costRes = await api.batchRefreshCost({ productIds })
-          if (sequence !== priceLoadSequence) return
-          if (costRes.code === 0) {
-            const costMap = new Map((costRes.data || []).map(item => [item.productId, Number(item.costPrice || 0)]))
-            priceTableData.value = priceTableData.value.map(row => ({
-              ...row,
-              cost_price: costMap.has(row.product_id) ? costMap.get(row.product_id) : row.cost_price
-            }))
-          } else {
-            ElMessage.warning(costRes.message || '库存成本自动同步失败，请手动刷新')
-          }
-        } catch (costError) {
-          if (sequence === priceLoadSequence) ElMessage.warning(costError?.response?.data?.message || '库存成本自动同步失败，请手动刷新')
-        }
-      }
     }
   } catch (err) { ElMessage.error(err?.response?.data?.message || '加载失败') }
   finally { if (sequence === priceLoadSequence) priceLoading.value = false }
@@ -1792,9 +1794,10 @@ const startEditPrice = (row) => {
   row._stdPrice = row.standard_price || 0
   row._retailPrice = row.retail_price || row.standard_price || 0
   row._minPrice = row.min_sale_price || 0
-  row._outputTaxRate = Number((Number(row.output_tax_rate ?? 0.13) * 100).toFixed(2))
-  row._inputTaxRate = Number((Number(row.input_tax_rate ?? 0.13) * 100).toFixed(2))
-  row._inputTaxDeductible = Number(row.input_tax_deductible ?? 1) === 1
+  row._outputTaxRate = percentValue(row.output_tax_rate)
+  row._inputTaxRate = percentValue(row.input_tax_rate)
+  row._inputTaxDeductible = row.input_tax_deductible == null ? null : Number(row.input_tax_deductible) === 1
+
 }
 const cancelEditPrice = (row) => { row._editing = false }
 const toggleCostPriceLock = async (row) => {
@@ -1802,11 +1805,11 @@ const toggleCostPriceLock = async (row) => {
   try {
     const res = await api.setCostPriceLock({
       productId: row.product_id,
-      locked,
-      ...(locked ? { costPrice: Number(row.cost_price || 0) } : {})
+      locked
     })
     if (res.code !== 0) throw new Error(res.message || '库存成本锁定状态保存失败')
-    ElMessage.success(locked ? '库存成本已锁定，自动同步不会再改写' : '已解除锁定，后续会按库存数据自动重算')
+    row.cost_price = res.data.costPrice
+    ElMessage.success(locked ? '已锁定主档成本' : '已解除主档成本锁定')
   } catch (err) {
     row._costPriceLocked = !locked
     ElMessage.error(err?.response?.data?.message || err.message || '库存成本锁定状态保存失败')
@@ -1823,29 +1826,34 @@ const savePrice = async (row) => {
       standardPrice: row._stdPrice,
       retailPrice: row._retailPrice,
       minSalePrice: row._minPrice,
-      outputTaxRate: row._outputTaxRate,
-      inputTaxRate: row._inputTaxRate,
-      inputTaxDeductible: row._inputTaxDeductible
+      outputTaxRate: row._outputTaxRate == null ? undefined : Number(row._outputTaxRate) / 100,
+      inputTaxRate: row._inputTaxRate == null ? undefined : Number(row._inputTaxRate) / 100,
+      inputTaxDeductible: row._inputTaxDeductible ?? undefined
     })
     if (res.code === 0) {
       row.standard_price = row._stdPrice
       row.retail_price = row._retailPrice
       row.min_sale_price = row._minPrice
-      row.output_tax_rate = Number(row._outputTaxRate) / 100
-      row.input_tax_rate = Number(row._inputTaxRate) / 100
-      row.input_tax_deductible = row._inputTaxDeductible ? 1 : 0
+      row.output_tax_rate = row._outputTaxRate == null ? null : Number(row._outputTaxRate) / 100
+      row.input_tax_rate = row._inputTaxRate == null ? null : Number(row._inputTaxRate) / 100
+      row.input_tax_deductible = row._inputTaxDeductible == null ? null : row._inputTaxDeductible ? 1 : 0
       row._editing = false
       ElMessage.success('更新成功')
     }
     else ElMessage.error(res.message || '更新失败')
   } catch (err) { ElMessage.error(err?.response?.data?.message || '更新失败') }
 }
+const displayAverages = (row, result) => {
+  row.stock_averages = result.stock_averages || []
+  row.stock_message = result.stock_message || ''
+}
 const handleRefreshCost = async (row) => {
   try {
     const res = await api.refreshCostPrice(row.product_id)
-    if (res.code === 0) { row.cost_price = res.costPrice; ElMessage.success(`成本价已刷新: ¥${formatNum(res.costPrice)}`) }
-    else ElMessage.error(res.message || '刷新失败')
-  } catch (err) { ElMessage.error(err?.response?.data?.message || '刷新失败') }
+    if (res.code !== 0) throw new Error(res.message || '刷新失败')
+    displayAverages(row, res)
+    ElMessage.success('在库均价已刷新')
+  } catch (err) { ElMessage.error(err?.response?.data?.message || err.message || '刷新失败') }
 }
 const onPriceSelectionChange = (val) => { selectedPriceRows.value = val }
 const handleBatchRefreshCost = async () => {
@@ -1853,16 +1861,17 @@ const handleBatchRefreshCost = async () => {
   batchRefreshLoading.value = true
   try {
     const res = await api.batchRefreshCost({ productIds: selectedPriceRows.value.map(r => r.product_id) })
-    if (res.code === 0) {
-      const costMap = {}
-      for (const item of res.data) costMap[item.productId] = item.costPrice
-      for (const row of priceTableData.value) { if (costMap[row.product_id] !== undefined) row.cost_price = costMap[row.product_id] }
-      ElMessage.success(`已刷新 ${res.data.length} 个商品`)
-      priceTableRef.value?.clearSelection()
-    } else ElMessage.error(res.message || '失败')
-  } catch (err) { ElMessage.error(err?.response?.data?.message || '失败') }
+    if (res.code !== 0) throw new Error(res.message || '刷新失败')
+    const results = new Map(res.data.map(item => [item.productId, item]))
+    for (const row of priceTableData.value) {
+      if (results.has(row.product_id)) displayAverages(row, results.get(row.product_id))
+    }
+    ElMessage.success(`已刷新 ${res.data.length} 个商品的在库均价`)
+    priceTableRef.value?.clearSelection()
+  } catch (err) { ElMessage.error(err?.response?.data?.message || err.message || '刷新失败') }
   finally { batchRefreshLoading.value = false }
 }
+
 
 const handlePriceImport = () => {
   priceImportFile.value = null
@@ -1996,13 +2005,14 @@ const downloadCostTemplate = () => {
   const data = [{
     '成本价': '',
     '商品编码': '',
-    '商品名称': ''
+    '商品名称': '',
+    '成本依据': ''
   }]
   const ws = XLSX.utils.json_to_sheet(data)
   const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, '成本刷新模板')
-  ws['!cols'] = [{ wch: 16 }, { wch: 24 }, { wch: 14 }]
-  XLSX.writeFile(wb, '商品成本刷新模板.xlsx')
+  XLSX.utils.book_append_sheet(wb, ws, '主档成本')
+  ws['!cols'] = [{ wch: 16 }, { wch: 24 }, { wch: 32 }, { wch: 42 }]
+  XLSX.writeFile(wb, '商品主档成本模板.xlsx')
 }
 
 const handleCostImportSubmit = async () => {
@@ -2283,6 +2293,9 @@ watch(() => route.path, syncTabFromRoute)
 </script>
 
 <style scoped>
+.stock-average + .stock-average { border-top: 1px solid var(--el-border-color-light); margin-top: 6px; padding-top: 6px; }
+.stock-average { font-variant-numeric: tabular-nums; }
+.stock-reason { color: var(--el-text-color-secondary); font-size: 12px; }
 .module-tabs :deep(.el-tabs__header) {
   display: none;
 }

@@ -992,29 +992,13 @@ async function ensureDefaultProductPricing(product, purchasePrice, user, transac
     transaction,
     lock: transaction?.LOCK?.UPDATE || true
   });
-  if (price && Number(price.cost_price_locked || 0) === 1) return;
-  if (price && Number(price.standard_price || 0) > 0) return;
-
+  if (price) return;
   const now = new Date();
   const operator = user?.name || user?.staffId || 'system';
-  if (price) {
-    await price.update({
-      standard_price: pricing,
-      effective_time: now,
-      create_user: operator
-    }, { transaction });
-  } else {
-    price = await ProductPrice.create({
-      price_id: generateUUID(),
-      product_id: product.product_id,
-      cost_price: pricing,
-      standard_price: pricing,
-      min_sale_price: 0,
-      effective_time: now,
-      create_user: operator,
-      status: 1
-    }, { transaction });
-  }
+  await ProductPrice.create({
+    price_id: generateUUID(), product_id: product.product_id, cost_price: pricing, standard_price: pricing,
+    min_sale_price: 0, effective_time: now, create_user: operator, status: 1
+  }, { transaction });
 
   await ProductPriceChangeLog.create({
     change_id: generateUUID(),
@@ -4143,6 +4127,8 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
       if (isPurchaseInbound && !isSalesReturnInbound && !isTransferInbound) assertPurchasableService(product, item.pnCode);
       const receiptPurchaseItem = dbItem.purchase_request_item_id
         ? await PurchaseRequestItem.findByPk(dbItem.purchase_request_item_id, { transaction: t }) : null;
+      const receiptBasis = isPurchaseInbound
+        ? require('../purchase/purchaseBasis').validateReceipt(purchaseRequest, receiptPurchaseItem, dbItem) : null;
       const requestedCostMode = receiptPurchaseItem?.gross_profit_cost_mode
         ? String(receiptPurchaseItem.gross_profit_cost_mode).toUpperCase()
         : null;
@@ -4160,10 +4146,12 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
       const purchaseFoundationReceipt = nonPurchaseFoundationReceipt || (isPurchaseInbound && purchaseRequest ? {
         productId: item.productId, purchaseId: purchaseRequest.request_id,
         purchaseNo: purchaseRequest.request_no, receiptItemId: dbItem.item_id,
-        invoiceType: purchaseRequest.invoice_type, unitCost: dbItem.unit_price,
+        ...receiptBasis, invoiceType: purchaseRequest.invoice_type, unitCost: dbItem.unit_price,
         zeroCostConfirmed: await require('../purchase/zeroCost').hasReceiptEvidence(inbound, dbItem, t),
         costMode: requestedCostMode
       } : null);
+      if (receiptBasis?.zeroCostProof && !purchaseFoundationReceipt?.zeroCostConfirmed)
+        fail(409, '零元采购缺少匹配的终审依据，已停止入库，请核实采购行');
       if (isPurchaseInbound && receiptPurchaseItem && !requestedCostMode) {
         fail(409, `采购明细 ${receiptPurchaseItem.item_id} 缺少有效计价方式，请先修正采购申请`);
       }
@@ -4581,6 +4569,7 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
       });
       await restoreDepositForCompletedSalesReturn(settlementOrder, fullyReturned, t);
       await createSalesReturnSettlement({
+        invoiceFacts: (await require('../sales/invoiceFacts').loadFacts([settlementOrder.order_id], t)).get(settlementOrder.order_id) || [],
         returnRequest: salesReturn,
         order: settlementOrder,
         requestItems: settlementItems,
@@ -5968,31 +5957,7 @@ async function ensurePn(productId, pnCode, transaction) {
   */
 }
 
-async function setProductCostPrice(productId, costPrice, user, transaction) {
-  let price = await ProductPrice.findOne({ where: { product_id: productId }, transaction });
-  // A manually locked cost is authoritative, including an intentional zero.
-  if (price && Number(price.cost_price_locked || 0) === 1) return;
-  const payload = {
-    cost_price: money(costPrice),
-    effective_time: new Date(),
-    create_user: user.name || user.staffId || 'system'
-  };
-  if (price) {
-    if (Number(price.standard_price || 0) <= 0 && money(costPrice) > 0) {
-      payload.standard_price = money(costPrice);
-    }
-    await price.update(payload, { transaction });
-  } else {
-    await ProductPrice.create({
-      price_id: generateUUID(),
-      product_id: productId,
-      standard_price: money(costPrice),
-      min_sale_price: 0,
-      status: 1,
-      ...payload
-    }, { transaction });
-  }
-}
+const splitValuation = require('./splitValuation');
 
 async function getAvailableQty(productId, storeId, inventoryType, locationId, transaction) {
   const column = inventoryType || 'normal_qty';
@@ -6076,20 +6041,23 @@ async function buildConversionSourceRows(sourceItems, conversionType, storeId, t
       }
     }
 
-    let fallbackCost = 0;
-    let storedCost = null;
-    if (Number(product.need_sn) !== 1) {
+    let splitBalance, storedCost;
+    if (snRecord) {
+      storedCost = parseConversionCost(snRecord.inbound_price);
+    } else if (conversionType === 'split') {
+      splitBalance = await splitValuation.lockBalance(product.product_id, storeId, inventoryType, locationId, transaction);
+      locationId = splitBalance.row.location_id;
+      const layer = splitBalance.layers[0];
+      storedCost = layer && !layer.estimated && !layer.reservationItemId ? parseConversionCost(layer.unitCost) : null;
+    } else {
       const price = await ProductPrice.findOne({ where: { product_id: product.product_id }, transaction });
-      fallbackCost = Number(price?.cost_price || 0);
       storedCost = parseConversionCost(price?.cost_price);
     }
-    if (Number(product.need_sn) === 1) storedCost = parseConversionCost(snRecord?.inbound_price);
-    if (conversionType === 'assemble' && storedCost === null) {
+    if (storedCost === null) {
       throw Object.assign(new Error(`来源商品 ${product.name} 成本待补，不能以手工成本或0元替代`), { status: 400 });
     }
-    const unitCost = conversionType === 'assemble' ? storedCost : Number(product.need_sn) === 1
-      ? money(snRecord?.inbound_price ?? raw.unitCost ?? raw.unit_cost ?? 0)
-      : money(conversionType === 'split' && fallbackCost > 0 ? fallbackCost : (raw.unitCost ?? raw.unit_cost ?? fallbackCost));
+    const unitCost = storedCost;
+
     if (conversionType !== 'assemble' && unitCost <= 0) {
       const err = new Error(`来源商品 ${product.name} 的单位成本必须大于0`);
       err.status = 400;
@@ -6109,7 +6077,7 @@ async function buildConversionSourceRows(sourceItems, conversionType, storeId, t
       total_cost: money(unitCost * quantity),
       inventory_type: inventoryType,
       location_id: locationId,
-      snRecord,
+      snRecord, splitBalance,
       remark: raw.remark || ''
     });
   }
@@ -6156,6 +6124,10 @@ async function buildConversionTargetRows(targetItems, conversionType, storeId, s
     if (conversionType === 'assemble' && (parseConversionCost(raw.unitCost ?? raw.unit_cost) === null
       || !Number.isFinite(totalCost) || totalCost < 0 || Math.abs(money(unitCost * quantity) - totalCost) > 0.01)) {
       throw Object.assign(new Error(`目标商品 ${product.name} 的成本必须为非负金额，且单价与合计须一致`), { status: 400 });
+    }
+    if (conversionType === 'split' && (!Number.isSafeInteger(Number(raw.quantity ?? 1)) ||
+        Number(raw.quantity ?? 1) !== quantity || money(finalUnitCost * quantity) !== totalCost)) {
+      throw Object.assign(new Error(`拆出商品 ${product.name} 数量、单价与合计不一致，请按分核对`), {status:400});
     }
     if (conversionType !== 'assemble' && (totalCost <= 0 || finalUnitCost <= 0)) {
       const err = new Error(`目标商品 ${product.name} 的成本必须大于0`);
@@ -6320,7 +6292,7 @@ async function prepareConversion(ctx, t) {
       if (totalTargetCost <= 0) {
         ctx.throw(400, '拆出商品价格合计必须大于0');
       }
-      if (totalTargetCost - totalSourceCost > 0.01) {
+      if (totalTargetCost > totalSourceCost) {
         ctx.throw(400, `拆出商品价格合计 ${totalTargetCost} 不能超过被拆商品当前成本 ${totalSourceCost}`);
       }
     } else if (Math.abs(totalTargetCost - expectedTargetCost) > 0.01) {
@@ -6378,6 +6350,18 @@ async function createConversion(ctx) {
       const evidence = row.snRecord
         ? await movement.referenceReceipt(`sn_current:${row.snRecord.sn_id}`, row.product_id, t)
         : await movement.inventoryReceipt(row.product_id, storeId, row.inventory_type, row.location_id, t, row.quantity);
+      if (conversionType === 'split') {
+        if (row.snRecord && (evidence.costEstimated || (evidence.unitCost != null && evidence.unitCost !== row.unit_cost))) {
+          ctx.throw(409, '来源SN与当前采购成本凭据不一致，请先核实');
+        }
+        if (row.splitBalance) {
+          evidence.costLayers = [{ ...row.splitBalance.layers[0], quantity:1 }];
+          evidence.unitCost = row.unit_cost;
+          evidence.invoiceType = evidence.costLayers[0].invoiceType || null;
+          evidence.deductibleUnitCost = evidence.costLayers[0].deductibleUnitCost;
+          evidence.costEstimated = false;
+        }
+      }
       await movement.save(`conversion_source:${conversionId}:${row.product_id}:${row.location_id || ''}`, row.product_id, evidence, t);
       conversionFacts.push(...(evidence.costLayers || [{ quantity: row.quantity, unitCost: evidence.unitCost,
         invoiceType: evidence.invoiceType, deductibleUnitCost: evidence.deductibleUnitCost, estimated: evidence.costEstimated }])
@@ -6389,7 +6373,10 @@ async function createConversion(ctx) {
         const updatePayload = conversionType === 'split'
           ? { inbound_price: splitRemainingCost }
           : { status: sourceStatus };
-        await row.snRecord.update(updatePayload, { transaction: t });
+        await row.snRecord.update(updatePayload, { transaction:t,
+          ...(conversionType === 'split' ? { splitSource:{conversionId, before:totalSourceCost},
+            foundationReceipt:{productId:row.product_id,unitCost:splitRemainingCost,source:'split:' + conversionId,
+              zeroCostConfirmed:splitRemainingCost === 0} } : {}) });
         await SnLog.create({
           log_id: generateUUID(),
           sn_id: row.snRecord.sn_id,
@@ -6404,7 +6391,8 @@ async function createConversion(ctx) {
           create_user: conversion.create_user || user.name || user.staffId
         }, { transaction: t });
       } else if (conversionType === 'split') {
-        await setProductCostPrice(row.product_id, splitRemainingCost, user, t);
+        const layers = splitValuation.splitFirst(row.splitBalance.layers, row.unit_cost, splitRemainingCost, conversionId);
+        await splitValuation.saveBalance(row.splitBalance,layers,conversionId,'split_source',user,t);
       }
       if (conversionType !== 'split') {
         await updateInventory(row.product_id, storeId, row.inventory_type, -Number(row.quantity || 1), t, row.location_id);
@@ -6457,6 +6445,10 @@ async function createConversion(ctx) {
         }, { transaction: t });
       }
 
+      if (conversionType === 'split' && !snId) {
+        foundationReceipt.costLayers = [{origin:'split-output:' + conversionId, quantity:row.quantity,
+          unitCost:row.unit_cost,invoiceType:foundationReceipt.invoiceType,deductibleUnitCost:0,estimated:false}];
+      }
       await updateInventory(row.product_id, storeId, row.inventory_type, Number(row.quantity || 1), t, row.location_id, foundationReceipt);
       await createConversionItem(conversionId, { ...row, sn_id: snId }, t);
     }
@@ -6490,7 +6482,7 @@ async function voidConversion(ctx) {
     const user = ctx.state.user || {};
     const conversion = await InventoryConversion.findByPk(conversionId, {
       include: [{ model: InventoryConversionItem, as: 'items' }],
-      transaction: t
+      transaction: t, lock:t.LOCK.UPDATE
     });
     if (!conversion) ctx.throw(404, '库存转换单不存在');
     assertStoreVisible(ctx, conversion.store_id);
@@ -6506,7 +6498,9 @@ async function voidConversion(ctx) {
     for (const item of targetItems) {
       if (item.sn_id) {
         const sn = await ProductSn.findByPk(item.sn_id, { transaction: t });
-        if (!sn || sn.status !== 'in_stock') {
+        if (!sn || sn.status !== 'in_stock' || (conversion.conversion_type === 'split' &&
+            (sn.product_id !== item.product_id || sn.store_id !== conversion.store_id ||
+             sn.batch_no !== conversion.conversion_no || parseConversionCost(sn.inbound_price) !== Number(item.unit_cost)))) {
           ctx.throw(400, `目标SN ${item.sn_code || item.sn_id} 已被销售、占用或不存在，不能冲销`);
         }
       } else {
@@ -6535,17 +6529,28 @@ async function voidConversion(ctx) {
           create_user: user.name || user.staffId
         }, { transaction: t });
       }
-      await updateInventory(item.product_id, conversion.store_id, item.inventory_type || 'normal_qty', -Number(item.quantity || 1), t, item.location_id || '');
+      let reversal = null;
+      if (!item.sn_id && conversion.conversion_type === 'split') {
+        const balance = await splitValuation.lockBalance(item.product_id,conversion.store_id,item.inventory_type,item.location_id,t);
+        reversal = {productId:item.product_id,source:'split-void:' + conversionId,
+          remainingConversionLayers:splitValuation.removeOutputs(balance.layers,item,conversionId)};
+      }
+      await updateInventory(item.product_id, conversion.store_id, item.inventory_type || 'normal_qty', -Number(item.quantity || 1), t, item.location_id || '', reversal);
     }
 
     for (const item of sourceItems) {
       if (item.sn_id) {
-        const sn = await ProductSn.findByPk(item.sn_id, { transaction: t });
+        const sn = await ProductSn.findByPk(item.sn_id, { transaction:t,lock:t.LOCK.UPDATE });
+        if (conversion.conversion_type === 'split' && (!sn || sn.status !== 'in_stock' || sn.product_id !== item.product_id ||
+            sn.store_id !== conversion.store_id || parseConversionCost(sn.inbound_price) !== money(conversion.total_source_cost-conversion.total_target_cost))) {
+          ctx.throw(409,'被拆SN已变化或不在库，不能自动冲销');
+        }
         if (sn) {
           const sourceUpdate = conversion.conversion_type === 'split'
             ? { inbound_price: money(item.unit_cost || 0) }
             : { status: 'in_stock' };
-          await sn.update(sourceUpdate, { transaction: t });
+          await sn.update(sourceUpdate, { transaction:t,
+            ...(conversion.conversion_type === 'split' ? {splitSource:{conversionId,reverse:true}} : {}) });
           await SnLog.create({
             log_id: generateUUID(),
             sn_id: item.sn_id,
@@ -6561,7 +6566,15 @@ async function voidConversion(ctx) {
           }, { transaction: t });
         }
       } else if (conversion.conversion_type === 'split' && item.product_id) {
-        await setProductCostPrice(item.product_id, item.unit_cost || 0, user, t);
+        const balance = await splitValuation.lockBalance(item.product_id,conversion.store_id,item.inventory_type,item.location_id,t);
+        const original = await require('./foundationMovement').referenceReceipt(
+          `conversion_source:${conversionId}:${item.product_id}:${item.location_id || ''}`,item.product_id,t);
+        if (original.costLayers?.length !== 1 || original.costLayers[0].unitCost !== Number(item.unit_cost)) {
+          ctx.throw(409,'拆分原始成本依据不完整，请人工核实');
+        }
+        const restored = splitValuation.restoreSource(balance.layers,original.costLayers[0],
+          money(conversion.total_source_cost - conversion.total_target_cost),conversionId);
+        await splitValuation.saveBalance(balance,restored,conversionId,'split_void',user,t);
       }
       if (conversion.conversion_type !== 'split') {
         await updateInventory(item.product_id, conversion.store_id, item.inventory_type || 'normal_qty', Number(item.quantity || 1), t, item.location_id || '',

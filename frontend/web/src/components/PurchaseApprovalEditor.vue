@@ -24,13 +24,18 @@
     </el-descriptions>
     <el-descriptions v-if="readOnly" :column="2" border style="margin-bottom:12px">
       <el-descriptions-item label="付款方式">{{ ({ COMPANY_CREDIT: '公司账期', PERSONAL_ADVANCE: '个人垫付', COMPANY_DIRECT: '公司直接付款' })[modelValue.paymentMethod] || modelValue.paymentMethod || '未设置' }}</el-descriptions-item>
+      <el-descriptions-item label="报价口径">{{ quoteLabel(modelValue.quoteTaxMode) }}</el-descriptions-item>
       <el-descriptions-item label="发票类型">{{ modelValue.invoiceType || '未设置' }}</el-descriptions-item>
     </el-descriptions>
     <el-alert v-if="!readOnly && !disabled" title="修改随本次审批通过保存；拒绝审批不保存修改。" type="info" :closable="false" />
     <el-form v-if="!readOnly" :disabled="disabled" label-width="110px" style="margin-top:14px">
       <el-form-item v-if="!modelValue.displaySale" label="付款方式" required><el-select :model-value="modelValue.paymentMethod" @update:model-value="value => change('paymentMethod', value)"><el-option label="公司账期" value="COMPANY_CREDIT" /><el-option label="个人垫付" value="PERSONAL_ADVANCE" /></el-select></el-form-item>
-      <el-form-item label="发票类型" required><el-select :model-value="modelValue.invoiceType" @update:model-value="value => change('invoiceType', value)"><el-option label="专票13%" value="专票13%" /><el-option label="收据" value="收据" /></el-select></el-form-item>
+      <el-form-item label="报价与约定" required>
+        <PurchaseBasisFields :invoice-type="modelValue.invoiceType" :quote-tax-mode="modelValue.quoteTaxMode"
+          @change="changeBasis"/>
+      </el-form-item>
     </el-form>
+    <PurchaseZeroProof v-if="!modelValue.displaySale" :items="modelValue.items" review :read-only="readOnly || disabled" @review="reviewLine"/>
     <el-table :data="modelValue.items" border size="small">
       <el-table-column prop="productName" label="商品" min-width="200" />
       <el-table-column prop="pnCode" label="PN" min-width="140" />
@@ -48,6 +53,15 @@
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '../api'
+import PurchaseBasisFields from './PurchaseBasisFields.vue'
+import PurchaseZeroProof from './PurchaseZeroProof.vue'
+import {quoteLabel} from '../utils/purchaseApproval'
+function changeBasis(values){
+  emit('update:modelValue',{...props.modelValue,...values,items:props.modelValue.items.map(line=>({...line,proofReviewed:false}))})
+}
+function reviewLine(index,flag){
+  emit('update:modelValue',{...props.modelValue,items:props.modelValue.items.map((line,i)=>i===index?{...line,proofReviewed:flag}:line)})
+}
 const suppliers = ref([])
 const changeSale = (key,value) => change('displaySale',{...props.modelValue.displaySale,[key]:value})
 const props = defineProps({ modelValue: Object, disabled: Boolean, readOnly: Boolean })

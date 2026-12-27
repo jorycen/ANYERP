@@ -312,6 +312,8 @@ async function ensureWaybillSchema() {
 }
 
 async function runSchemaMigrations() {
+  await sequelize.query(fs.readFileSync(path.join(__dirname,'../../db_migrations/20261227_expense_invoice_evidence.sql'),'utf8'));
+  await sequelize.query(fs.readFileSync(path.join(__dirname,'../../db_migrations/20261226_sales_invoice_fact.sql'),'utf8'));
   const prepaidExpenseSchema = fs.readFileSync(
     path.join(__dirname, '../../db_migrations/20261223_prepaid_expense.sql'), 'utf8'
   );
@@ -321,6 +323,15 @@ async function runSchemaMigrations() {
   await checkAndAddColumn('T_PURCHASE_REQUEST', 'DISPLAY_SALE', 'JSON NULL COMMENT "铺货归档关联销售单及锁定SN"', 'REQUEST_NO');
   // The ORM selects this column on every purchase request, including non-display orders.
   await sequelize.query('SELECT DISPLAY_SALE FROM T_PURCHASE_REQUEST LIMIT 0');
+  // No data backfill. Null identifies a pre-contract record, never an inferred quote or zero.
+  await checkAndAddColumn('T_PURCHASE_REQUEST', 'QUOTE_TAX_MODE', 'VARCHAR(20) NULL');
+  await checkAndAddColumn('T_PURCHASE_REQUEST', 'AGREED_TAX_RATE', 'DECIMAL(5,2) NULL');
+  await checkAndAddColumn('T_PURCHASE_REQUEST', 'PURCHASE_BASIS_VERSION', 'INT NULL');
+  await checkAndAddColumn('T_PURCHASE_REQUEST_ITEM', 'ZERO_COST_PROOF', 'JSON NULL');
+  await sequelize.query('SELECT QUOTE_TAX_MODE, AGREED_TAX_RATE, PURCHASE_BASIS_VERSION FROM T_PURCHASE_REQUEST LIMIT 0');
+  await sequelize.query('SELECT ZERO_COST_PROOF FROM T_PURCHASE_REQUEST_ITEM LIMIT 0');
+  await checkAndAddColumn('T_INVENTORY_BATCH_APPLICATION_ITEM', 'RECEIPT_BASIS', 'JSON NULL');
+  await sequelize.query('SELECT RECEIPT_BASIS FROM T_INVENTORY_BATCH_APPLICATION_ITEM LIMIT 0');
   await ensureProductPurchaseAllowedSchema();
   await checkAndCreateTable('T_SERVICE_PROVIDER_QUARTER_TARGET', `
     CREATE TABLE T_SERVICE_PROVIDER_QUARTER_TARGET (
@@ -381,6 +392,8 @@ async function runSchemaMigrations() {
   await sequelize.query('SELECT result_text FROM T_MONTHLY_INDICATOR_EVIDENCE LIMIT 0');
   await ensureExpenseRemarkSchema();
   await ensureExpenseRecipientSchema();
+  await checkAndAddColumn('T_SETTLEMENT', 'PURCHASE_BASIS', 'JSON NULL');
+  await sequelize.query('SELECT PURCHASE_BASIS FROM T_SETTLEMENT LIMIT 0');
   await ensureExpenseInvoiceTaxRateSchema();
   await ensureExpenseAmortizationSchema();
   await ensureExpenseItemsSchema();
@@ -3288,7 +3301,9 @@ async function runMigrations() {
         PRIMARY KEY (DOCUMENT_TYPE, DOCUMENT_ID)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
-    await ensureExpenseInvoiceTaxRateSchema();
+    await checkAndAddColumn('T_SETTLEMENT', 'PURCHASE_BASIS', 'JSON NULL');
+  await sequelize.query('SELECT PURCHASE_BASIS FROM T_SETTLEMENT LIMIT 0');
+  await ensureExpenseInvoiceTaxRateSchema();
     await checkAndAddColumn('T_EXPENSE', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "费用所属经销商快照"', 'STORE_ID');
     await checkAndAddColumn('T_SETTLEMENT_PAYMENT_BATCH', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "付款批次所属经销商快照"', 'ACCOUNT_ID');
     await checkAndAddColumn('T_SETTLEMENT_PAYMENT_RECORD', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "付款记录所属经销商快照"', 'SETTLEMENT_NO');
@@ -4164,6 +4179,8 @@ async function runMigrations() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='库存批量维护申请明细'
     `);
     await checkAndAddColumn('T_INVENTORY_BATCH_APPLICATION_ITEM', 'INVOICE_TYPE', 'VARCHAR(24) NULL COMMENT "批量入库采购票种"', 'UNIT_PRICE');
+    await checkAndAddColumn('T_INVENTORY_BATCH_APPLICATION_ITEM', 'RECEIPT_BASIS', 'JSON NULL');
+    await sequelize.query('SELECT RECEIPT_BASIS FROM T_INVENTORY_BATCH_APPLICATION_ITEM LIMIT 0');
     await checkAndAddColumn('T_INVENTORY_BATCH_APPLICATION_ITEM', 'EXECUTE_STATUS', 'VARCHAR(32) DEFAULT "pending" COMMENT "执行状态"', 'ERROR_MESSAGE');
     await checkAndAddColumn('T_INVENTORY_BATCH_APPLICATION_ITEM', 'EXECUTE_ERROR', 'VARCHAR(1000) COMMENT "明细执行失败原因"', 'EXECUTE_STATUS');
     await checkAndAddColumn('T_INVENTORY_BATCH_APPLICATION_ITEM', 'EXECUTE_TIME', 'DATETIME COMMENT "明细执行时间"', 'EXECUTE_ERROR');

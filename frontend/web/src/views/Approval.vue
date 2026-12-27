@@ -172,7 +172,7 @@
         </el-descriptions>
         <section v-if="expenseDeductionDetail" style="margin-bottom:16px"><el-alert :closable="false" type="warning" :title="`抵扣毛利：${expenseDeductionDetail.performanceMonth}${expenseDeductionDetail.performanceEndMonth && expenseDeductionDetail.performanceEndMonth !== expenseDeductionDetail.performanceMonth ? ' 至 ' + expenseDeductionDetail.performanceEndMonth : ''}，审批全部通过后生效，无现金付款`" /><el-table :data="expenseDeductionDetail.allocations" border><el-table-column prop="staffName" label="抵扣人员" /><el-table-column prop="amount" label="分摊抵扣金额" /></el-table></section>
         <ResourceRewardProof :data="currentInstance.moduleData || currentInstance.originalData || currentInstance.payload || {}" />
-        <PurchaseApprovalEditor v-if="purchaseApprovalEdit" v-model="purchaseApprovalEdit" :read-only="!purchaseApprovalEdit.displaySale || !detailReviewRow" style="margin-bottom:18px" />
+        <PurchaseApprovalEditor v-if="purchaseApprovalEdit" v-model="purchaseApprovalEdit" :read-only="!detailReviewRow" style="margin-bottom:18px" />
         <el-descriptions :column="2" border>
           <el-descriptions-item label="主题">{{ currentInstance.title }}</el-descriptions-item>
           <el-descriptions-item label="申请编号">{{ currentInstance.instance_no }}</el-descriptions-item>
@@ -1619,8 +1619,8 @@ async function reviewFromDetail(action) {
   if (!row) return
   if (action==='approve' && purchaseApprovalEdit.value?.displaySale) {
     const form=purchaseApprovalEdit.value
-    if (!form.displaySale.supplierId || !(Number(form.displaySale.unitPrice)>0) || !form.invoiceType) {
-      ElMessage.warning('请填写供应商、采购单价和票种')
+    if (!form.displaySale.supplierId || !(Number(form.displaySale.unitPrice)>0) || !form.invoiceType || !form.quoteTaxMode) {
+      ElMessage.warning('请填写供应商、最终应付单价、报价口径和票种')
       return
     }
   }
@@ -1657,7 +1657,7 @@ async function reviewModule(row, action) {
   if (row.moduleType === 'sales_order_negative_gross_profit') return reviewSales(row.moduleRow, action)
   if (row.manualPath) { await router.push(row.manualPath); return }
   const isPurchaseRequest = ['purchase', 'purchase_request'].includes(row.moduleType)
-  if (action==='approve' && isPurchaseRequest && row.moduleRow?.display_sale && !detailVisible.value) return openModule(row)
+  if (action==='approve' && isPurchaseRequest && !detailVisible.value) return openModule(row)
   const displayPayload = isPurchaseRequest && detailVisible.value && action==='approve' ? displayPurchasePayload(purchaseApprovalEdit.value) : {}
   let rebateAmount = null
   let receiptCosts = null

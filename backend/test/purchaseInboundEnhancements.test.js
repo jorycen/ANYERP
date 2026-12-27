@@ -16,10 +16,15 @@ test('API 日期统一序列化为北京时间且不会重复加八小时', () =
 
 test('采购申请凭证类型统一为专票13%和收据', () => {
   const source = read('backend/src/modules/purchase/controller.js');
-  assert.match(source, /new Set\(\['专票13%', '收据'\]\)/);
+  const basis = require('../src/modules/purchase/purchaseBasis');
+  assert.deepEqual(basis.options.invoiceTypes.map(x=>x.value), ['专票13%', '收据']);
   assert.doesNotMatch(source, /PURCHASE_INVOICE_TYPE_ALIASES/);
-  assert.match(source, /请选择采购凭证类型/);
-  assert.match(source, /express_no:\s*String\(expressNo/);
+  assert.match(source, /purchaseBasis\.prepare\(/);
+  assert.throws(()=>basis.normalizeHeader({quoteTaxMode:'TAX_INCLUDED'}), /约定凭证/);
+  assert.match(source, /expressNo: expressNo \?\? ctx.request.body.express_no/);
+  const freight = read('backend/src/modules/finance/freightService.js');
+  assert.match(freight, /const number = String\(expressNo .*\.trim\(\)/);
+  assert.match(freight, /express_no: number \|\| null/);
   assert.match(source, /new_product_payload:\s*isUsedProduct/);
   assert.match(source, /JSON\.parse\(item\.new_product_payload/);
 });
@@ -27,17 +32,22 @@ test('采购申请凭证类型统一为专票13%和收据', () => {
 test('Web和小程序采购申请都要求主动选择采购凭证类型', () => {
   const web = read('frontend/web/src/views/Purchase.vue');
   const inventoryWeb = read('frontend/web/src/views/Inventory.vue');
-  const miniJs = read('pages/purchase-application/purchase-application.js');
-  const miniWxml = read('pages/purchase-application/purchase-application.wxml');
-  assert.match(web, /label="采购凭证类型" required/);
+  const fields = read('frontend/web/src/components/PurchaseBasisFields.vue');
+  assert.match(web, /<PurchaseBasisFields/);
+  assert.match(fields, /请选择采购凭证类型/);
   assert.match(web, /invoiceType:\s*''/);
   assert.match(web, /请选择采购凭证类型/);
-  assert.match(inventoryWeb, /label="采购凭证类型" required/);
+  assert.match(inventoryWeb, /<PurchaseBasisFields/);
   assert.match(inventoryWeb, /\['专票13%', '收据'\]\.includes\(snPurchaseForm\.invoiceType\)/);
-  assert.match(miniWxml, /field-label required">采购凭证类型/);
+});
+
+test('小程序从后台获取采购凭证并校验主动选择', {skip: !fs.existsSync(path.join(root,'../sdxcx'))}, () => {
+  const miniJs = read('../sdxcx/pages/purchase-application/purchase-application.js');
+  const miniWxml = read('../sdxcx/pages/purchase-application/purchase-application.wxml');
+  assert.match(miniWxml, /field-label required">约定凭证/);
   assert.match(miniJs, /invoiceTypeIndex:\s*-1/);
-  assert.match(miniJs, /INVOICE_TYPES\.includes\(form\.invoiceType\)/);
-  assert.match(miniJs, /INVOICE_TYPES = \['专票13%', '收据'\]/);
+  assert.match(miniJs, /invoiceTypes\.some\(t=>t.value===form.invoiceType\)/);
+  assert.match(miniJs, /invoiceTypes:data.invoiceTypes/);
 });
 
 test('手机采购入库强制校验并保存SN、IMEI1、IMEI2', () => {
@@ -91,7 +101,7 @@ test('待付款清单支持按结算单号模糊查询并按相同条件导出',
   const view = read('frontend/web/src/views/PaymentManagement.vue');
   assert.match(controller, /candidateWhere\.settlement_no\s*=\s*\{ \[Op\.like\]:/);
   assert.match(view, /placeholder="输入结算单号"/);
-  assert.match(view, /params\.settlementNo = paymentCandidateNoFilter\.value\.trim\(\)/);
+  assert.match(view, /settlementNo: paymentCandidateNoFilter\.value\.trim\(\)/);
   assert.match(view, /@keyup\.enter="searchPaymentCandidates"/);
 });
 

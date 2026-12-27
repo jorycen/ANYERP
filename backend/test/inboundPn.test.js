@@ -59,7 +59,7 @@ test('historical batch receipt and positive adjustment revalidate master before 
   const { executeApplicationItem } = require('../src/modules/inventory/batchMaintenance')._test;
   let writes = 0;
   for (const operation_type of ['INBOUND', 'ADJUST']) {
-    const item = { product_id: 'p', operation_type, quantity: 1, need_sn: 0, pn_code: 'CLIENT-PN', async update() { writes++; } };
+    const item = { product_id: 'p', operation_type, quantity: 1, need_sn: 0, pn_code: 'CLIENT-PN', unit_price:12, invoice_type:'收据', receipt_basis:{version:1,unitPrice:12,quoteTaxMode:'UNTAXED',invoiceType:'收据'}, async update() { writes++; } };
     await assert.rejects(executeApplicationItem(item, {}, tx), { code: 'INBOUND_PN_INVALID' });
   }
   assert.equal(writes, 0);

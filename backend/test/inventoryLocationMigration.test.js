@@ -54,10 +54,13 @@ test('backend startup performs schema compatibility only', () => {
   assert.match(migrationSource, /async function runSchemaMigrations\(\)/);
   const schemaMigrationSource = migrationSource.slice(
     migrationSource.indexOf('async function runSchemaMigrations()'),
-    migrationSource.indexOf('async function ensureCriticalSchemaCompatibility()')
+    migrationSource.indexOf('\n}', migrationSource.indexOf('async function runSchemaMigrations()'))
   );
   assert.doesNotMatch(schemaMigrationSource, /UPDATE\s+T_/i);
-  assert.doesNotMatch(schemaMigrationSource, /INSERT\s+(?:IGNORE\s+)?INTO\s+T_/i);
+  // 启动允许登记销售红包费用类型，禁止直接回写业务记录。
+  const seed = /INSERT IGNORE INTO T_EXPENSE_TYPE [^"\n]*VALUES \('SN_SALES_BONUS'[^"\n]*/g;
+  assert.equal(schemaMigrationSource.match(seed)?.length,1);
+  assert.doesNotMatch(schemaMigrationSource.replace(seed,''), /INSERT\s+(?:IGNORE\s+)?INTO\s+T_/i);
   assert.doesNotMatch(migrationSource, /SET\s+inbound\.STATUS\s*=\s*'pending'/i);
 });
 

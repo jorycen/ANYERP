@@ -21,6 +21,7 @@ async function submit(order, link, transaction) {
   await M.PurchaseRequest.create({
     request_id:requestId, request_no:requestNo, store_id:order.store_id, distributor_id:store.distributor_id,
     display_sale:link, reason, status:'pending', payment_method:'COMPANY_CREDIT', invoice_type:null,
+    purchase_basis_version:require('./purchaseBasis').options.version,
     total_amount:0, actual_total:0, freight_amount:0, rebate_deduction:0,
     apply_user:user.name, applicant_staff_id:user.staffId, operator_staff_id:user.staffId,
     operator_name:user.name, create_user:user.name, create_staff_id:user.staffId,
@@ -127,6 +128,20 @@ async function release(request,user,transaction) {
     action:'display_purchase_rejected',fromStatus:WAIT,toStatus:'未归档',user,comment:request.request_no,transaction});
 }
 
+// 手工转自有不经过销售归档。只更新本次 SN 周期且有审批明细的档案，票据冲突交由人工核对。
+async function confirmDirectReceipt(sn, receipt, user, transaction) {
+  const ref = await M.InventoryFoundationRef.findByPk('sn_current:' + sn.sn_id, locked(transaction));
+  const basis = ref && await M.InventoryFoundation.findByPk(ref.basis_id, locked(transaction));
+  if (!basis || basis.product_id !== receipt.productId || basis.sn_code !== sn.sn_code ||
+      basis.purchase_cost == null || Number(basis.purchase_cost) !== receipt.unitCost) {
+    fail('特殊仓转采购的库存周期或采购成本不吻合，请先核对本次 SN 档案');
+  }
+  const invoiceType = receipt.zeroCostConfirmed ? '收据' : receipt.invoiceType;
+  await require('../inventory/foundation').confirmTaxEvidence(basis, {
+    status: 'confirmed', invoiceType, source: receipt.source, receipt
+  }, user, '特殊仓转自有采购审批 ' + receipt.purchaseNo, transaction);
+}
+
 async function bindPurchase(order,item,sn,request,transaction) {
   const F=require('../inventory/foundation');
   const ref=await M.InventoryFoundationRef.findByPk('sn_current:'+sn.sn_id,locked(transaction));
@@ -135,7 +150,8 @@ async function bindPurchase(order,item,sn,request,transaction) {
   if (!basis || basis.product_id!==item.product_id || basis.sn_code!==sn.sn_code ||
       Number(basis.purchase_cost)!==Number(request.actual_total)) fail('请核对铺货商品成本档案');
   const receipt={productId:item.product_id,purchaseId:request.request_id,purchaseNo:request.request_no,
-    supplierId:request.supplier_id,unitCost:Number(request.actual_total),invoiceType:request.invoice_type};
+    supplierId:request.supplier_id,unitCost:Number(request.actual_total),invoiceType:request.invoice_type,
+    purchaseBasisVersion:request.purchase_basis_version,quoteTaxMode:request.quote_tax_mode,agreedTaxRate:request.agreed_tax_rate};
   await F.confirmTaxEvidence(basis,{status:'confirmed',invoiceType:request.invoice_type,
     source:'special_warehouse_purchase',receipt},{name:'system'},'铺货转采购审批 '+request.request_no,transaction);
   const key='order_item:'+item.item_id;
@@ -164,4 +180,4 @@ async function complete(request,order,sn,user,transaction) {
   return require('../sales/controller').resumeDisplaySale(order,user,transaction);
 }
 
-module.exports={WAIT,HOLD,info,start,prepare,release,complete,approvalFields,setStatus};
+module.exports={WAIT,HOLD,info,start,prepare,release,complete,approvalFields,setStatus,confirmDirectReceipt};

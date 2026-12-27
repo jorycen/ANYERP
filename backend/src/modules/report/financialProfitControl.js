@@ -53,6 +53,7 @@ function reviewAmounts(event, body) {
   } else if (event.detailItems?.length === 1) itemTaxes = [{ itemId: event.detailItems[0].itemId, outputVat: output, inputVat: input }];
   if (itemTaxes?.some(line=>line.inputVat>0 && event.detailItems.some(item=>String(item.itemId)===String(line.itemId) &&
     item.costSource==='allocated_recovery'))) fail('回收配件不能重复登记采购进项');
+  require('./salesInvoiceReview').validateReview(event,itemTaxes);
   const inputVat = E.money(input * (event.grossCost < 0 ? -1 : 1));
   const outputVat = E.money(output * (event.grossRevenue < 0 ? -1 : 1));
   const netRevenue = E.money(event.grossRevenue - outputVat), bookCost = E.money(event.grossCost - inputVat);
@@ -63,15 +64,45 @@ function reviewAmounts(event, body) {
 async function verifyInvoice(ctx, event, saved, transaction) {
   if (!Number(saved.amounts.deductibleInputVat)) return;
   if (!saved.invoiceNo) fail('确认分摊进项税时请填写系统已登记的发票号码；无票或不可抵扣请按0元核实');
-  if (event.entryType === 'expense' && event.expenseId) {
-    const expense = await M.Expense.findByPk(event.expenseId, { transaction });
-    if (expense && Number(expense.has_invoice) === 1 && String(expense.invoice_no || '').trim() === saved.invoiceNo) {
-      saved.invoiceReference = { source: 'expense', expenseId: expense.expense_id, invoiceNo: saved.invoiceNo }; return;
-    }
+  const proof=require('../finance/invoiceProof');
+  const expense = event.entryType==='expense' && event.expenseId
+    ? await M.Expense.findByPk(event.expenseId,{transaction,lock:transaction.LOCK.UPDATE}) : null;
+  const owner=expense?.distributor_id || (await M.Store.findByPk(event.storeId,{transaction}))?.distributor_id;
+  if(!owner || !canAccessDistributor(ctx.state.user,owner))fail('无法核对进项所属经销商');
+  if(expense){
+    const [face]=await E.select(`SELECT * FROM T_EXPENSE_INVOICE_EVIDENCE WHERE EXPENSE_ID=:id AND DISTRIBUTOR_ID=:owner AND INVOICE_NO=:no FOR UPDATE`,
+      {id:expense.expense_id,owner,no:saved.invoiceNo},transaction);
+    if(!require('../finance/evidenceQueue').matchesExpense(expense,face) || require('../finance/expenseInvoiceType').normalize(face.INVOICE_TYPE)!=='专票')
+      fail('请先在费用票据核对中登记该费用对应的专票');
+    const id='expense:'+expense.expense_id;
+    proof.checkCapacity(await proof.usage(M,id,transaction),event.eventKey,Number(face.TAX_AMOUNT),saved.amounts.deductibleInputVat);
+    saved.invoiceReference={source:'expense',expenseId:expense.expense_id,invoiceId:id,invoiceNo:saved.invoiceNo,taxAmount:Number(face.TAX_AMOUNT)};
+    return;
   }
-  const invoice = await M.PurchaseInvoice.findOne({ where: { invoice_no: saved.invoiceNo, status: 'active' }, transaction });
-  if (!invoice || !canAccessDistributor(ctx.state.user, invoice.distributor_id)) fail('未找到当前经销商可访问的有效发票，请先登记凭据');
-  if (Math.abs(saved.amounts.deductibleInputVat) > Number(invoice.tax_amount) + 0.001) fail('本单分摊进项税超过该发票税额，请核对分摊依据');
+  const matches=await E.select(`SELECT DISTINCT i.INVOICE_ID id FROM T_PURCHASE_INVOICE i
+    LEFT JOIN T_PURCHASE_INVOICE_NUMBER n ON i.INVOICE_ID=n.INVOICE_ID
+    WHERE i.STATUS='active' AND i.DISTRIBUTOR_ID=:owner AND (i.INVOICE_NO=:number OR n.INVOICE_NO=:number)`,
+    {owner,number:saved.invoiceNo},transaction);
+  if(matches.length!==1)fail('请核实所属主体的有效发票。未登记或存在多个同号票组时不能分摊进项');
+  const invoice=await M.PurchaseInvoice.findByPk(matches[0].id,{transaction,lock:transaction.LOCK.UPDATE});
+  if(!invoice || invoice.status!=='active' || invoice.distributor_id!==owner ||
+    require('../finance/expenseInvoiceType').normalize(invoice.invoice_type)!=='专票')fail('当前票组无效或非专票，请核实');
+  const source=await E.select(`SELECT DISTINCT p.SETTLEMENT_ID, pay.REQUEST_ID purchaseId FROM T_PURCHASE_INVOICE_ALLOCATION a
+    JOIN T_SETTLEMENT_PAYMENT_RECORD p ON p.PAYMENT_ID=a.PAYMENT_ID AND p.STATUS='active'
+    JOIN T_SETTLEMENT s ON s.SETTLEMENT_ID=a.SETTLEMENT_ID AND s.SETTLEMENT_ID=p.SETTLEMENT_ID
+    JOIN T_SETTLEMENT_ITEM li ON li.SETTLEMENT_ID=s.SETTLEMENT_ID
+    JOIN T_PAYABLE pay ON pay.PAYABLE_ID=li.PAYABLE_ID AND pay.DISTRIBUTOR_ID=p.DISTRIBUTOR_ID
+    WHERE a.INVOICE_ID=:id AND p.DISTRIBUTOR_ID=:owner AND p.SUPPLIER_NAME=:supplier
+    AND s.IS_DELETED=0 AND s.STATUS NOT IN ('voided','cancelled')`,
+    {id:invoice.invoice_id,owner,supplier:invoice.supplier_name},transaction);
+  if(!source.length)fail('未找到当前票组的有效同主体、同供应商付款来源');
+  for(const line of saved.itemTaxes || []) {
+    const item=event.detailItems?.find(d=>String(d.itemId)===String(line.itemId));
+    if(line.inputVat>0 && (item?.noPurchaseInput || (item?.purchaseSourceIds?.length &&
+        !item.purchaseSourceIds.some(id=>source.some(row=>row.purchaseId===id)))))
+      fail('商品行没有可匹配此票组的采购来源，请核实原采购单');
+  }
+  proof.checkCapacity(await proof.usage(M,invoice.invoice_id,transaction),event.eventKey,Number(invoice.tax_amount),saved.amounts.deductibleInputVat);
   saved.invoiceReference = { source: 'purchase_invoice', invoiceId: invoice.invoice_id, invoiceNo: invoice.invoice_no,
     supplierName: invoice.supplier_name, taxAmount: Number(invoice.tax_amount), allocationNote: '财务人工确认的销售成本/费用分摊依据，不等同于申报抵扣或自动SN分摊' };
 }
@@ -116,7 +147,9 @@ function monthRange(month) {
   return { startDate, endDate };
 }
 function closeBlockers(report) {
-  const all = [...report.items, ...report.policyItems.filter(row => row.entryType === 'policy'), ...report.expenseEntries,...(report.unperiodizedExpenses || []),
+  const all = [...report.items.map(row=>row.chainBroken || row.invoicePending || row.redInvoicePending ?
+      {...row,status:row.chainBroken?'broken_return':'invoice_pending',pendingCostReason:row.pendingCostReason||'退货原单或销售实票未核实'}:row),
+    ...report.policyItems.filter(row => row.entryType === 'policy'), ...report.expenseEntries,...(report.unperiodizedExpenses || []),
     ...(report.profitDetails || []).filter(row => row.profitStatus === 'pending').map(row => ({ ...row, status: 'management_pending', pendingCostReason: row.profitPendingReason }))];
   return all.filter(row => row.status !== 'confirmed').map(row => ({ eventKey: row.eventKey, entryNo: row.entryNo, status: row.status, reason: row.pendingCostReason || '尚未核实税务及分类依据' })).concat((report.discrepancies || []).filter(row => !row.resolved).map(row => ({ eventKey: row.eventKey, entryNo: row.entryNo, status: 'closed_difference', reason: row.reason })));
 }
@@ -131,7 +164,7 @@ async function monthFilters(ctx, transaction) {
   if (!getUserRoles(ctx.state.user).includes('boss') || !(ctx.state.user.accessibleStoreIds || []).includes('*')) ctx.throw(403, '全公司月结仅允许有全部门店权限的BOSS执行');
   const dates = monthRange(ctx.request.body.month);
   const stores = await M.Store.findAll({ attributes: ['store_id'], order: [['store_id','ASC']], ...(transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {}), raw: true });
-  return { ...dates, storeIds: stores.map(row => String(row.store_id)) };
+  return { ...dates, storeIds: stores.map(row => String(row.store_id)), showBrokenReturns:true };
 }
 async function pendingExpenseBlockers(month, transaction) {
   const rows = await E.select(`SELECT EXPENSE_ID, EXPENSE_NO FROM T_EXPENSE
@@ -140,15 +173,49 @@ async function pendingExpenseBlockers(month, transaction) {
         THEN :month BETWEEN AMORTIZATION_START_MONTH AND AMORTIZATION_END_MONTH
         ELSE COALESCE(NULLIF(ACCOUNTING_MONTH, ''), DATE_FORMAT(EXPENSE_DATE, '%Y-%m')) = :month END)
     ORDER BY EXPENSE_NO`, { month }, transaction);
-  return rows.map(row => ({ eventKey: 'pending-expense:' + row.EXPENSE_ID,
-    entryNo: row.EXPENSE_NO, status: 'pending_approval', reason: '费用单仍待审批，请先完成审批' }));
+  const missing=await require('../finance/evidenceQueue').pending(month,transaction);
+  return missing.concat(rows.map(row => ({ eventKey: 'pending-expense:' + row.EXPENSE_ID,
+    entryNo: row.EXPENSE_NO, status: 'pending_approval', reason: '费用单仍待审批，请先完成审批' })));
+}
+// Some anomalies never enter the profit query because the original posting or
+// the inner-joined settlement line is missing. Never infer an accounting date.
+async function salesInvoiceBlockers(filters,transaction) {
+  const saleDate=require('./commissionDates').saleSql('src');
+  return E.select(`SELECT CONCAT('sale-integrity:',src.ORDER_ID) eventKey,src.ORDER_NO entryNo,'source_incomplete' status,
+      CASE WHEN ${saleDate} IS NULL THEN '原销售缺入账日，请查归档日志'
+        ELSE '原销售缺明细或总额与明细不符，请核对收款、商品及折扣' END reason
+    FROM T_ORDER src LEFT JOIN (SELECT ORDER_ID,SUM(SUBTOTAL) amount FROM T_ORDER_ITEM GROUP BY ORDER_ID) li ON li.ORDER_ID=src.ORDER_ID
+    WHERE src.IS_DELETED=0 AND src.ORDER_STATUS IN ('completed','archived','已归档','returned','已退单','return_pending')
+      AND ((${saleDate} IS NULL AND (DATE(src.CREATE_TIME) BETWEEN :startDate AND :endDate OR EXISTS(
+        SELECT 1 FROM T_BUSINESS_ACTION_LOG l WHERE l.BUSINESS_TYPE='sales_order' AND l.BUSINESS_ID=src.ORDER_ID
+        AND l.ACTION IN ('archived','approved_and_archived') AND DATE(l.CREATE_TIME) BETWEEN :startDate AND :endDate)))
+      OR (DATE(${saleDate}) BETWEEN :startDate AND :endDate AND (li.amount IS NULL OR src.TOTAL_AMOUNT<>li.amount)))
+    UNION ALL
+    SELECT CONCAT('return-integrity:',r.RETURN_ID),r.RETURN_NO,'source_incomplete','退货缺少有效原单、冲回入账、负向结算或原销售行'
+    FROM T_SALES_RETURN_REQUEST r
+    LEFT JOIN T_SALES_RETURN_SETTLEMENT s ON s.RETURN_ID=r.RETURN_ID AND s.ORDER_ID=r.ORDER_ID AND s.STORE_ID=r.STORE_ID
+    LEFT JOIN T_ORDER src ON src.ORDER_ID=r.ORDER_ID AND src.STORE_ID=r.STORE_ID AND src.IS_DELETED=0
+    LEFT JOIN (SELECT RETURN_ID,MIN(CREATE_TIME) posted FROM T_SALES_RETURN_GROSS_PROFIT GROUP BY RETURN_ID) g ON g.RETURN_ID=r.RETURN_ID
+    WHERE r.STATUS='completed' AND DATE(COALESCE(g.posted,r.UPDATE_TIME,r.CREATE_TIME)) BETWEEN :startDate AND :endDate AND
+      (src.ORDER_ID IS NULL OR g.posted IS NULL OR s.SETTLEMENT_ID IS NULL OR s.SETTLEMENT_STATUS='cancelled'
+        OR NOT EXISTS(SELECT 1 FROM T_SALES_RETURN_SETTLEMENT_ITEM i WHERE i.SETTLEMENT_ID=s.SETTLEMENT_ID)
+        OR EXISTS(SELECT 1 FROM T_SALES_RETURN_REQUEST_ITEM x WHERE x.RETURN_ID=r.RETURN_ID AND NOT EXISTS(
+          SELECT 1 FROM T_SALES_RETURN_SETTLEMENT_ITEM i JOIN T_ORDER_ITEM oi ON oi.ITEM_ID=i.ORDER_ITEM_ID
+          WHERE i.SETTLEMENT_ID=s.SETTLEMENT_ID AND i.RETURN_ID=r.RETURN_ID AND oi.ORDER_ID=r.ORDER_ID
+            AND i.ORDER_ITEM_ID=x.ORDER_ITEM_ID AND i.QUANTITY=-x.QUANTITY)))
+    UNION ALL
+    SELECT DISTINCT CONCAT('return-ledger:',g.RETURN_ID),g.RETURN_NO,'source_incomplete','退货冲回缺少有效申请'
+    FROM T_SALES_RETURN_GROSS_PROFIT g LEFT JOIN T_SALES_RETURN_REQUEST r ON r.RETURN_ID=g.RETURN_ID
+      AND r.ORDER_ID=g.ORDER_ID AND r.STORE_ID=g.STORE_ID AND r.STATUS IN ('completed','approved')
+    WHERE DATE(g.CREATE_TIME) BETWEEN :startDate AND :endDate AND r.RETURN_ID IS NULL`,
+    {startDate:filters.startDate,endDate:filters.endDate},transaction);
 }
 async function previewClose(ctx) {
   roles(ctx);
   const filters = await monthFilters(ctx);
   if (await isClosed(ctx.request.body.month)) ctx.throw(409, '该月份已经关账');
   const report = await rawReport(filters, undefined, false);
-  ctx.body = { code: 0, data: { month: ctx.request.body.month, summary: report.summary, blockers: [...closeBlockers(report), ...await pendingExpenseBlockers(ctx.request.body.month)], previewHash: snapshot(report, ctx.request.body.month, filters.storeIds).hash } };
+  ctx.body = { code: 0, data: { month: ctx.request.body.month, summary: report.summary, blockers: [...closeBlockers(report), ...await pendingExpenseBlockers(ctx.request.body.month), ...await salesInvoiceBlockers(filters)], previewHash: snapshot(report, ctx.request.body.month, filters.storeIds).hash } };
 }
 async function close(ctx) {
   roles(ctx);
@@ -160,7 +227,8 @@ async function close(ctx) {
     const filters = await monthFilters(ctx, transaction);
     if (await isClosed(body.month, transaction)) ctx.throw(409, '该月份已经关账');
     const report = await rawReport(filters, transaction, false);
-    if (closeBlockers(report).length || (await pendingExpenseBlockers(body.month, transaction)).length) ctx.throw(409, '仍有费用待审批或核算事项待处理，不能关账');
+    if (closeBlockers(report).length || (await pendingExpenseBlockers(body.month, transaction)).length ||
+        (await salesInvoiceBlockers(filters,transaction)).length) ctx.throw(409, '仍有费用待审批、票据待核实或销售退货关联不完整，不能关账');
     const frozen = snapshot(report, body.month, filters.storeIds);
     if (body.previewHash !== frozen.hash) ctx.throw(409, '报表已变化，请重新预览月结');
     await M.sequelize.query('INSERT INTO T_FINANCIAL_PROFIT_PERIOD (MONTH_KEY,SNAPSHOT_JSON,SNAPSHOT_HASH,CLOSED_BY,CLOSED_AT) VALUES (:month,:json,:hash,:name,NOW(3))',

@@ -185,6 +185,8 @@ router.put('/expense/submit/:id', submitExpense);
 router.put('/expense/pay/:id', payExpense);
 
 router.get('/payable-list', getPayableList);
+router.get('/purchase-invoices/evidence-queue',require('./evidenceQueue').queue);
+router.post('/purchase-invoices/expense/:id/evidence',require('./evidenceQueue').register);
 router.get('/purchase-invoices/candidates', getInvoiceCandidates);
 router.get('/purchase-invoices/candidates/export', exportInvoiceCandidates);
 router.get('/purchase-invoices/export', exportInvoices);

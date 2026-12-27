@@ -14,7 +14,7 @@ function context({ body = {}, query = {}, params = {}, roles = ['finance'] } = {
     params,
     state: {
       user: {
-        staffId: 101,
+        staffId: 101, accessibleDistributorIds:['D'],
         name: '财务测试员',
         roles
       }
@@ -25,7 +25,8 @@ function context({ body = {}, query = {}, params = {}, roles = ['finance'] } = {
   };
 }
 
-test('手工返利新增为不关联SN的待下账记录且不直接写入返利余额', async () => {
+test('手工返利新增为不关联SN的待下账记录且不直接写入返利余额', async t => {
+  t.mock.method(models.Distributor,'findOne',async ({where})=>{assert.equal(where.distributor_id,'D');return {distributor_id:'D'};});
   const originals = {
     supplierFindOne: models.Supplier.findOne,
     categoryFindOne: models.ResourceCategory.findOne,
@@ -51,7 +52,7 @@ test('手工返利新增为不关联SN的待下账记录且不直接写入返利
 
   try {
     const ctx = context({
-      body: { supplierId: 'SUP_1', amount: 30000, remark: '暑期活动厂商承诺补贴' }
+      body: { distributorId:'D', supplierId: 'SUP_1', amount: 30000, remark: '暑期活动厂商承诺补贴' }
     });
     await resourceRights.createManualRebateSettlement(ctx);
     assert.equal(created.source_type, 'MANUAL_REBATE');
@@ -74,7 +75,7 @@ test('手工返利新增为不关联SN的待下账记录且不直接写入返利
 });
 
 test('手工返利备注必填', async () => {
-  const ctx = context({ body: { supplierId: 'SUP_1', amount: 30000, remark: '   ' } });
+  const ctx = context({ body: { distributorId:'D', supplierId: 'SUP_1', amount: 30000, remark: '   ' } });
   await assert.rejects(
     resourceRights.createManualRebateSettlement(ctx),
     error => error.status === 400 && error.message.includes('必须填写备注')
@@ -187,7 +188,8 @@ test('返利下账单部分核销上账单且不重复增加返利余额', async
   }
 });
 
-test('手工返利下账允许负数作为供应商扣减修正单', async () => {
+test('手工返利下账允许负数作为供应商扣减修正单', async t => {
+  t.mock.method(models.Distributor,'findOne',async ({where})=>{assert.equal(where.distributor_id,'D');return {distributor_id:'D'};});
   const originals = {
     supplierFindOne: models.Supplier.findOne,
     categoryFindOne: models.ResourceCategory.findOne,
@@ -199,7 +201,7 @@ test('手工返利下账允许负数作为供应商扣减修正单', async () =>
   models.ResourceSettlement.create = async values => { created = values; return values; };
   try {
     const ctx = context({
-      body: { supplierId: 'SUP_1', amount: -800, remark: '供应商追扣活动返利' }
+      body: { distributorId:'D', supplierId: 'SUP_1', amount: -800, remark: '供应商追扣活动返利' }
     });
     await resourceRights.createManualRebateSettlement(ctx);
     assert.equal(created.amount, -800);

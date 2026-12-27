@@ -131,6 +131,8 @@ function batchFoundationReceipt(item, application) {
   const invoiceType = normalizeInvoiceType(item.invoice_type);
   return {
     productId: item.product_id, invoiceType, unitCost: item.unit_price,
+    zeroCostConfirmed: Boolean(item.receipt_basis?.zeroCostProof && Number(item.unit_price)===0),
+    quoteTaxMode: item.receipt_basis?.quoteTaxMode,
     source: 'batch_inventory_inbound', applicationNo: application.application_no,
     applicationItemId: item.item_id, rowNo: item.row_no,
     reason: invoiceType ? '已审批的批量入库明细采购票种' : '历史批量入库单缺少采购票种'
@@ -356,9 +358,11 @@ async function validateRows(ctx, rows, options, transaction) {
     const resourceTypes = batchResourceTypes.length > 0
       ? batchResourceTypes
       : normalizeResourceTypes(getCell(row, ['资源权益', '资源类型', 'resourceTypes', 'resource_types']));
-    const unitPrice = numberValue(getCell(row, ['提货价', '采购价', '入库单价', '单价', 'unitPrice', 'unit_price']), 0);
+    const priceInput = getCell(row, ['最终应付单价','采购价', '入库单价', '单价', 'unitPrice', 'unit_price']);
+    const unitPrice = numberValue(priceInput, null);
+    let receiptBasis = null;
     const originalPickupPrice = numberValue(getCell(row, ['原始提货价', '提货价', '采购价', 'originalPickupPrice', 'original_pickup_price']), unitPrice);
-    const invoiceType = operationType === 'INBOUND' ? batchInvoice(row, invoiceOverrides, rowNo) : null;
+    const invoiceType = ['INBOUND','ADJUST'].includes(operationType) ? batchInvoice(row, invoiceOverrides, rowNo) : null;
     if (operationType === 'INBOUND' && !invoiceType && !previewOnly) rowErrors.push('请选择采购票种（收据或专票13%）');
     const quantityRaw = getCell(row, ['数量', '调整数量', 'quantity', 'qty']);
     const quantity = product && Number(product.need_sn || 0) === 1 ? 1 : intValue(quantityRaw, operationType === 'ADJUST' ? 0 : 1);
@@ -376,6 +380,13 @@ async function validateRows(ctx, rows, options, transaction) {
       }
     }
     if (!VALID_INVENTORY_TYPES.has(inventoryType)) rowErrors.push('库存类型无效');
+    if (operationType === 'INBOUND' || (operationType==='ADJUST' && quantity>0)) {
+      try {
+        receiptBasis = {...require('./receiptBasis').batchBasis(row, priceInput), invoiceType};
+        if (operationType==='ADJUST' && !invoiceType) rowErrors.push('调增库存需填写采购票种或走原单退回流程');
+        if ((!Number.isSafeInteger(Number(quantityRaw)) || Number(quantityRaw)<=0) && !Number(product?.need_sn)) rowErrors.push('数量必须为正整数');
+      } catch (err) { if (err.status!==400) throw err; rowErrors.push(err.message); }
+    }
     if ((operationType === 'INBOUND' || operationType === 'OUTBOUND') && quantity <= 0) rowErrors.push('数量必须大于0');
     if (operationType === 'ADJUST' && quantity === 0) rowErrors.push('调整数量不能为0');
     if (operationType === 'INBOUND' && resourceTypes.length === 0) {
@@ -455,7 +466,7 @@ async function validateRows(ctx, rows, options, transaction) {
       snCode,
       inventoryType,
       quantity,
-      unitPrice,
+      unitPrice, receiptBasis,
       originalPickupPrice,
       invoiceType,
       resourceTypes,
@@ -523,7 +534,7 @@ async function createBatchApplication(ctx) {
         const rowNo = batchRowNumber(raw, index);
         const valid = validByNo.get(rowNo);
         return {
-          rowNo, invoiceType: batchInvoice(raw, invoiceOverrides, rowNo),
+          rowNo, invoiceType: batchInvoice(raw, invoiceOverrides, rowNo), unitPrice: valid?.unitPrice, receiptBasis: valid?.receiptBasis,
           productName: valid?.product.name || normalizeText(getCell(raw, ['商品名称', '商品编码', 'PN'])),
           storeName: valid?.store.name || normalizeText(getCell(raw, ['门店', '门店名称', '门店ID'])),
           snCode: valid?.snCode || normalizeText(getCell(raw, ['SN', '机器号', '序列号'])),
@@ -534,10 +545,10 @@ async function createBatchApplication(ctx) {
       ctx.body = { rows: previewRows, invoiceTypes: batchInvoiceTypes, errors };
       return;
     }
-    if (validRows.length === 0) {
+    if ((['INBOUND','ADJUST'].includes(operationType) && errors.length) || validRows.length === 0) {
       await transaction.rollback();
       ctx.status = 400;
-      ctx.body = { code: 400, message: '没有可导入的有效数据', data: { errors, totalRows: rows.length } };
+      ctx.body = { code: 400, message: '请更正异常行后重新提交，整批未导入', data: { errors, totalRows: rows.length } };
       return;
     }
     const applicationId = generateUUID();
@@ -587,7 +598,7 @@ async function createBatchApplication(ctx) {
         quantity: row.quantity,
         before_qty: beforeQty,
         after_qty: afterQty,
-        unit_price: row.unitPrice,
+        unit_price: row.unitPrice ?? (row.receiptBasis ? null : 0), receipt_basis: row.receiptBasis,
         invoice_type: row.invoiceType || null,
         original_pickup_price: row.originalPickupPrice,
         resource_types: JSON.stringify(row.resourceTypes),
@@ -828,6 +839,7 @@ async function executeApplicationItem(item, application, transaction) {
   if(item.operation_type==='COST_MODE')return require('./snCostModeMaintenance').execute(item,application,transaction);
   let pricingSnapshot;
   if (item.operation_type === 'INBOUND' || (item.operation_type === 'ADJUST' && Number(item.quantity) > 0)) {
+    require('./receiptBasis').checkBatch(item);
     const pnCode = await requireInboundPn(item.product_id, item.pn_code || '', transaction);
     await item.update({ pn_code: pnCode }, { transaction });
     const product = await Product.findByPk(item.product_id, { transaction });
@@ -917,7 +929,7 @@ async function executeApplicationItem(item, application, transaction) {
       delta,
       transaction,
       item.location_id || '',
-      { rowNo: item.row_no, ...(item.operation_type === 'INBOUND'
+      { rowNo: item.row_no, ...(delta > 0
         ? { foundationReceipt: batchFoundationReceipt(item, application) } : {}) }
     );
     if (item.operation_type === 'INBOUND') {

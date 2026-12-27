@@ -66,11 +66,11 @@
           <el-option v-for="account in accounts" :key="account.account_id" :value="account.account_id" :label="account.account_name" />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="selected.redInvoiceRequired" label="红字发票号码" required><el-input v-model.trim="redInvoiceNo" maxlength="128" /></el-form-item>
+      <el-form-item v-if="selected.invoiceFollowup" label="票据跟进">{{ selected.invoiceFollowup }} · 在销售单或公司利润分析中独立核实</el-form-item>
     </el-form>
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="!accountId || (selected?.redInvoiceRequired && !redInvoiceNo)" @click="complete">确认已退款</el-button>
+      <el-button type="primary" :loading="saving" :disabled="!accountId" @click="complete">确认已退款</el-button>
     </template>
   </el-dialog>
 </template>
@@ -81,7 +81,7 @@ import api from '../api'
 
 const rows = ref([]), accounts = ref([]), selected = ref(null)
 const loading = ref(false), saving = ref(false), visible = ref(false)
-const accountId = ref(''), redInvoiceNo = ref('')
+const accountId = ref('')
 const detailVisible = ref(false), detailLoading = ref(false), detailError = ref('')
 const detailType = ref(''), detailKind = ref(''), documentDetail = ref(null)
 let detailRequest = 0
@@ -136,7 +136,6 @@ async function load() {
 async function open(row) {
   selected.value = row
   accountId.value = ''
-  redInvoiceNo.value = ''
   accounts.value = []
   visible.value = true
   try {
@@ -150,7 +149,7 @@ async function complete() {
   if (saving.value || !accountId.value) return
   saving.value = true
   try {
-    const result = await api.completeCustomerRefund(selected.value.type, selected.value.id, { accountId: accountId.value, redInvoiceNo: redInvoiceNo.value })
+    const result = await api.completeCustomerRefund(selected.value.type, selected.value.id, { accountId: accountId.value })
     if (result.code !== 0) throw new Error(result.message)
     ElMessage.success(result.message)
     visible.value = false

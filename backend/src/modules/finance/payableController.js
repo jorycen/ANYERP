@@ -1,4 +1,5 @@
 const expenseInvoice = require('./expenseInvoiceType');
+const basis = require('./settlementBasis');
 /**
  * 应付管理控制器
  */
@@ -188,7 +189,7 @@ function parsePayableInvoice(invoiceType) {
       taxRate: null
     };
   }
-  if (value.includes('含税') || value.includes('增专票') || value.includes('专票') || value === 'special' || value.includes('tax_included')) {
+  if (value.includes('含税') || value.includes('增值税专用发票') || value.includes('增专票') || value.includes('专票') || value === 'special' || value.includes('tax_included')) {
     return { raw, documentType: '增值税专用发票', taxStatus: 'TAX_INCLUDED', taxRate };
   }
   return { raw, documentType: raw, taxStatus: 'UNKNOWN', taxRate: null };
@@ -240,6 +241,8 @@ function exportStatusLabel(labels, value) {
 }
 
 function combineTaxStatuses(statuses) {
+  if (!statuses?.length || statuses.some(value => !['TAX_INCLUDED','UNTAXED','MIXED', ...Object.keys(expenseInvoice.labels)].includes(String(value || '').toUpperCase()))) return 'UNKNOWN';
+  if (statuses.includes('MIXED')) return 'MIXED';
   const values = [...new Set((statuses || []).map(value => String(value || '').toUpperCase()).filter(value => (['TAX_INCLUDED', 'UNTAXED'].includes(value) || Object.hasOwn(expenseInvoice.labels, value))))];
   const groups = values.map(value => ({ SPECIAL_INVOICE: 'TAX_INCLUDED', ORDINARY_INVOICE: 'UNTAXED' }[value] || value));
   if (new Set(groups).size > 1) return 'MIXED';
@@ -360,7 +363,8 @@ async function enrichSettlementMetadata(rows, transaction = null) {
   list.forEach(row => {
     const rowTaxStatus = String(row.tax_status || '').toUpperCase();
     if (!['TAX_INCLUDED', 'UNTAXED', 'MIXED'].includes(rowTaxStatus) && !Object.hasOwn(expenseInvoice.labels, rowTaxStatus)) {
-      const taxStatuses = (row.items || []).map(item => payableMap.get(String(item.payable_id))).filter(Boolean).map(payable => {
+      const taxStatuses = (row.items || []).map(item => payableMap.get(String(item.payable_id))).map(payable => {
+        if (!payable) return 'UNKNOWN';
         if (['expense', 'reimbursement'].includes(payable.source_type)) return getPayableTaxStatus(expenseMap.get(String(payable.source_id))?.invoice_type);
         return getPayableTaxStatus(requestMap.get(String(payable.request_id))?.invoice_type);
       });
@@ -886,11 +890,10 @@ async function createSettlement(ctx) {
     const requestsForTax = requestIdsForTax.length
       ? await PurchaseRequest.findAll({
           where: { request_id: { [Op.in]: requestIdsForTax } },
-          attributes: ['request_id', 'invoice_type'],
-          transaction
+          attributes: ['request_id', 'invoice_type', 'supplier_id', 'distributor_id', 'status', 'purchase_basis_version', 'quote_tax_mode', 'agreed_tax_rate'],
+          lock: transaction.LOCK.UPDATE, transaction
         })
       : [];
-    const requestTaxMap = new Map(requestsForTax.map(item => [String(item.request_id), getPayableTaxStatus(item.invoice_type)]));
     const summary = await getAllocationSummary(selectedIds, transaction);
     const requestItemIds = [...new Set(allocations.map(item => item.requestItemId || item.request_item_id).filter(Boolean).map(String))];
     const requestItems = requestItemIds.length
@@ -1033,8 +1036,7 @@ async function createSettlement(ctx) {
         });
       }
     }
-    const taxStatus = combineTaxStatuses(finalRows.map(row => requestTaxMap.get(String(row.payable.request_id)) || 'UNKNOWN'));
-    if (taxStatus === 'MIXED') ctx.throw(400, '含税与未税应付款不能在同一张结算单中同时发起');
+    const terms = basis.snapshot(finalRows.map(row=>row.payable), requestsForTax, parsePayableInvoice);
     const regionIds = [...new Set(finalRows.map(row => row.payable.region_id).filter(Boolean).map(String))];
     settlement = await Settlement.create({
       settlement_id: generateUUID(),
@@ -1052,7 +1054,7 @@ async function createSettlement(ctx) {
       settlement_type: 'supplier',
       region_id: regionIds.length === 1 ? regionIds[0] : null,
       distributor_id: payableDistributorIds[0],
-      tax_status: taxStatus,
+      ...terms,
       total_amount: totalAmount,
       status: 'draft',
       payment_status: totalAmount < 0 ? 'pending_refund' : totalAmount === 0 ? 'settled' : 'unpaid',
@@ -1255,6 +1257,7 @@ async function createExpenseSettlement(ctx) {
       ? await Expense.findByPk(payable.source_id, { attributes: ['invoice_type', 'invoice_tax_rate', 'payment_method', 'recipient_snapshot_json'], transaction })
       : null;
     if (expense?.payment_method === 'PROFIT_DEDUCTION') ctx.throw(400,'抵扣毛利费用不产生应付结算');
+    expenseInvoice.requireType(expense?.invoice_type);
     settlement = await Settlement.create({
       settlement_id: generateUUID(),
       supplier_account_snapshot: require('./personalAdvance').paymentSnapshot(parseJsonText(expense?.recipient_snapshot_json, {})),
@@ -1798,6 +1801,7 @@ async function applyPayableSettlementApproval(instance, transaction, actor, acti
   if (action === 'approved') {
     if (settlement.status === 'confirmed') return settlement;
     if (settlement.status !== 'pending_approval') throw new Error('当前结算单状态不可完成审批');
+    await basis.validate(settlement, transaction);
     await settlement.update({
       status: 'confirmed',
       confirmed_time: new Date(),
@@ -1846,6 +1850,7 @@ async function applyPayableSettlementApproval(instance, transaction, actor, acti
 
   if (action === 'resubmitted') {
     if (settlement.status !== 'draft') throw new Error('当前结算单状态不可重新提交');
+    await basis.validate(settlement, transaction);
     await settlement.update({
       status: 'pending_approval',
       submit_time: new Date(),
@@ -2229,6 +2234,7 @@ async function confirmSupplierRefund(ctx) {
       result = { settlementId, transactionId: prior.transaction_id, amount, repeated: true };
       return;
     }
+    await basis.validate(settlement, transaction);
     if (settlement.status !== 'confirmed' || Number(settlement.total_amount || 0) >= 0
       || settlement.payment_status !== 'pending_refund') ctx.throw(400, '当前结算单不在待供应商退款状态');
     const remaining = -getRemainingAmount(settlement);
@@ -2538,6 +2544,11 @@ async function validatePaymentImportRows(rows, accountId, user = null) {
       continue;
     }
 
+    try { await basis.validate(settlement, null, {items:settlement.items}); }
+    catch (err) {
+      if (err.status !== 409) throw err;
+      errors.push({row:rowNo,settlementNo,message:err.message}); continue;
+    }
     if (expenseInvoice.paymentNeedsInvoice(settlement)) {
       errors.push({ row: rowNo, settlementNo, message: '请先在付款管理确认发票类型' });
       continue;
@@ -2557,6 +2568,7 @@ async function validatePaymentImportRows(rows, accountId, user = null) {
       taxStatus: settlement.tax_status || 'UNKNOWN',
       supplierName: settlement.supplier_name || '',
       supplierAccountId: settlement.supplier_account_id || '',
+      quoteMode: settlement.purchase_basis?.mode,
       supplierAccount: parseJsonText(settlement.supplier_account_snapshot),
       counterpartyPaymentInfo: buildCounterpartyPaymentInfo(settlement),
       totalAmount: Number(settlement.total_amount || 0),
@@ -2574,6 +2586,8 @@ async function validatePaymentImportRows(rows, accountId, user = null) {
     errors.push({ row: 0, message: '艾诺云与艾诺志兴不能在同一付款申请中同时发起' });
   }
   const taxStatus = combineTaxStatuses(validRows.map(row => row.taxStatus));
+  if (taxStatus === 'UNKNOWN' && validRows.length) errors.push({row:0,message:'付款来源票税未知，请核实'});
+  if (new Set(validRows.map(x => x.quoteMode).filter(Boolean)).size > 1) errors.push({row:0,message:'不同报价口径不能混合付款'});
   if (taxStatus === 'MIXED') {
     errors.push({ row: 0, message: '含税与未税不能在同一付款申请中同时发起' });
   }
@@ -2657,6 +2671,7 @@ async function commitPaymentImport(ctx) {
         ctx.throw(400, `结算单 ${row.settlementNo} 当前状态不可付款`);
       }
 
+      await basis.validate(settlement, transaction);
       if (expenseInvoice.paymentNeedsInvoice(settlement)) ctx.throw(400, '请先确认结算单发票类型');
       const activePaidAmount = await SettlementPaymentRecord.sum('amount', {
         where: { settlement_id: row.settlementId, status: 'active' },
@@ -2847,6 +2862,7 @@ async function createDirectPayment(ctx) {
       ctx.throw(400, '当前结算单不可付款');
     }
 
+    await basis.validate(settlement, transaction);
     if (expenseInvoice.paymentNeedsInvoice(settlement)) ctx.throw(400, '请先确认结算单发票类型');
     const activePaidAmount = await SettlementPaymentRecord.sum('amount', {
       where: { settlement_id: settlementId, status: 'active' },

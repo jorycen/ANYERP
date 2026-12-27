@@ -14,7 +14,8 @@ const amountFields = ['grossRevenue','netRevenue','outputVat','grossCost','bookC
 function sourceHash(event) {
   return hash({ key: event.eventKey, date: event.businessDate, store: event.storeId, revenue: event.grossRevenue, cost: event.grossCost,
     category: event.category, invoiceEvidence: event.invoiceEvidence, scopeStoreIds: event.scopeStoreIds?.map(String).sort(), missingCost: event.grossProfit === null, policyAmount: event.policyAmount, originalTaxBasis: event.originalTaxBasis,
-    items: event.detailItems?.map(item => ({ id: item.itemId, quantity: item.quantity, unitCost: item.unitCost, costSource: item.costSource, revenue: item.grossRevenue, stockEvidenceHash:item.stockEvidenceHash, recoveryHash:item.recoveryHash })) });
+    invoiceEvidenceHash:event.invoiceEvidenceHash,
+    items: event.detailItems?.map(item => ({ id: item.itemId, quantity: item.quantity, unitCost: item.unitCost, costSource: item.costSource, revenue: item.grossRevenue, stockEvidenceHash:item.stockEvidenceHash, recoveryHash:item.recoveryHash, purchaseEvidence:item.purchaseEvidence })) });
 }
 function finish(event) {
   event.businessDate = date(event.businessDate);
@@ -32,7 +33,7 @@ async function select(sql, replacements = {}, transaction) {
 function applyReview(event, review) {
   if (!review) return event;
   const saved = parse(review.REVIEW_JSON);
-  if (review.SOURCE_HASH !== event.sourceHash || review.INVALID_INVOICE) return { ...event, status: 'source_changed', taxStatus: 'source_changed', review: saved,
+  if (review.SOURCE_HASH !== event.sourceHash || review.INVALID_INVOICE || event.invoicePending) return { ...event, status: 'source_changed', taxStatus: 'source_changed', review: saved,
     reviewRevision: Number(review.REVISION), reviewedBusinessDate: date(review.BUSINESS_DATE), pendingCostReason: '成本、收入或原始依据发生变化，请重新核实；原确认值保留在操作历史' };
   return { ...event, ...saved.amounts, status: event.entryType === 'policy_pending' ? 'policy_pending' : 'confirmed', taxStatus: 'confirmed',
     confirmedOutputVat: saved.amounts.outputVat || 0, confirmedInputVat: saved.amounts.deductibleInputVat || 0,
@@ -67,6 +68,7 @@ function returnEvent(rows, original, calculateOrder) {
     const outputVat = money(delta(confirmedLine?.outputVat ?? outputs[itemIndex] ?? 0, cumulativeRevenue, Math.abs(grossRevenue), Math.abs(item?.grossRevenue || 0)));
     const inputVat = money(delta(confirmedLine?.inputVat ?? inputs[itemIndex] ?? 0, cumulativeQuantity, Math.abs(quantity), Math.abs(item?.quantity || 0)));
     return { itemId: row.itemId, productName: row.productName, quantity, unitCost, costSource: item?.costSource || 'missing_inventory_cost', grossRevenue,
+      noPurchaseInput:item?.noPurchaseInput,purchaseEvidence:item?.purchaseEvidence,
       outputVat, netRevenue: money(grossRevenue - outputVat), grossCost, estimatedInputVat: inputVat, bookCost: money(grossCost - inputVat) };
   });
   const result = { entryType: 'return', eventKey: `return:${first.returnId}`, entryNo: first.returnNo,
@@ -106,8 +108,9 @@ function summarize(items, operatingExpense = 0) {
 // A matched reversal clears the duplicate task. It never authenticates an invoice.
 function reconcileReturn(sale, refund, rows) {
   const first=rows[0];
-  refund.refundPending=first.settlementStatus==='pending_refund';
-  refund.redInvoicePending=first.redStatus==='pending';
+  refund.refundPending=['pending_refund','customer_refund_pending'].includes(first.settlementStatus);
+  refund.redInvoicePending=require('../sales/invoiceEvidence').requiresAction(first.redStatus) || !!refund.invoicePending;
+  if (refund.redInvoicePending || sale?.invoicePending || refund.chainBroken) return;
   if (!sale || sale.closed || sale.review || refund.review || sale.status==='source_changed' ||
       refund.status==='source_changed' || sale.grossProfit==null || refund.grossProfit==null ||
       sale.storeId!==refund.storeId || sale.businessDate.slice(0,7)!==refund.businessDate.slice(0,7) ||
@@ -129,7 +132,8 @@ async function loadFacts(filters, calculateOrder, transaction) {
   const ids = filters.storeIds.length ? filters.storeIds : ['__NO_STORE__'];
   const p = { storeIds: ids, start: filters.startDate, end: filters.endDate };
   const returns = await select(`SELECT * FROM (SELECT sr.RETURN_ID returnId, sr.RETURN_NO returnNo, sr.ORDER_ID orderId, sr.ORDER_NO orderNo,
-      sr.STORE_ID storeId, s.NAME storeName, sr.SETTLEMENT_STATUS settlementStatus,
+      sr.STORE_ID storeId, s.NAME storeName,s.DISTRIBUTOR_ID distributorId, sr.SETTLEMENT_STATUS settlementStatus,
+      sr.RED_INVOICE_ID redId,ri.RED_INVOICE_ID childId,ri.INVOICE_NO childNo,ri.STATUS childStatus,ri.AMOUNT childAmount,
       sr.RED_INVOICE_STATUS redStatus,rr.STATUS requestState,so.ORDER_STATUS saleState,so.INVOICE_STATUS invoiceStatus,
       /* Use the same frozen completion posting event as employee reports.
          Request/settlement creation does not establish a completed return. */
@@ -138,13 +142,15 @@ async function loadFacts(filters, calculateOrder, transaction) {
       SUM(ABS(sri.QUANTITY)) OVER (PARTITION BY sri.ORDER_ITEM_ID ORDER BY posting.POSTING_TIME,sr.RETURN_ID ROWS UNBOUNDED PRECEDING) cumulativeQuantity,
       SUM(ABS(sri.USER_RECEIVABLE_AMOUNT)) OVER (PARTITION BY sri.ORDER_ITEM_ID ORDER BY posting.POSTING_TIME,sr.RETURN_ID ROWS UNBOUNDED PRECEDING) cumulativeRevenue
     FROM T_SALES_RETURN_SETTLEMENT sr JOIN T_SALES_RETURN_SETTLEMENT_ITEM sri ON sri.SETTLEMENT_ID = sr.SETTLEMENT_ID
-    JOIN T_ORDER so ON so.ORDER_ID=sr.ORDER_ID JOIN T_STORE s ON s.STORE_ID = sr.STORE_ID JOIN T_SALES_RETURN_REQUEST rr ON rr.RETURN_ID = sr.RETURN_ID
+    LEFT JOIN T_ORDER so ON so.ORDER_ID=sr.ORDER_ID JOIN T_STORE s ON s.STORE_ID = sr.STORE_ID JOIN T_SALES_RETURN_REQUEST rr ON rr.RETURN_ID = sr.RETURN_ID
+    LEFT JOIN T_SALES_RETURN_RED_INVOICE ri ON ri.RETURN_ID=sr.RETURN_ID AND ri.ORDER_ID=sr.ORDER_ID AND ri.SETTLEMENT_ID=sr.SETTLEMENT_ID
     JOIN (SELECT RETURN_ID, MIN(CREATE_TIME) POSTING_TIME FROM T_SALES_RETURN_GROSS_PROFIT GROUP BY RETURN_ID) posting ON posting.RETURN_ID = sr.RETURN_ID
     WHERE sr.STORE_ID IN (:storeIds) AND sr.SETTLEMENT_STATUS <> 'cancelled' AND rr.STATUS IN ('approved','completed')) return_facts
     WHERE returnDate BETWEEN :start AND LAST_DAY(:end)`, {...p,start:filters.startDate.slice(0,7)+'-01'}, transaction);
   const returnOrders = [...new Set(returns.map(row => row.orderId))];
   const rows = await select(`SELECT o.ORDER_ID orderId, o.ORDER_NO orderNo, DATE(${commissionDates.saleSql()}) businessDate,
       o.CREATE_TIME create_time, o.ARCHIVE_TIME archiveTime, o.CUSTOMER_SOURCE customer_source, o.INVOICE_STATUS invoiceStatus,
+      o.INVOICE_AMOUNT requestedAmount,s.DISTRIBUTOR_ID distributorId,
       o.STORE_ID storeId, s.NAME storeName, o.CUSTOMER_NAME customerName, o.TOTAL_AMOUNT totalAmount, o.DISCOUNT_AMOUNT discountAmount,
       oi.ITEM_ID itemId, oi.SN_ID stockSnId, oi.PRODUCT_ID stockProductId, oi.PRODUCT_NAME productName, oi.QUANTITY quantity, oi.SUBTOTAL subtotal, oi.ORIGINAL_INVENTORY_COST originalInventoryCost,
       psi.PURCHASE_UNIT_COST AS purchaseUnitCost, psi.COST_STATUS AS purchaseCostStatus, psi.COST_SOURCE AS purchaseCostSource, gp.PRODUCT_PRICING_DETAILS AS frozenPricingDetails,
@@ -186,20 +192,36 @@ async function loadFacts(filters, calculateOrder, transaction) {
   const returnedExternal = returnOrders.length ? await select(`SELECT ENTRY_ID,GROSS_PROFIT_AMOUNT FROM (${externalIncomeSql()}) ext WHERE ENTRY_TYPE = 'external_return' AND SOURCE_ORDER_ID IN (:ids)`, { ids: returnOrders }, transaction) : [];
 
   const orderMap = group(rows, 'orderId');
+  const invoiceFacts=filters.salesStageOnly ? new Map() :
+    await require('../sales/invoiceFacts').loadFacts([...orderMap.keys(),...returnOrders],transaction);
+  const invoiceReview=require('./salesInvoiceReview');
   for (const [orderId, orderRows] of orderMap) {
     const raw = finish({ ...calculateOrder(orderRows.sort((a,b) => String(a.itemId).localeCompare(String(b.itemId)))), instantRetail: isInstantRetail(orderRows[0]), entryType: 'sale', eventKey: `sale:${orderId}`, entryNo: orderRows[0].orderNo, managementSalesGross: orderRows[0].managementSalesGross == null ? null : money(orderRows[0].managementSalesGross), managementProductGross: money((orderRows[0].managementProductStatus === 'posted' ? Number(orderRows[0].managementProductBase) : 0) + Number(orderRows[0].managementExternal || 0)), managementPending: orderRows[0].managementProductStatus !== 'posted' });
+    if (!filters.salesStageOnly && Object.hasOwn(orderRows[0],'invoiceStatus'))
+      finish(invoiceReview.project(raw,invoiceFacts.get(orderId)||[],orderRows[0]));
     const event = applyReview(raw, reviewMap.get(raw.eventKey));
     originals.set(orderId, frozenSales.get(raw.eventKey) || event);
     if (event.businessDate >= filters.startDate && event.businessDate <= filters.endDate) items.push(event);
   }
   for (const returnRows of group(returns, 'returnId').values()) {
     const original = originals.get(String(returnRows[0].orderId)) || frozenSales.get(`sale:${returnRows[0].orderId}`);
-    if (!original && !filters.salesStageOnly) throw Object.assign(new Error('退货无法追溯原销售，请核对原单状态及门店'), { status: 409 });
+    if (!original && !filters.salesStageOnly && !filters.showBrokenReturns) throw Object.assign(new Error('退货无法追溯原销售，请核对原单状态及门店'), { status: 409 });
     // Internal commission chronology only needs the frozen sales ledger below.
     // An unrelated return's missing financial cost must not hide known sales facts.
     const raw = original ? returnEvent(returnRows.sort((a,b) => String(a.itemId).localeCompare(String(b.itemId))), original, calculateOrder)
       : finish({entryType:'return',eventKey:`return:${returnRows[0].returnId}`,entryNo:returnRows[0].returnNo,orderId:returnRows[0].orderId,orderNo:returnRows[0].orderNo,storeId:returnRows[0].storeId,storeName:returnRows[0].storeName,businessDate:returnRows[0].returnDate,detailItems:[],grossProfit:null,grossCost:null,bookCost:null,deductibleInputVat:null,costState:'pending',status:'cost_pending',pendingCostReason:'原销售财务成本未能追溯，销售端仅使用已冻结退货流水'});
     const returnId = returnRows[0].returnId, product = returnProducts.find(row => row.SOURCE_RETURN_ID === returnId);
+    raw.returnId=returnId;
+    if(!filters.salesStageOnly) {
+      raw.chainBroken=!original?.businessDate || original.storeId!==raw.storeId || original.businessDate>raw.businessDate ||
+        returnRows.some(r=>!original.detailItems.some(l=>String(l.itemId)===String(r.itemId) &&
+          Number(r.cumulativeQuantity)<=Number(l.quantity) && Number(r.returnedQuantity)<0));
+      if(raw.chainBroken) {
+        raw.status='cost_pending';raw.costState='pending';raw.grossProfit=null;raw.grossMargin=null;
+        raw.pendingCostReason='退货与原销售行、入账日或数量断链，需财务查原单及迁移对应关系';
+      }
+      finish(invoiceReview.project(raw,invoiceFacts.get(String(raw.orderId))||[],returnRows[0],returnId));
+    }
     raw.instantRetail = isInstantRetail(orderMap.get(String(raw.orderId))?.[0] || {});
     raw.managementSalesGross = returnManagement.some(row => row.RETURN_ID === returnId) ? money(returnManagement.find(row => row.RETURN_ID === returnId).amount) : null;
     if(!original&&filters.salesStageOnly){

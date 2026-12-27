@@ -64,7 +64,8 @@ async function list(ctx) {
       ...refundDates(byId.get(row.return_id), approved.get(`sales_return:${row.return_id}`)),
       store: names.get(row.store_id)?.name, distributorId: names.get(row.store_id)?.distributor_id, amount: row.customer_refund_amount,
       customer: byId.get(row.return_id)?.customer_name, method: byId.get(row.return_id)?.refund_method, destination: byId.get(row.return_id)?.refund_bank_info,
-      redInvoiceRequired: row.red_invoice_status === 'pending' })),
+      redInvoiceRequired: false, redInvoiceStatus: row.red_invoice_status,
+      invoiceFollowup: require('./invoiceEvidence').label(row.red_invoice_status) })),
     ...deposits.map(row => ({ type: 'deposit', id: row.refund_id, number: row.refund_no, original: row.DepositOrder.deposit_no,
       salesperson: salesperson('deposit', row.DepositOrder),
       ...refundDates(row, approved.get(`deposit_refund:${row.refund_id}`)),
@@ -142,7 +143,8 @@ async function complete(ctx) {
   const { type, id } = ctx.params;
   const config = type === 'sales' ? sale : type === 'deposit' ? deposit : null;
   if (!config) ctx.throw(404, '退款类型不存在');
-  const { accountId, redInvoiceNo } = ctx.request.body || {};
+  const { accountId, redInvoiceNo, red_invoice_no } = ctx.request.body || {};
+  if (redInvoiceNo || red_invoice_no) ctx.throw(409,'退款与红票已分开，请刷新并在销售票据核实中单独登记');
   if (!accountId) ctx.throw(400, '请选择实际退款账户');
   await M.sequelize.transaction(async transaction => {
     const lock = transaction.LOCK.UPDATE;
@@ -162,15 +164,9 @@ async function complete(ctx) {
     if (type === 'sales') {
       const request = await M.SalesReturnRequest.findByPk(id, { transaction });
       if (!request || request.refund_choice === 'no') ctx.throw(409, '该销售退单无需退款');
-      if (refund.red_invoice_status === 'pending') {
-        const invoiceNo = String(redInvoiceNo || '').trim();
-        if (!invoiceNo || invoiceNo.length > 128) ctx.throw(400, '请登记红字发票号码');
-        await M.SalesReturnRedInvoice.update({ status: 'completed', invoice_no: invoiceNo, confirm_user: actor, confirm_time: now },
-          { where: { return_id: id, status: 'pending' }, transaction });
-      }
       await recordCustomerRefund({ order: source, returnRequest: request, amount: Number(refund.customer_refund_amount), account, transaction });
       await refund.update({ settlement_status: 'refunded', finance_confirm_user: actor, finance_confirm_time: now,
-        refund_method: request.refund_method || null, red_invoice_status: refund.red_invoice_status === 'pending' ? 'completed' : refund.red_invoice_status,
+        refund_method: request.refund_method || null,
         update_time: now }, { transaction });
     } else {
       if (refund.refund_choice === 'no') ctx.throw(409, '该定金退单无需退款');

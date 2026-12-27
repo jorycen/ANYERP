@@ -37,4 +37,9 @@ async function confirmedZeroSnIds(sns, transaction) {
   { replacements: { ids: zero.map(sn => sn.sn_id) }, type: QueryTypes.SELECT, transaction });
   return new Set(rows.map(row => String(row.snId)));
 }
-module.exports = { costAmount, knownCost, costState, confirmedZeroSnIds };
+// An explicitly unresolved sale must never pick up today's product or SN price.
+function unresolvedSaleCost(line) {
+  return line?.purchasePriceKnown === false || line?.purchaseTaxBasis?.missingCost === true ||
+    (line?.purchasePriceKnown === true && costAmount(line.purchasePrice) === null);
+}
+module.exports = { unresolvedSaleCost, costAmount, knownCost, costState, confirmedZeroSnIds };

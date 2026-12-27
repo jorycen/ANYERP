@@ -57,7 +57,7 @@ test('应付管理导出将来源类型和状态转换为中文', () => {
 
 test('同一付款申请不能混合含税与未税，经销商可保持单一口径', () => {
   assert.equal(payableController.combineTaxStatuses(['TAX_INCLUDED', 'TAX_INCLUDED']), 'TAX_INCLUDED');
-  assert.equal(payableController.combineTaxStatuses(['UNTAXED', 'UNKNOWN']), 'UNTAXED');
+  assert.equal(payableController.combineTaxStatuses(['UNTAXED', 'UNKNOWN']), 'UNKNOWN');
   assert.equal(payableController.combineTaxStatuses(['TAX_INCLUDED', 'UNTAXED']), 'MIXED');
 });
 

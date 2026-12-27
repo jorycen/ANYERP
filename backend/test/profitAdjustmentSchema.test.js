@@ -9,10 +9,20 @@ function harness({ exists = false, ddlFails = false } = {}) {
   const source = fs.readFileSync(path.join(__dirname, '../src/utils/dbMigration.js'), 'utf8');
   const stop = new Error('remaining startup checks');
   const context = {
+    fs, path, __dirname:path.dirname(require.resolve('../src/utils/dbMigration')),
+    checkAndCreateTable:async()=>{}, ensureProductPurchaseAllowedSchema:async()=>{},
+    require:id=>{
+      if(id==='../modules/report/commissionConfig')return {Config:{sync:async()=>{}}};
+      if(id==='../modules/customerOps/schema')return {ensureRewardFulfillmentSchema:async()=>{}};
+      if(id==='./staffAccount')return {ensureStaffAccountSchema:async()=>{}};
+      throw Error(id);
+    },
+    ensureDepositProductSchema:async()=>{throw stop;},
     console: { log() {}, error() {} },
     sequelize: { QueryTypes: { SELECT: 'SELECT' }, async query(sql) {
       queries.push(sql);
-      if (sql.includes('information_schema.COLUMNS')) return [{ cnt: exists ? 1 : 0 }];
+      if(sql.includes('information_schema.TABLES'))return [[]];
+      if (sql.includes('information_schema.COLUMNS')) return [{ cnt: exists || !JSON.stringify(arguments[1]).includes('CORRECTION_DATA') ? 1 : 0 }];
       if (sql.startsWith('ALTER TABLE')) {
         if (ddlFails) throw new Error('DDL denied');
         exists = true;

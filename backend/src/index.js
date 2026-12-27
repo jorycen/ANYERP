@@ -195,6 +195,7 @@ function initializeDatabaseInBackground(retryDelayMs = Number(process.env.DB_STA
       } catch (error) {
         console.error('[Startup] education policy import recovery failed:', error.message);
       }
+      require('./modules/finance/purchaseAudit').schedule();
       console.log('[Startup] database initialization completed');
     } catch (error) {
       schemaInitializationReady = false;

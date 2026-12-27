@@ -25,4 +25,12 @@ function settlementCode(value) { return codes[normalize(value)] || 'UNKNOWN'; }
 function paymentNeedsInvoice(settlement) {
   return ['expense', 'reimbursement'].includes(settlement.settlement_type) && !Object.hasOwn(labels, settlement.tax_status);
 }
-module.exports = { labels, normalize, requireType, approvalRate, settlementCode, paymentNeedsInvoice };
+function documentFields(previous, type, newNumber) {
+  const changed = normalize(previous?.invoice_type) !== type;
+  const blank = !type || type === '无发票';
+  let number = String(newNumber ?? previous?.invoice_no ?? '').trim();
+  if (blank || (changed && number === String(previous?.invoice_no || '').trim())) number = '';
+  return { invoice_type:type, invoice_no:number, has_invoice:number ? 1 : 0,
+    invoice_tax_rate:blank || changed || number !== String(previous?.invoice_no || '').trim() ? null : previous?.invoice_tax_rate ?? null };
+}
+module.exports = { documentFields, labels, normalize, requireType, approvalRate, settlementCode, paymentNeedsInvoice };

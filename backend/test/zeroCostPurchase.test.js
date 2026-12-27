@@ -55,3 +55,17 @@ test('SN completeness accepts audited zero receipt and preserves later-cycle inv
   assert.equal(K.knownCost(0, confirmed.has('sn')), 0);
   assert.equal(K.knownCost(0, false), null);
 });
+
+test('显式零价终审沿用原采购行，入库不再要求补证且不允许超量', async t => {
+  const logs=[];
+  t.mock.method(M.BusinessActionLog,'create',async value=>logs.push(value));
+  t.mock.method(M.BusinessActionLog,'findAll',async()=>logs);
+  const line={item_id:7,product_id:'p',quantity:2,unit_price:0,zero_cost_proof:{source:'EXPLICIT_PURCHASE_ZERO'}};
+  await Z.recordApproval({request_id:'pr',purchase_basis_version:1},[line],{},tx);
+  const received={purchase_request_item_id:7,product_id:'p',quantity:2,unit_price:'0.00'};
+  assert.equal(await Z.hasReceiptEvidence({purchase_request_id:'pr'},received,tx),true);
+  for (const unit_price of [null, '', ' ', false]) {
+    assert.equal(await Z.hasReceiptEvidence({purchase_request_id:'pr'},{...received,unit_price},tx),false);
+  }
+  assert.equal(await Z.hasReceiptEvidence({purchase_request_id:'pr'},{...received,quantity:3},tx),false);
+});

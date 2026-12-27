@@ -25,6 +25,9 @@ async function captureSn(value,options={}){
   const transaction=options.transaction,cycles=await M.SnLog.findAll({where:{sn_id:sn.sn_id,action:'stock_cycle_reentry'},raw:true,transaction}),key=F.snKey(sn.sn_id,cycles),basisId=F.id(key);
   let basis=await M.InventoryFoundation.findByPk(basisId,{transaction,lock:transaction.LOCK.UPDATE});
   const newlyCreated=!basis;
+  if (options.splitSource && (!basis || basis.product_id !== sn.product_id)) {
+    throw Object.assign(new Error('拆分来源SN当前周期缺少采购成本档案，请先核实'),{status:409});
+  }
   const sourceType = String(sn.source_type || '').toUpperCase();
   let receipt = normalizeReceipt(options.foundationReceipt, sn.product_id);
   const zeroConfirmed = costAmount(sn.inbound_price) === 0 && (
@@ -60,6 +63,8 @@ async function captureSn(value,options={}){
     const patch={};
     if (zeroConfirmed && basis.purchase_cost == null) patch.purchase_cost = 0;
     if(String(previous.inbound_price)!==String(sn.inbound_price))patch.purchase_cost=Number(sn.inbound_price)>0||zeroConfirmed?F.money(sn.inbound_price):null;
+    if (options.splitSource) Object.assign(patch,require('./splitValuation').serialChange(
+      basis.toJSON(),options.splitSource,costAmount(sn.inbound_price)));
     // The intake snapshot is a business fact. Existing foundations must also
     // follow an explicit SN pricing-mode change, while preserving a deliberate
     // manual override made through SN cost-mode maintenance.
@@ -110,8 +115,12 @@ async function captureInventory(value,options={}){
     const receiptTax = movementInvoiceType(receipt, require('../sales/purchaseVat').normalizeInvoiceType);
     const { changeLayers, combineUnitCost } = require('./foundationCostLayers');
     const trackCost = increasing || trackedDecrease || !!receipt;
-    const layers = field === 'pending_qty' && options.remainingPendingLayers && quantity < priorQuantity
-      ? options.remainingPendingLayers : trackCost ? changeLayers(oldView, priorQuantity, quantity, receipt && { ...receipt, invoiceType: receiptTax }) : null;
+    const residual = receipt?.remainingConversionLayers;
+    if (residual && (quantity >= priorQuantity || residual.reduce((sum,l)=>sum+l.quantity,0) !== quantity)) {
+      throw Object.assign(new Error('拆分冲销后库存层数量不一致'),{status:409});
+    }
+    const layers = residual || (field === 'pending_qty' && options.remainingPendingLayers && quantity < priorQuantity
+      ? options.remainingPendingLayers : trackCost ? changeLayers(oldView, priorQuantity, quantity, receipt && { ...receipt, invoiceType: receiptTax }) : null);
     const invoiceType = layers?.[0]?.invoiceType && layers.every(layer => layer.invoiceType === layers[0].invoiceType && layer.deductibleUnitCost === layers[0].deductibleUnitCost)
       ? layers[0].invoiceType : null;
     const importedCost = Number(price?.cost_price) > 0 || Number(price?.cost_price_locked) === 1 ? F.money(price?.cost_price) : null;

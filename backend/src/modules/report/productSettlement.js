@@ -59,6 +59,7 @@ function buildProductSettlementItem({ item, product, productPrice, productPricin
   );
 
   const isSn = Boolean(item.sn_id || item.sn_code || Number(product?.need_sn) === 1);
+  const unresolved = require('../../utils/costKnowledge').unresolvedSaleCost(productPricingDetail);
   const lockedZeroCost = Number(productPrice?.cost_price_locked || 0) === 1
     && require('../../utils/costKnowledge').costAmount(productPrice?.cost_price) === 0;
   const confirmedNonPurchaseCost = ['GIFT', 'SALES_COMPONENT_RECOVERY'].includes(productPricingDetail?.nonPurchaseSource)
@@ -66,20 +67,20 @@ function buildProductSettlementItem({ item, product, productPrice, productPricin
     && require('../../utils/costKnowledge').costAmount(productPricingDetail.purchasePrice) !== null;
   const frozenCost = require('../../utils/costKnowledge').knownCost(productPricingDetail?.purchasePrice,
     productPricingDetail?.purchasePriceKnown === true);
-  const rawCost = frozenCost !== null ? frozenCost : confirmedNonPurchaseCost ? Number(productPricingDetail.purchasePrice) : lockedZeroCost ? 0 : isSn
+  const rawCost = unresolved ? null : frozenCost !== null ? frozenCost : confirmedNonPurchaseCost ? Number(productPricingDetail.purchasePrice) : lockedZeroCost ? 0 : isSn
     ? toNumber(item.original_inventory_cost) || toNumber(item.original_pickup_price)
       || toNumber(sn?.inbound_price) || toNumber(sn?.original_pickup_price)
-    : toNumber(item.original_inventory_cost) || toNumber(productPrice?.cost_price);
+    : toNumber(item.original_inventory_cost);
   const purchaseUnitCost = money(rawCost);
   const pricingKnown = !productPriceSource.startsWith('missing_') && require('../../utils/costKnowledge').costAmount(productPricingDetail?.unitPricing
     ?? productPricingDetail?.unit_pricing ?? productPrice?.standard_price) !== null;
-  const costStatus = !productPricingDetail?.purchaseTaxBasis?.missingCost && pricingKnown && (frozenCost !== null || confirmedNonPurchaseCost || lockedZeroCost || purchaseUnitCost > 0) ? 'ready' : 'pending';
+  const costStatus = !unresolved && pricingKnown && (frozenCost !== null || confirmedNonPurchaseCost || lockedZeroCost || purchaseUnitCost > 0) ? 'ready' : 'pending';
   const costMethod = lockedZeroCost ? 'manual_locked_cost' : isSn ? 'sn_actual_cost' : 'weighted_average';
   const costSource = productPricingDetail?.recoveryFinancialAllocationPending === true || productPricingDetail?.nonPurchaseSource === 'SALES_COMPONENT_RECOVERY'
-    ? 'sales_component_recovery_value' : confirmedNonPurchaseCost ? 'approved_non_purchase_receipt' : frozenCost !== null ? 'frozen_purchase_cost' : lockedZeroCost ? 'locked_zero_inventory_cost' : isSn
+    ? 'sales_component_recovery_value' : unresolved ? 'missing_sale_cost' : confirmedNonPurchaseCost ? 'approved_non_purchase_receipt' : frozenCost !== null ? 'frozen_purchase_cost' : lockedZeroCost ? 'locked_zero_inventory_cost' : isSn
     ? (item.original_inventory_cost > 0 || item.original_pickup_price > 0 || sn?.inbound_price > 0
       ? 'order_item_or_sn_inbound_cost' : 'missing_sn_cost')
-    : (item.original_inventory_cost > 0 ? 'order_item_cost_snapshot' : 'product_price_cost_price');
+    : (item.original_inventory_cost > 0 ? 'order_item_cost_snapshot' : 'missing_sale_cost');
   const basis = productPricingDetail?.purchaseTaxBasis;
   const exact = basis?.source==='sale_fifo' && basis.status==='confirmed' &&
     require('../sales/stockEvidence').summarize(basis.layers,quantity);
@@ -414,6 +415,7 @@ function explainSettlementItem(item) {
     if (!reasons.length) reasons.push('历史结算仍为待补状态，需核对原始成本证据');
   }
   const sources = {
+    missing_sale_cost: '销售成本来源待核实',
     approved_non_purchase_receipt: '已审批回收/获赠库存成本',
     frozen_purchase_cost: '已确认采购成本快照',
     sales_component_recovery_value: '拆机回收经营确认价值（公司财务成本分摊待核实）',

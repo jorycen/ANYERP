@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const {
   buildReturnAdjustmentItems,
   getReturnAdjustmentSummary,
-  canOffsetOriginalPayable
+  ensurePurchaseReturnAccounting
 } = require('../src/modules/purchase/purchaseReturnAccounting');
 const { _test: purchaseTest } = require('../src/modules/purchase/controller');
 
@@ -65,11 +65,28 @@ test('历史退库缺少入库明细外键时，仅在商品匹配唯一时兼�
   }), /无法唯一匹配/);
 });
 
-test('原采购应付款只有未结算且未付款时才直接冲减', () => {
-  assert.equal(canOffsetOriginalPayable({ status: 'unpaid', paid_amount: 0 }, 0), true);
-  assert.equal(canOffsetOriginalPayable({ status: 'paid', paid_amount: 0 }, 0), false);
-  assert.equal(canOffsetOriginalPayable({ status: 'unpaid', paid_amount: 10 }, 0), false);
-  assert.equal(canOffsetOriginalPayable({ status: 'unpaid', paid_amount: 0 }, 1), false);
+test('采购退库不自动冲减任何原应付，保留负向应付供财务选择', async t => {
+  const M=require('../src/models'),transaction={LOCK:{UPDATE:'UPDATE'}};
+  const mock=(model,method,fn)=>t.mock.method(M[model],method,fn);
+  mock('Inbound','findByPk',async()=>({purchase_request_id:'p',items:[{item_id:21,purchase_request_item_id:11,product_id:'P',quantity:1}]}));
+  mock('PurchaseRequest','findByPk',async()=>({request_id:'p',supplier_id:'s',items:[{item_id:11,product_id:'P',quantity:1,unit_price:100}]}));
+  mock('ReturnStockItem','findAll',async()=>[{item_id:31,inbound_item_id:21,product_id:'P',quantity:1,unit_price:100}]);
+  mock('ProductPrice','findOne',async()=>null);
+  mock('PurchaseAdjustment','findOne',async()=>({request_id:'p',adjustment_id:'a'}));
+  let original,credit;
+  mock('Payable','findOne',async({where})=>where.source_type==='purchase_return'?null:original);
+  mock('Payable','create',async data=>credit=data);
+  mock('Payable','update',async()=>assert.fail('不得改写原应付'));
+  for (const [status,paid_amount,settled_amount] of [['unpaid',0,0],['paid',0,0],['unpaid',10,0],['unpaid',0,1]]) {
+    original={status,paid_amount,settled_amount,update:async()=>assert.fail('不得自动冲减')};
+    credit=null;
+    const result=await ensurePurchaseReturnAccounting({returnStock:{return_no:'R',return_id:'r',inbound_id:'in',update:async()=>{}},transaction});
+    assert.equal(result.offsetAmount,0);
+    assert.equal(credit.source_type,'purchase_return');
+    assert.equal(credit.total_amount,-100);
+    assert.equal(credit.status,'credit');
+    assert.equal(credit.offset_amount,0);
+  }
 });
 
 test('采购申请详情按采购调整扣减当前数量和金额，原始值仍保留', () => {

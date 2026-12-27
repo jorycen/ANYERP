@@ -9,7 +9,10 @@ test('真实库存报表读取路径与订单基础资料一致，基础资料�
   t.mock.method(M.Store,'findAll',async()=>[{store_id:'STORE',name:'门店'}]);t.mock.method(M.Location,'findAll',async()=>[{location_id:'L',type:'normal_qty'}]);
   t.mock.method(M.InventoryFoundationRef,'findAll',async()=>[{reference_key:'sn_current:S',basis_id:'B'},{reference_key:'order_item:1',basis_id:'B'}]);
   t.mock.method(M.InventoryFoundation,'findAll',async()=>[basis]);
-  t.mock.method(M.sequelize,'query',async()=>a.fail('不得另查采购来源或计算一套基础资料'));
+  t.mock.method(M.sequelize,'query',async sql=>{
+    if (/FROM T_STORE s/.test(sql) && /FROM T_REGION r/.test(sql)) return [{storeId:'STORE'}];
+    a.fail('不得另查采购来源或计算一套基础资料');
+  });
   for(const revision of [1,2]){
     const report=await R.load({dimensions:'product'},{roles:['boss'],accessibleStoreIds:['*']}),order=(await F.salesBasis({},[{itemId:1,productId:'P',snId:'S',snCode:'SN'}]))[0].inventoryFoundation;
     a.equal(report.details[0].basisId,order.basisId);a.equal(report.details[0].invoiceType,order.invoiceType);

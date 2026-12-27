@@ -1518,7 +1518,7 @@
           <el-descriptions-item label="支付方式">{{ expensePaymentMethodText(payableExpenseDetail.payment_method) }}</el-descriptions-item>
           <el-descriptions-item label="收款信息" :span="2">{{ payableExpenseDetail.recipient_display || '-' }}</el-descriptions-item>
           <el-descriptions-item label="费用归属">{{ expenseAttributionText(payableExpenseDetail) }}</el-descriptions-item>
-          <el-descriptions-item label="票据类型">{{ payableExpenseDetail.invoice_type || (payableExpenseDetail.has_invoice ? '待补充' : '无发票') }}</el-descriptions-item>
+          <el-descriptions-item label="票据类型">{{ payableExpenseDetail.invoice_type || '待核实' }}</el-descriptions-item>
           <el-descriptions-item label="发票号码">{{ payableExpenseDetail.invoice_no || '-' }}</el-descriptions-item>
           <el-descriptions-item label="审批人">{{ payableExpenseDetail.review_user_name || '-' }}</el-descriptions-item>
           <el-descriptions-item label="审批时间">{{ formatDateTime(payableExpenseDetail.review_time) }}</el-descriptions-item>

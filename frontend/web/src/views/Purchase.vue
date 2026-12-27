@@ -178,10 +178,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="采购凭证类型" required>
-          <el-select v-model="requestForm.invoiceType" placeholder="请选择采购凭证类型" style="width: 100%">
-            <el-option label="专票13%" value="专票13%" />
-            <el-option label="收据" value="收据" />
-          </el-select>
+          <PurchaseBasisFields v-bind="{quoteTaxMode:requestForm.quoteTaxMode,invoiceType:requestForm.invoiceType,preference:selectedPurchaseSupplier?.invoice_type}" @change="changeBasis" />
         </el-form-item>
         <el-form-item label="付款方式" required>
           <el-select v-model="requestForm.paymentMethod" placeholder="请选择付款方式" style="width: 100%">
@@ -251,9 +248,9 @@
               <el-table-column label="厂商编码" width="150">
                 <template #default="{ row }">{{ row.manufacturerCode || getManufacturerCode(row) || '-' }}</template>
               </el-table-column>
-              <el-table-column label="单价（¥）" width="135">
+              <el-table-column label="最终应付单价" width="135">
                 <template #default="{ row }">
-                  <el-input v-model="row.price" type="number" min="0" placeholder="0.00" size="small" class="no-spinner" />
+                  <el-input v-model="row.price" @input="row.zeroCostProof=null" type="number" min="0" placeholder="0.00" size="small" class="no-spinner" />
                 </template>
               </el-table-column>
               <el-table-column label="数量" width="100">
@@ -270,6 +267,7 @@
                 </template>
               </el-table-column>
             </el-table>
+            <el-alert v-if="requestForm.items.some(row => isZeroPrice(row.price))" type="info" :closable="false" title="明确填写 0 元的商品审批后按零成本入库。待结算或需分摊成本时请勿填 0。" />
 
             <div class="purchase-items-footer">
               <el-button link type="warning" class="add-product-button" @click="openUsedProductDialog">二手商品</el-button>
@@ -839,6 +837,8 @@
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import PurchaseBasisFields from '../components/PurchaseBasisFields.vue'
+import {isZeroPrice} from '../utils/purchaseApproval'
 import api from '../api'
 import DocumentRemarkEditor from '../components/DocumentRemarkEditor.vue'
 import { mergePurchaseProductOptions } from '../utils/purchaseProducts'
@@ -962,7 +962,7 @@ const usedProductForm = reactive({
   needImei: false,
   remark: '',
   pnCode: '',
-  price: 0,
+  price: '',
   quantity: 1,
   directInbound: false,
   snCode: ''
@@ -1393,6 +1393,8 @@ const handleEditDraft = async (row) => {
     editingRequestId.value = request.request_id
     draftPurchaseStoreId.value = request.store_id || ''
     requestForm.supplierId = request.supplier_id || ''
+    requestForm.quoteTaxMode=request.quote_tax_mode || ""
+    requestForm.agreedTaxRate=request.agreed_tax_rate ?? null
     requestForm.invoiceType = ['专票13%', '收据'].includes(request.invoice_type) ? request.invoice_type : ''
     requestForm.expressNo = request.express_no || ''
     requestForm.paymentMethod = request.payment_method || 'COMPANY_CREDIT'
@@ -1407,7 +1409,7 @@ const handleEditDraft = async (row) => {
       productCode: item.product_code || '',
       manufacturerCode: item.manufacturer_code || '',
       pnCode: item.pn_code || '',
-      price: item.unit_price || 0,
+      price: item.unit_price ?? "", zeroCostProof:item.zero_cost_proof,
       quantity: item.quantity || 1,
       grossProfitCostMode: item.gross_profit_cost_mode || 'PURCHASE_PRICE',
       rebateDeduction: item.rebate_deduction || 0,
@@ -1887,9 +1889,12 @@ const loadRebateBalance = async (supplierId) => {
   }
 }
 
+function changeBasis(patch) {
+  Object.assign(requestForm,patch)
+  requestForm.items.forEach(item=>{item.zeroCostProof=null})
+}
 const onSupplierChange = async (supplierId) => {
-  requestForm.invoiceType = ['专票13%', '收据'].includes(selectedPurchaseSupplier.value?.invoice_type)
-    ? selectedPurchaseSupplier.value.invoice_type : ''
+  changeBasis({quoteTaxMode:'',invoiceType:'',agreedTaxRate:null})
   requestForm.rebateDeduction = 0
   requestForm.items.forEach(item => {
     item.rebateDeduction = 0
@@ -1968,7 +1973,8 @@ const onProductChange = (index) => {
     requestForm.items[index].productName = product.name
     requestForm.items[index].productCode = product.product_code || ''
     requestForm.items[index].manufacturerCode = product.manufacturer_code || ''
-    requestForm.items[index].price = product.min_sale_price || 0
+    requestForm.items[index].price = ''
+    requestForm.items[index].zeroCostProof = null
     const fallback = product.gross_profit_cost_mode || 'PURCHASE_PRICE'
     requestForm.items[index].grossProfitCostMode = supplierDefaultCostMode() || (supplierCostModes.value.includes(fallback) ? fallback : supplierCostModes.value[0])
   }
@@ -2020,7 +2026,7 @@ const onItemAmountChange = () => {
 const addRequestItem = () => {
   editingProductIndex.value = requestForm.items.length
   requestForm.items.push({
-    productId: '', productName: '', productCode: '', manufacturerCode: '', price: 0, quantity: 1, rebateDeduction: 0, storeAllocations: [],
+    productId: '', productName: '', productCode: '', manufacturerCode: '', price: '', quantity: 1, rebateDeduction: 0, storeAllocations: [],
     grossProfitCostMode: supplierDefaultCostMode() || (supplierCostModes.value.includes('PURCHASE_PRICE') ? 'PURCHASE_PRICE' : supplierCostModes.value[0]),
     selectedResourceTypes: goodsTypeResourceCodes(requestForm.productType)
   })
@@ -2041,7 +2047,7 @@ const buildPurchaseRequestPayload = () => {
   return {
     ...(editingRequestId.value && draftPurchaseStoreId.value ? { storeId: draftPurchaseStoreId.value } : {}),
     supplierId: requestForm.supplierId,
-    invoiceType: requestForm.invoiceType,
+    invoiceType: requestForm.invoiceType, quoteTaxMode:requestForm.quoteTaxMode, agreedTaxRate:requestForm.agreedTaxRate,
     expressNo: String(requestForm.expressNo || '').trim(),
     paymentMethod: requestForm.paymentMethod,
     goodsTypeId: selectedGoodsType?.goods_type_id || '',
@@ -2057,7 +2063,7 @@ const buildPurchaseRequestPayload = () => {
       productCode: item.productCode || getProductCode(item) || '',
       manufacturerCode: item.manufacturerCode || getManufacturerCode(item) || '',
       pnCode: item.pnCode || '',
-      price: item.price,
+      price: item.price, zeroCostProof:isZeroPrice(item.price) && item.zeroCostProof?.source !== 'EXPLICIT_PURCHASE_ZERO' ? item.zeroCostProof : null,
       quantity: item.quantity,
       goodsTypeId: selectedGoodsType?.goods_type_id || '',
       productType: requestForm.productType,
@@ -2131,6 +2137,7 @@ const handleSubmit = async () => {
     ElMessage.warning('请选择供应商')
     return
   }
+  if (!requestForm.quoteTaxMode || requestForm.items.some(x=>!String(x.price ?? '').trim())) return ElMessage.warning('请确认整单报价口径并填写每行最终应付单价')
   if (!['专票13%', '收据'].includes(requestForm.invoiceType)) {
     ElMessage.warning('请选择采购凭证类型')
     return
@@ -2210,7 +2217,7 @@ const handleDialogClose = () => {
 
 const resetForm = () => {
   requestForm.supplierId = ''
-  requestForm.invoiceType = ''
+  requestForm.invoiceType = ''; requestForm.quoteTaxMode=''; requestForm.agreedTaxRate=null
   requestForm.expressNo = ''
   requestForm.paymentMethod = 'COMPANY_CREDIT'
   requestForm.productType = goodsTypeOptions.value[0]?.name || ''
@@ -2230,7 +2237,7 @@ const resetUsedProductForm = () => {
   usedProductForm.needImei = false
   usedProductForm.remark = ''
   usedProductForm.pnCode = ''
-  usedProductForm.price = 0
+  usedProductForm.price = ''
   usedProductForm.quantity = 1
   usedProductForm.directInbound = false
   usedProductForm.snCode = ''
@@ -2248,7 +2255,7 @@ const saveUsedProduct = () => {
   const quantity = toQuantity(usedProductForm.quantity)
   const price = toNumber(usedProductForm.price)
   const snCode = String(usedProductForm.snCode || '').trim()
-  if (!name || price < 0 || quantity <= 0) {
+  if (!name || !String(usedProductForm.price ?? "").trim() || price < 0 || quantity <= 0) {
     ElMessage.warning('请完善二手商品名称、采购单价和数量')
     return
   }

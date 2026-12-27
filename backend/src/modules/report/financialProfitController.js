@@ -38,9 +38,9 @@ function resolveFinancialCost(row) {
   if (row.purchaseCostSource === 'sales_component_recovery_value' && row.allocatedRecoveryCost!=null)
     return {unitCost:row.allocatedRecoveryCost,source:'allocated_recovery'};
   if (row.purchaseCostSource === 'sales_component_recovery_value') return { unitCost: null, source: 'recovery_financial_allocation_pending' };
-  const tax = snapshotPricingLine(row)?.purchaseTaxBasis;
-  if (tax?.source==='sale_fifo' && tax.missingCost && row.purchaseCostSource!=='manual_sold_cost')
-    return {unitCost:null,source:'missing_batch_cost'};
+  const line = snapshotPricingLine(row);
+  if (require('../../utils/costKnowledge').unresolvedSaleCost(line) && row.purchaseCostSource!=='manual_sold_cost')
+    return {unitCost:null,source:line.purchaseTaxBasis?.missingCost ? 'missing_batch_cost' : 'missing_inventory_cost'};
   const settlement = validCost(row.purchaseUnitCost);
   // Pending rows may contain default zeroes; confirmed zero costs are valid.
   if (settlement !== null && (settlement > 0 || row.purchaseCostStatus === 'ready' || row.purchaseCostSource === 'manual_sold_cost')) {
@@ -187,6 +187,10 @@ function calculateOrder(rows) {
       })).digest('hex'),
         stockEvidenceStatus: basis.status, invoiceType: basis.invoiceType || null,
         stockEvidenceReason: basis.reason || '', exactBatchAmount: Boolean(exact)} : {}),
+      noPurchaseInput:confirmedNoInput,
+      ...(basis?.purchaseId || basis?.receipt?.purchaseId || basis?.layers?.some(l=>l.origin?.startsWith?.('purchase:')) ? {purchaseSourceIds:[...new Set([basis?.purchaseId,basis?.receipt?.purchaseId,
+        ...(basis?.layers || []).filter(l=>l.invoiceType!=='收据' && typeof l.origin==='string' && l.origin.startsWith('purchase:')).map(l=>l.origin.split(':')[1])].filter(Boolean))]} : {}),
+      purchaseEvidence:basis && !fifo ? [basis.status,basis.invoiceType,basis.basisId,basis.basisRevision,basis.source] : undefined,
       costSource: cost.source, costState: require('../../utils/costKnowledge').costState(cost.unitCost), grossRevenue: allocatedGrossRevenue, netRevenue: itemNetRevenue, outputVat: itemOutputVat,
       grossCost: itemGrossCost, bookCost: itemBookCost, estimatedInputVat: itemInputVat, outputRate, inputRate });
     netRevenue += itemNetRevenue;
@@ -251,6 +255,7 @@ async function resolveFilters(ctx, { reportOnly = true } = {}) {
   }
   return {
     ...dates,
+    showBrokenReturns:true,
     includeStores: String(ctx.query.mobile || '') === '1',
     storeIds,
     orderNo: String(ctx.query.orderNo || '').trim(),
@@ -277,7 +282,8 @@ async function getFinancialProfitOrders(ctx) {
       policyItems: result.policyItems,
       issueItems: result.issueItems,
       returnFollowups:result.items.filter(r=>r.refundPending || r.redInvoicePending)
-        .map(r=>({entryNo:r.entryNo,orderNo:r.orderNo,refundPending:r.refundPending,redInvoicePending:r.redInvoicePending,autoOffset:r.autoOffset})),
+        .map(r=>({entryNo:r.entryNo,orderNo:r.orderNo,orderId:r.orderId,returnId:r.returnId,storeId:r.storeId,closed:r.closed,
+          invoiceLabel:r.invoiceLabel,refundPending:r.refundPending,redInvoicePending:r.redInvoicePending,autoOffset:r.autoOffset})),
       discrepancies: result.discrepancies,
       expenseEntries: result.expenseEntries,
       periods: result.periods,
@@ -360,6 +366,7 @@ async function exportFinancialProfitOrders(ctx) {
   append('汇总及口径', Object.entries(summaryLabels).map(([key,label]) => ({ 指标: label, 值: result.summary[key] === null || result.summary[key] === undefined ? '未完整/不适用' : result.summary[key] })));
   append('销售退货及调整', result.items.map(item => ({
     业务日期: item.businessDate, 类型: item.entryType, 单号: item.entryNo, 原销售单: item.orderNo, 门店: item.storeName,
+    票据状态:item.invoiceLabel||'',已登记票面金额:item.actualInvoiceAmount??'',已登记票面税额:item.actualInvoiceTax??'',
     含税销售额: item.grossRevenue, 不含税销售额: item.netRevenue, 销项税额: item.outputVat,
     含税成本: item.status === 'cost_pending' ? '待核算' : item.grossCost, 分摊进项税额: item.status === 'cost_pending' ? '待核算' : item.deductibleInputVat, 存货成本: item.status === 'cost_pending' ? '待核算' : item.bookCost,
     商品毛利: item.grossProfit ?? '待补成本', 状态: item.autoOffset ? '同月全退已冲平' : item.status, 税务状态: item.taxStatus, 已关账: item.closed ? '是' : '否', 待核算原因: item.pendingCostReason || '', 核实依据: item.review?.evidence || ''

@@ -784,6 +784,7 @@ const InventoryBatchApplication = sequelize.define('InventoryBatchApplication', 
 }, { tableName: 'T_INVENTORY_BATCH_APPLICATION', timestamps: false });
 
 const InventoryBatchApplicationItem = sequelize.define('InventoryBatchApplicationItem', {
+  receipt_basis: { type: DataTypes.JSON, allowNull: true },
   item_id: { type: DataTypes.BIGINT(20), primaryKey: true, autoIncrement: true },
   application_id: { type: DataTypes.STRING(32), allowNull: false },
   row_no: { type: DataTypes.INTEGER, allowNull: false },
@@ -936,6 +937,9 @@ const ManufacturerPriceHistory = sequelize.define('ManufacturerPriceHistory', {
 
 // 采购申请
 const PurchaseRequest = sequelize.define('PurchaseRequest', {
+  quote_tax_mode: { type: DataTypes.STRING(20), allowNull: true },
+  agreed_tax_rate: { type: DataTypes.DECIMAL(5,2), allowNull: true },
+  purchase_basis_version: { type: DataTypes.INTEGER, allowNull: true },
   display_sale: { type: DataTypes.JSON, allowNull: true, comment: '铺货归档关联销售单及锁定SN' },
   request_id: { type: DataTypes.STRING(32), primaryKey: true },
   request_no: { type: DataTypes.STRING(64), unique: true, allowNull: false },
@@ -1040,6 +1044,7 @@ const FreightRecordItem = sequelize.define('FreightRecordItem', {
 
 // 采购申请明细
 const PurchaseRequestItem = sequelize.define('PurchaseRequestItem', {
+  zero_cost_proof: { type: DataTypes.JSON, allowNull: true },
   item_id: { type: DataTypes.BIGINT(20), primaryKey: true, autoIncrement: true },
   request_id: { type: DataTypes.STRING(32), allowNull: false },
   product_id: { type: DataTypes.STRING(32), allowNull: true },
@@ -2019,6 +2024,7 @@ const Settlement = sequelize.define('Settlement', {
   source_no: { type: DataTypes.STRING(64) },
   distributor_id: { type: DataTypes.STRING(32), comment: '结算单所属经销商快照；跨组织结算禁止' },
   tax_status: { type: DataTypes.STRING(32), defaultValue: 'UNKNOWN', comment: '税务属性快照' },
+  purchase_basis: { type: DataTypes.JSON, allowNull: true },
   invoice_tax_rate: { type: DataTypes.DECIMAL(5, 2), allowNull: true, comment: '票面税率百分数，仅记录' },
   region_id: { type: DataTypes.STRING(32), allowNull: true, comment: '业务区域快照；跨区域为空' },
   supplier_account_id: { type: DataTypes.STRING(32) },

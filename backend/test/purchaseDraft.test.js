@@ -126,17 +126,21 @@ test('采购退单后采购订单展示当前有效金额但保留原始金额',
 
 test('采购申请审批通过后按支付结果展示待支付或已支付', () => {
   const pendingRequest = { request_id: 'REQ_PENDING', status: 'approved' };
-  purchaseController._test.attachPurchasePaymentStatus(pendingRequest, new Set());
+  purchaseController._test.attachPurchasePaymentStatus(pendingRequest, new Map());
   assert.equal(pendingRequest.display_status, 'pending_payment');
   assert.equal(pendingRequest.payment_status, 'pending_payment');
 
+  const partial = { request_id: 'REQ_PARTIAL', status: 'approved' };
+  purchaseController._test.attachPurchasePaymentStatus(partial, new Map([['REQ_PARTIAL', 'partial_paid']]));
+  assert.equal(partial.display_status, 'partial_paid');
+
   const paidRequest = { request_id: 'REQ_PAID', status: 'approved' };
-  purchaseController._test.attachPurchasePaymentStatus(paidRequest, new Set(['REQ_PAID']));
+  purchaseController._test.attachPurchasePaymentStatus(paidRequest, new Map([['REQ_PAID', 'paid']]));
   assert.equal(paidRequest.display_status, 'paid');
   assert.equal(paidRequest.payment_status, 'paid');
 
   const pendingApproval = { request_id: 'REQ_REVIEW', status: 'pending' };
-  purchaseController._test.attachPurchasePaymentStatus(pendingApproval, new Set(['REQ_REVIEW']));
+  purchaseController._test.attachPurchasePaymentStatus(pendingApproval, new Map([['REQ_REVIEW', 'paid']]));
   assert.equal(pendingApproval.display_status, 'pending');
 });
 

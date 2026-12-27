@@ -1,4 +1,5 @@
 const { PurchaseInvoice, PurchaseInvoiceNumber, PurchaseInvoiceAllocation, SettlementPaymentRecord, Settlement, Supplier, Distributor, sequelize } = require('../../models');
+const proof = require('./invoiceProof');
 const { invoiceAmounts, invoiceNumbers } = require('./invoiceAmounts');
 const { Op } = require('sequelize');
 const { generateUUID } = require('../../utils');
@@ -126,9 +127,9 @@ async function exportInvoiceCandidates(ctx) {
     已登记金额: money(row.invoiced_amount),
     未登记金额: money(row.remaining_amount),
     税号: '',
-    发票号码: ''
+    发票号码: '', 开票日期:'', 票种:'', '税率（小数）':'', 价税合计:'', 票面税额:'', 本次分摊:''
   }));
-  sendExcel(ctx, rows, ['付款流水ID', '经销商', '供应商', '结算单号', '付款时间', '付款金额', '已登记金额', '未登记金额', '税号', '发票号码'], `未登记发票清单_${chinaDate()}.xlsx`, '未登记发票清单', { textHeaders: ['付款流水ID', '结算单号', '税号', '发票号码'] });
+  sendExcel(ctx, rows, ['付款流水ID', '经销商', '供应商', '结算单号', '付款时间', '付款金额', '已登记金额', '未登记金额', '税号', '发票号码','开票日期','票种','税率（小数）','价税合计','票面税额','本次分摊'], `未登记发票清单_${chinaDate()}.xlsx`, '未登记发票清单', { textHeaders: ['付款流水ID', '结算单号', '税号', '发票号码'] });
 }
 
 async function listInvoices(ctx) {
@@ -164,7 +165,8 @@ async function createInvoice(ctx) {
   const body = ctx.request.body || {}; const allocations = Array.isArray(body.allocations) ? body.allocations : [];
   const numbers = invoiceNumbers(body.invoiceNumbers || [body.invoiceNo]);
   const invoiceNo = numbers[0];
-  const calculated = invoiceAmounts(body.totalAmount, body.taxRate);
+  const calculated = proof.face(body);
+  for (const item of allocations) proof.amount(item.amount,'付款分摊');
   const total = calculated.totalAmount, withoutTax = calculated.amountWithoutTax, tax = calculated.taxAmount;
   if (!body.invoiceDate || !text(body.invoiceType)) ctx.throw(400, '请完整填写发票信息');
   if (total <= 0 || withoutTax < 0 || tax < 0 || money(withoutTax + tax) !== total) ctx.throw(400, '发票金额或税额不正确');
@@ -181,6 +183,7 @@ async function createInvoice(ctx) {
     }
     const first = paymentRows[0];
     if (paymentRows.some(payment => String(payment.distributor_id || '') !== String(first.distributor_id || ''))) ctx.throw(400, '一张发票不能关联不同经销商的付款');
+    if (paymentRows.some(p=>p.Settlement?.supplier_id!==first.Settlement?.supplier_id))ctx.throw(400,'同一票组须为同一供应商');
     if (paymentRows.some(payment => String(payment.supplier_name || '') !== String(first.supplier_name || ''))) ctx.throw(400, '一张发票不能关联不同供应商的付款');
     const supplierId = first.Settlement?.supplier_id;
     const supplier = supplierId ? await Supplier.findByPk(supplierId, { transaction }) : null;
@@ -201,6 +204,10 @@ async function activeInvoiceAmount(paymentId, transaction) {
 async function saveInvoice(ctx, values, transaction) {
   const numbers = invoiceNumbers(values.invoice_numbers || [values.invoice_no]);
   const scopeWhere = { distributor_id: values.distributor_id, supplier_name: values.supplier_name || '' };
+  await Distributor.findByPk(values.distributor_id,{transaction,lock:transaction.LOCK.UPDATE});
+  const duplicate = await sequelize.query('SELECT EXPENSE_ID FROM T_EXPENSE_INVOICE_EVIDENCE WHERE DISTRIBUTOR_ID=:owner AND INVOICE_NO IN (:numbers) FOR UPDATE',
+    {type:sequelize.QueryTypes.SELECT,transaction,replacements:{owner:values.distributor_id,numbers}});
+  if(duplicate.length)ctx.throw(409,'该票号已登记费用实票，不能重复计入采购进项');
   const identities = [scopeWhere, ...(values.supplier_tax_no ? [{ supplier_tax_no: values.supplier_tax_no }] : [])];
   const numberRows = await PurchaseInvoiceNumber.findAll({ where: { [Op.or]: identities, invoice_no: { [Op.in]: numbers } }, transaction, lock: transaction.LOCK.UPDATE });
   // Legacy single invoices have no child rows. Keep them in duplicate checks.
@@ -255,6 +262,8 @@ async function returnInvoice(ctx) {
     if (!invoice) ctx.throw(404, '发票登记不存在');
     if (!canAccessDistributor(ctx.state.user, invoice.distributor_id)) ctx.throw(403, '无权退回该经销商的发票');
     if (invoice.status !== 'active') ctx.throw(409, '该发票已退回或状态已变化，请刷新');
+    const used=await proof.usage({sequelize},invoice.invoice_id,transaction);
+    if(used.some(x=>Number(x.used)!==0))ctx.throw(409,'该票组已有财务分摊，请先核对原分摊及锁定期间');
     const allocations = await PurchaseInvoiceAllocation.findAll({ where: { invoice_id: invoice.invoice_id }, transaction });
     const numbers = await PurchaseInvoiceNumber.findAll({ where: { invoice_id: invoice.invoice_id }, transaction });
     await recordBusinessAction({ businessType: 'purchase_invoice', businessId: invoice.invoice_id, businessNo: invoice.invoice_no,
@@ -274,7 +283,10 @@ function normalizeInvoiceImportRows(rows) {
     const paymentId = text(row.paymentId ?? row['付款流水ID']);
     const supplierTaxNo = text(row.supplierTaxNo ?? row['税号']);
     const invoiceNo = text(row.invoiceNo ?? row['发票号码']);
-    if (!supplierTaxNo && !invoiceNo) return;
+    if (!supplierTaxNo && !invoiceNo) {
+      if(['invoiceDate','invoiceType','taxRate','totalAmount','actualTax','allocation','开票日期','票种','税率（小数）','价税合计','票面税额','本次分摊'].some(k=>String(row[k]??'').trim())) errors.push({row:rowNo,message:'票面信息不完整，请填写税号和发票号码'});
+      return;
+    }
     if (!paymentId) return errors.push({ row: rowNo, message: '付款流水ID缺失，请使用系统导出的文件' });
     if (!supplierTaxNo || !invoiceNo) return errors.push({ row: rowNo, message: '税号和发票号码必须同时填写' });
     if (seenPayments.has(paymentId)) return errors.push({ row: rowNo, message: '付款流水ID重复' });
@@ -286,7 +298,8 @@ function normalizeInvoiceImportRows(rows) {
 }
 
 async function importInvoices(ctx) {
-  const parsed = normalizeInvoiceImportRows(ctx.request.body?.rows);
+  const rows=ctx.request.body?.rows;
+  const parsed = proof.enrich(normalizeInvoiceImportRows(rows),Array.isArray(rows)?rows:[]);
   if (parsed.errors.length) {
     ctx.body = { code: 400, message: '导入校验失败，整批未处理', data: { errors: parsed.errors } };
     return;
@@ -310,18 +323,24 @@ async function importInvoices(ctx) {
         const remaining = money(Number(payment.amount || 0) - used);
         if (remaining <= 0) ctx.throw(400, `第${source.row}行结算单 ${payment.settlement_no} 已完成发票登记`);
         payments.push(payment);
-        allocations.push({ payment, amount: remaining });
+        if(source.allocation>remaining)ctx.throw(400,'分摊超过可收票余额，第'+source.row+'行');
+        allocations.push({ payment, amount: source.allocation });
       }
       const first = payments[0];
       if (payments.some(payment => String(payment.distributor_id || '') !== String(first.distributor_id || ''))) ctx.throw(400, `发票 ${group.invoiceNo} 关联了不同经销商`);
       if (payments.some(payment => String(payment.supplier_name || '') !== String(first.supplier_name || ''))) ctx.throw(400, `发票 ${group.invoiceNo} 关联了不同供应商`);
       const total = money(allocations.reduce((sum, row) => sum + row.amount, 0));
-      const withoutTax = money(total / 1.13);
+      const face=group.rows[0].face;
+      if(total!==face.totalAmount || group.rows.some(x=>JSON.stringify(x.face)!==JSON.stringify(face)))ctx.throw(400,'同票各行的票面信息须一致，分摊合计须等于价税合计');
+      const supplierId=first.Settlement?.supplier_id;
+      if(payments.some(p=>p.Settlement?.supplier_id!==supplierId))ctx.throw(400,'供应商不一致');
+      const supplier=supplierId && await Supplier.findByPk(supplierId,{transaction});
+      if(supplier?.tax_no && text(supplier.tax_no)!==group.supplierTaxNo)ctx.throw(400,'税号与供应商档案不一致');
       const invoice = await saveInvoice(ctx, {
         invoice_id: generateUUID(), distributor_id: first.distributor_id, supplier_name: first.supplier_name,
         supplier_tax_no: group.supplierTaxNo, invoice_code: '', invoice_no: group.invoiceNo,
-        invoice_date: chinaDate(), invoice_type: '增值税专用发票', tax_rate: 0.13,
-        amount_without_tax: withoutTax, tax_amount: money(total - withoutTax), total_amount: total,
+        invoice_date: face.invoiceDate, invoice_type: face.invoiceType, tax_rate: face.taxRate,
+        amount_without_tax: face.amountWithoutTax, tax_amount: face.taxAmount, total_amount: total,
         remark: 'Excel批量导入', create_user: ctx.state.user.name || ctx.state.user.staffId
       }, transaction);
       for (const allocation of allocations) {

@@ -49,6 +49,7 @@ function fixture(t, { sourceSn = true, targetSn = true, failTarget = false, sour
   t.mock.method(M.Product, 'findAll', async () => Object.values(products));
   t.mock.method(M.ProductPn, 'findAll', async options => [{ pn_code: products[options.where.product_id]?.manufacturer_code, status: 1, is_deleted: 0 }]);
   t.mock.method(M.ProductPrice, 'findOne', async () => ({ cost_price: sourceCost }));
+  t.mock.method(M.ProductSn, 'findAll', async () => []);
   t.mock.method(M.ProductSn, 'findOne', async options => options.where.product_id === 'SOURCE' ? source : null);
   t.mock.method(M.ProductSn, 'create', async (value, options) => { assert.equal(options.transaction, tx); state.newSns.push(value); return value; });
   t.mock.method(pnMaster, 'ensureProductPnMaster', async options => { assert.equal(options.transaction, tx); return { pn_id: 'TARGET-PN-ID' }; });

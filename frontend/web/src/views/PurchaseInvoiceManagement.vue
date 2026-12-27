@@ -3,14 +3,46 @@
     <div class="page-header">
       <h2>采购进项发票管理</h2>
       <div class="header-actions">
+        <el-button @click="showQueue">票税与成本待核</el-button>
         <el-button type="success" :loading="candidateExporting" @click="exportCandidates">导出未登记发票</el-button>
         <el-button type="primary" :loading="importing" @click="invoiceFileInput?.click()">导入发票登记</el-button>
         <input ref="invoiceFileInput" type="file" accept=".xlsx,.xls" class="hidden-file-input" @change="importInvoiceFile" />
       </div>
     </div>
-    <el-alert title="先导出全部未登记发票清单，在表格最后填写税号和发票号码后原文件导入；未填写的行会自动跳过。同一张发票对应多笔付款时，请填写相同的税号和发票号码。批量导入按13%专票登记，开票日期默认为导入当天。" type="info" :closable="false" />
+    <el-alert title="导出后填写税号、发票号码、开票日期（YYYY-MM-DD）、票种、税率（小数）、价税合计、票面税额及本次分摊。同票多行重复填相同票面信息，分摊合计须与票面一致。" type="info" :closable="false" />
     <el-alert title="待收票按有效账户付款流水计算；付款后第20天临期，第30天逾期。点击结算单号可查看该结算单的采购明细。" type="info" :closable="false" />
 
+    <el-drawer v-model="queueVisible" title="票税与成本待核" size="78%">
+      <el-date-picker type="month" v-model="queueMonth" value-format="YYYY-MM" :clearable="false" @change="showQueue"/>
+      <el-button @click="showQueue" :loading="queueBusy">重新核对</el-button>
+      <el-alert v-if="queueError" type="error" :title="queueError" :closable="false"/>
+      <p>按采购建单月、费用归属月和产品结算月核对。旧采购单缺少新版字段时仅提示核实。未到票采购请查看待收票清单。</p>
+      <p v-if="queueDaily">{{ queueDaily.day }} · 所选月份今日建单仍待核 {{ queueDaily.newPending }} 条，所选月采购待核 {{ queueDaily.purchaseIssues }} 单，今日核实费用 {{ queueDaily.confirmedExpenses }} 笔、补齐成本 {{ queueDaily.confirmedCosts }} 行。待核费用原单金额 {{ money(queueDaily.expenseAmount) }} 元，另有 {{ queueDaily.unknownCostLines }} 行成本或定价待核，未计入金额。</p>
+      <el-table v-loading="queueBusy" :data="queueRows" empty-text="当前条件下没有待核记录" height="70vh">
+        <el-table-column prop="entryNo" label="单号" width="205"/>
+        <el-table-column prop="businessDate" label="日期" width="115"/>
+        <el-table-column prop="reason" label="核实内容" min-width="190"/>
+        <el-table-column prop="owner" label="责任岗位" width="120"/>
+        <el-table-column prop="deadline" label="完成节点" width="120"/>
+        <el-table-column label="后续处理" width="140"><template #default="{row}">
+          <el-button v-if="row.expected" link type="primary" @click="openExpense(row)">登记费用实票</el-button>
+          <span v-else>{{row.itemId?'按原销售行核价':'复核原凭据'}}</span>
+        </template></el-table-column>
+      </el-table>
+    </el-drawer>
+    <el-dialog v-model="proofVisible" title="核实整张费用发票" width="520px">
+      <p>{{expenseProof.entryNo}} · 原单 ¥{{expenseProof.amount}} · {{expenseProof.invoiceType}}</p>
+      <el-alert type="info" title="仅登记单张、等额、与原单票种一致的实际发票。提交后保留核实记录。" :closable="false"/>
+      <el-form label-width="105px" style="margin-top:16px">
+        <el-form-item label="发票号码"><el-input v-model="expenseProof.invoiceNo" maxlength="64"/></el-form-item>
+        <el-form-item label="开票日期"><el-date-picker v-model="expenseProof.invoiceDate" value-format="YYYY-MM-DD"/></el-form-item>
+        <el-form-item label="价税合计"><el-input-number v-model="expenseProof.totalAmount" :precision="2" :min="0"/></el-form-item>
+        <el-form-item label="税率（小数）"><el-input-number v-model="expenseProof.taxRate" :min="0" :max="1" :step="0.01"/></el-form-item>
+        <el-form-item label="票面税额"><el-input-number v-model="expenseProof.actualTax" :min="0" :precision="2"/></el-form-item>
+        <el-form-item label="核实依据"><el-input v-model="expenseProof.evidence" type="textarea" maxlength="512"/></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="proofVisible=false">取消</el-button><el-button type="primary" :loading="proofBusy" @click="saveExpense">确认实票</el-button></template>
+    </el-dialog>
     <el-row :gutter="12" class="summary">
       <el-col :span="8"><el-statistic title="应收票金额" :value="summary.receivable_amount || 0" prefix="¥" /></el-col>
       <el-col :span="8"><el-statistic title="未收票金额" :value="summary.unreceived_amount || 0" prefix="¥" /></el-col>
@@ -100,10 +132,11 @@
           </el-form-item></el-col>
           <el-col :span="12"><el-form-item label="开票日期" required><el-date-picker v-model="form.invoiceDate" value-format="YYYY-MM-DD" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="票种" required><el-input v-model="form.invoiceType" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="税率"><el-input-number v-model="form.taxRate" :min="0" :max="1" :step="0.01" @change="previewAmounts(false)" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="税率（小数）" required><el-input-number v-model="form.taxRate" :min="0" :max="1" :step="0.01" @change="previewAmounts(false)" /></el-form-item></el-col>
           <el-col :span="8"><el-form-item label="价税合计"><el-input-number v-model="form.totalAmount" :min="0" :precision="2" @change="previewAmounts(false)" /></el-form-item></el-col>
           <el-col :span="8"><el-form-item label="不含税金额">{{ form.amountWithoutTax == null ? '待测算' : money(form.amountWithoutTax) }}</el-form-item></el-col>
-          <el-col :span="8"><el-form-item label="税额">{{ form.taxAmount == null ? '待测算' : money(form.taxAmount) }}</el-form-item></el-col>
+          <el-col :span="8"><el-form-item label="测算税额">{{ form.taxAmount == null ? '待测算' : money(form.taxAmount) }}</el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="票面税额" required><el-input-number v-model="form.actualTax" :min="0" :precision="2"/></el-form-item></el-col>
         </el-row>
         <el-alert title="本组只登记一次金额；多个号码无需分别填写金额。税率不同请分组登记，退回按整组处理。" type="info" :closable="false" />
         <el-divider>本组关联付款</el-divider>
@@ -166,6 +199,35 @@ const returningInvoiceId = ref('')
 const exporting = ref(false)
 const candidateExporting = ref(false)
 const importing = ref(false)
+const queueDaily=ref(null)
+const queueVisible=ref(false), queueBusy=ref(false), queueError=ref(''), queueRows=ref([])
+const queueMonth=ref(new Date(Date.now()+28800000).toISOString().slice(0,7))
+const proofVisible=ref(false), expenseProof=ref({}),proofBusy=ref(false)
+let queueSequence=0
+async function showQueue(){
+  const seq=++queueSequence
+  queueVisible.value=true;queueBusy.value=true;queueError.value='';queueRows.value=[];queueDaily.value=null
+  try{
+    const res=await api.getEvidenceQueue({month:queueMonth.value})
+    if(res.code!==0)throw Error(res.message)
+    if(seq===queueSequence){queueRows.value=res.data.rows;queueDaily.value=res.data.daily}
+  }catch(e){if(seq===queueSequence)queueError.value=e.response?.data?.message || e.message || '核对清单暂不可用'}
+  finally{if(seq===queueSequence)queueBusy.value=false}
+}
+function openExpense(row){
+  expenseProof.value={id:row.id,entryNo:row.entryNo,amount:row.amount,invoiceType:row.expected,invoiceNo:row.number||''}
+  proofVisible.value=true
+}
+async function saveExpense(){
+  if(proofBusy.value)return
+  proofBusy.value=true
+  try{
+    const res=await api.registerExpenseEvidence(expenseProof.value.id,expenseProof.value)
+    if(res.code!==0)throw Error(res.message)
+    proofVisible.value=false;ElMessage.success('已独立登记实票');await showQueue()
+  }catch(e){ElMessage.error(e.response?.data?.message || e.message || '登记失败')}
+  finally{proofBusy.value=false}
+}
 const invoiceFileInput = ref(null)
 const selected = ref([])
 const distributors = ref([])
@@ -194,13 +256,16 @@ const settlementDetailLoading = ref(false)
 const settlementDetail = ref(null)
 const filter = reactive({ supplier: '', dateRange: [], warning: '', distributorId: '' })
 const invoiceFilter = reactive({ keyword: '', dateRange: [], distributorId: '' })
-const blank = () => ({ invoiceNumbers: [''], invoiceDate: '', invoiceType: '增值税专用发票', taxRate: 0.13, amountWithoutTax: null, taxAmount: null, totalAmount: 0 })
+const blank = () => ({ invoiceNumbers: [''], invoiceDate: '', invoiceType: '', actualTax:null, taxRate: null, amountWithoutTax: null, taxAmount: null, totalAmount: 0 })
 const form = ref(blank())
 const previewLoading = ref(false)
 let previewSequence = 0
 const currentAllocations = () => dialogRows.value.map(row => ({ paymentId: row.payment_id, amount: amounts.value[row.payment_id] || 0 }))
 const previewAmounts = async (useAllocations = false) => {
   const sequence = ++previewSequence
+  if (form.value.taxRate == null || (!useAllocations && form.value.totalAmount == null)) {
+    previewLoading.value=false; form.value.taxAmount=null; form.value.amountWithoutTax=null; return
+  }
   previewLoading.value = true
   try {
     const response = await api.previewPurchaseInvoice({ taxRate: form.value.taxRate,
@@ -275,7 +340,7 @@ const openCreate = rows => {
   dialogRows.value = rows
   amounts.value = Object.fromEntries(rows.map(row => [row.payment_id, Number(row.remaining_amount || 0)]))
   visible.value = true
-  previewAmounts(true)
+  form.value.totalAmount = null
 }
 
 const save = async () => {
@@ -343,14 +408,15 @@ const importInvoiceFile = async event => {
   try {
     const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true })
     const worksheet = workbook.Sheets[workbook.SheetNames[0]]
-    const rows = XLSX.utils.sheet_to_json(worksheet, { defval: '', raw: false })
+    const rows = XLSX.utils.sheet_to_json(worksheet, { defval: '', raw: false, dateNF:'yyyy-mm-dd' })
     if (!rows.length) return ElMessage.warning('导入文件没有数据')
     const importRows = rows.map((row, index) => ({
       excelRow: index + 2,
       paymentId: row['付款流水ID'],
       supplierTaxNo: row['税号'],
-      invoiceNo: row['发票号码']
-    })).filter(row => String(row.supplierTaxNo || '').trim() || String(row.invoiceNo || '').trim())
+      invoiceNo: row['发票号码'], invoiceDate:row['开票日期'],invoiceType:row['票种'],taxRate:row['税率（小数）'],
+      totalAmount:row['价税合计'],actualTax:row['票面税额'],allocation:row['本次分摊']
+    }))
     if (!importRows.length) return ElMessage.warning('请先在导出文件中填写税号和发票号码')
     const response = await api.importPurchaseInvoices(importRows)
     if (response.code !== 0) {

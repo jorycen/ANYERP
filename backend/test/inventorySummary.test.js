@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const { _test } = require('../src/modules/inventory/controller');
 const salesController = require('../src/modules/sales/controller');
 
-test('SN库存清单状态筛选将两种占用状态合并为已占用', () => {
+test('SN库存清单状态筛选将预占、占用和铺货锁定合并为已占用', () => {
   assert.deepEqual(_test.getSnInventoryStatusFilter('in_stock'), ['in_stock']);
-  assert.deepEqual(_test.getSnInventoryStatusFilter('occupied'), ['reserved', 'occupied']);
+  assert.deepEqual(_test.getSnInventoryStatusFilter('occupied'), ['reserved', 'occupied', 'display_hold']);
   assert.deepEqual(_test.getSnInventoryStatusFilter('sold'), ['sold']);
   assert.deepEqual(_test.getSnInventoryStatusFilter('unknown'), []);
 });

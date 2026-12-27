@@ -22,6 +22,7 @@ const { createProductRecord } = require('../product/controller');
 const displaySale = require('./displaySale');
 const { applyPurchaseApprovalEdits } = require('./approvalEdits');
 const { applyIncomingCostModes } = require('./costModeInput');
+const purchaseBasis = require('./purchaseBasis');
 
 const VALID_PURCHASE_INVOICE_TYPES = new Set(['专票13%', '收据']);
 const PURCHASE_COST_MODES = ['COMPANY_PRICE', 'PURCHASE_PRICE'];
@@ -297,6 +298,18 @@ function allocateRebateByItems(items, amount) {
   return allocations.map(value => value / 100);
 }
 
+// Draft lines may be unpriced. Keep that distinction on both unit and line
+// amounts; no deduction or approval is booked until the whole draft validates.
+function purchaseAmounts(basis, items, rebateDeduction) {
+  const totalAmount = basis.total;
+  const raw = items.map(item => toMoney(item.rebateDeduction || 0));
+  const itemRebateAllocations = raw.some(amount => amount > 0)
+    ? raw.map((amount, i) => Math.min(amount, (basis.rows[i].cents ?? 0) / 100))
+    : allocateRebateByItems(basis.rows, Math.min(toMoney(rebateDeduction || 0), totalAmount));
+  const deduction = toMoney(itemRebateAllocations.reduce((sum, value) => sum + value, 0));
+  return { totalAmount, itemRebateAllocations, deduction, actualTotal: toMoney(totalAmount - deduction) };
+}
+
 function normalizeSelectedResourceTypes(value) {
   if (Array.isArray(value)) return [...new Set(value.filter(Boolean).map(String))];
   if (!value) return [];
@@ -406,9 +419,9 @@ function flattenPurchaseAllocations(item, fallbackStoreId) {
   return flattened.filter(item => item.quantity > 0);
 }
 
-async function validatePurchaseAllocations(items, fallbackStoreId, transaction = null) {
+async function validatePurchaseAllocations(items, fallbackStoreId, transaction = null, distributorId = null) {
   const defaultLocationByStore = new Map();
-  const allocationDistributorIds = new Set();
+  const allocationDistributorIds = new Set(distributorId ? [String(distributorId)] : []);
   const getDefaultLocation = async storeId => {
     const key = String(storeId || '');
     if (!defaultLocationByStore.has(key)) {
@@ -451,7 +464,7 @@ async function validatePurchaseAllocations(items, fallbackStoreId, transaction =
         attributes: ['store_id', 'distributor_id'],
         transaction
       });
-      if (!allocationStore) throw new Error(`门店 ${storeId} 不存在、已停用或未绑定经销商`);
+      if (!allocationStore?.distributor_id) throw new Error(`门店 ${storeId} 不存在、已停用或未绑定经销商`);
       if (allocationStore.distributor_id) allocationDistributorIds.add(String(allocationStore.distributor_id));
       if (allocationDistributorIds.size > 1) throw new Error('同一采购申请不能跨经销商分配门店，请拆分采购申请');
 
@@ -607,6 +620,12 @@ function attachCurrentPurchaseItemAmounts(items = [], adjustments = []) {
 }
 
 function attachCurrentPurchaseAmounts(target, adjustments = []) {
+  target.price_pending = (target.items || []).some(item => item.unit_price == null);
+  if (target.price_pending) {
+    target.current_total_amount = target.current_actual_total = null;
+    target.original_total_amount = target.original_actual_total = null;
+    return target;
+  }
   const totals = getPurchaseAdjustmentTotals(adjustments);
   const originalTotal = Number(target.total_amount || 0);
   const originalRebate = Number(target.rebate_deduction || 0);
@@ -1264,16 +1283,18 @@ async function exportRequestList(ctx) {
     供应商: row.supplier_name || '',
     付款方式: row.payment_method || '',
     发票类型: row.invoice_type || '',
+    报价口径: purchaseBasis.options.quoteTaxModes.find(mode => mode.value === row.quote_tax_mode)?.label || '未记录',
+    '约定税率(%)': row.agreed_tax_rate ?? '',
     货型: row.product_type || '',
     商品摘要: row.items_summary || '',
-    采购原价: Number(row.total_amount || 0),
+    采购原价: row.price_pending ? '待补价' : Number(row.total_amount || 0),
     抵扣金额: Number(row.rebate_deduction || 0),
-    申请金额: Number(row.current_actual_total ?? row.actual_total ?? row.total_amount ?? 0),
+    申请金额: row.price_pending ? '待补价' : Number(row.current_actual_total ?? row.actual_total ?? row.total_amount ?? 0),
     状态: purchaseRequestStatusLabel(row.display_status || row.status),
     备注: row.remark || row.reason || ''
   }));
   sendExcel(ctx, data, [
-    '申请单号', '申请时间', '申请门店', '申请人员', '供应商', '付款方式', '发票类型',
+    '申请单号', '申请时间', '申请门店', '申请人员', '供应商', '付款方式', '发票类型', '报价口径', '约定税率(%)',
     '货型', '商品摘要', '采购原价', '抵扣金额', '申请金额', '状态', '备注'
   ], `采购申请_${new Date().toISOString().slice(0, 10)}.xlsx`, '采购申请');
 }
@@ -1434,6 +1455,7 @@ async function createRequest(ctx) {
     saveDraft = false
   } = ctx.request.body;
   const isDraft = Boolean(saveDraft);
+  if (!Array.isArray(items) || !items.length || items.some(item => !item || typeof item !== 'object')) ctx.throw(400, '请添加有效采购明细');
   const normalizedInvoiceType = isDraft && !String(invoiceType || '').trim()
     ? ''
     : validatePurchaseInvoiceType(ctx, invoiceType);
@@ -1477,7 +1499,7 @@ async function createRequest(ctx) {
   for (const item of items) {
     const isUsedProduct = Boolean(item.isUsedProduct || item.is_used_product);
     assertUsedProductDirectInbound(ctx, item);
-    if (isUsedProduct && (!String(item.productName || item.product_name || '').trim() || Number(item.quantity || 0) <= 0 || Number(item.price || 0) < 0)) {
+    if (isUsedProduct && (!String(item.productName || item.product_name || '').trim() || Number(item.quantity || 0) <= 0)) {
       ctx.throw(400, '二手商品名称、价格和数量不能为空');
     }
     if (!isUsedProduct && !item.productId && !item.product_id) ctx.throw(400, '请选择采购商品');
@@ -1505,16 +1527,6 @@ async function createRequest(ctx) {
   const requestNo = generateRequestNo();
   const requestId = generateUUID();
 
-  const totalAmount = toMoney(items.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0), 0));
-  const rawItemDeductions = items.map(item => toMoney(item.rebateDeduction || 0));
-  const itemDeductionTotal = toMoney(rawItemDeductions.reduce((sum, amount) => sum + amount, 0));
-  const itemRebateAllocations = itemDeductionTotal > 0
-    ? rawItemDeductions.map((amount, index) => Math.min(amount, toMoney(Number(items[index].price || 0) * Number(items[index].quantity || 0))))
-    : allocateRebateByItems(items, Math.min(toMoney(rebateDeduction || 0), totalAmount));
-  const deduction = itemDeductionTotal > 0
-    ? Math.min(toMoney(itemRebateAllocations.reduce((sum, amount) => sum + amount, 0)), totalAmount)
-    : Math.min(toMoney(rebateDeduction || 0), totalAmount);
-  const actualTotal = totalAmount - deduction;
   const normalizedFreightPlatformId = freightPlatformId || freight_platform_id || '';
   const normalizedFreightPlatformName = freightPlatformName || freight_platform_name || '';
   const normalizedFreightAmount = toMoney(freightAmount === undefined ? freight_amount : freightAmount);
@@ -1545,9 +1557,11 @@ async function createRequest(ctx) {
     attributes: ['store_id', 'distributor_id', 'region_id']
   });
   if (!purchaseStore?.distributor_id) ctx.throw(400, '采购门店未绑定经销商');
+  const basis = purchaseBasis.prepare({ ...ctx.request.body, invoiceType: normalizedInvoiceType }, items, purchaseStore.distributor_id, isDraft);
+  const { totalAmount, itemRebateAllocations, deduction, actualTotal } = purchaseAmounts(basis, items, rebateDeduction);
 
   try {
-    await validatePurchaseAllocations(items, finalStoreId);
+    await validatePurchaseAllocations(items, finalStoreId, null, purchaseStore.distributor_id);
   } catch (error) {
     ctx.throw(400, error.message);
   }
@@ -1603,7 +1617,7 @@ async function createRequest(ctx) {
       gross_profit_pricing_reason: null,
       goods_type_id: canonicalGoodsTypeId,
       product_type: canonicalProductType,
-      invoice_type: normalizedInvoiceType,
+      ...basis.header,
       ...shipping,
       payment_method: normalizedPaymentMethod,
       supplier_chat_screenshot_ids: screenshotIds.length ? JSON.stringify(screenshotIds) : null,
@@ -1636,9 +1650,8 @@ async function createRequest(ctx) {
         ctx.throw(400, `第${itemIndex + 1}个商品选择按公司定价，但商品未维护有效公司定价`);
       }
       const isUsedProduct = Boolean(item.isUsedProduct || item.is_used_product);
-      const quantity = item.quantity || 0;
-      const unitPrice = item.price || 0;
-      const subtotal = unitPrice * quantity;
+      const { quantity, price: unitPrice, cents, zeroCostProof } = basis.rows[itemIndex];
+      const subtotal = cents == null ? null : cents / 100;
 
       await PurchaseRequestItem.create({
         request_id: requestId,
@@ -1656,6 +1669,7 @@ async function createRequest(ctx) {
         quantity: quantity,
         unit_price: unitPrice,
         subtotal: subtotal,
+        zero_cost_proof: zeroCostProof,
         rebate_deduction: itemRebateAllocations[itemIndex] || 0,
         goods_type_id: canonicalGoodsTypeId,
         product_type: canonicalProductType,
@@ -1686,6 +1700,7 @@ async function createRequest(ctx) {
       businessNo: requestNo,
       action: isDraft ? 'draft_created' : 'submitted',
       toStatus: isDraft ? 'draft' : 'pending',
+      detail: { ...basis.header, supplierId, distributorId: purchaseStore.distributor_id, pricePending: basis.incomplete },
       user,
       transaction
     });
@@ -1713,13 +1728,14 @@ function canSubmitDraft(user, request) {
   return privileged || operatorNames.includes(String(request.apply_user || ''));
 }
 
-async function validateDraftSubmission(request, ctx) {
+async function validateDraftSubmission(request, ctx, transaction) {
   if (!request.supplier_id) ctx.throw(400, '提交采购申请前请选择供应商');
   validatePurchaseInvoiceType(ctx, request.invoice_type);
   if (!request.items || request.items.length === 0) ctx.throw(400, '请添加商品明细');
+  purchaseBasis.validateStored(request, request.items);
   assertPurchaseAllocationStoresVisible(ctx, request.items, request.store_id);
   try {
-    await validatePurchaseAllocations(request.items, request.store_id);
+    await validatePurchaseAllocations(request.items, request.store_id, transaction, request.distributor_id);
   } catch (error) {
     ctx.throw(400, error.message);
   }
@@ -1757,13 +1773,16 @@ async function validateDraftSubmission(request, ctx) {
 async function submitRequestDraft(ctx) {
   const { requestId } = ctx.params;
   const user = ctx.state.user;
+  return sequelize.transaction(async transaction => {
   const request = await PurchaseRequest.findByPk(requestId, {
-    include: [{ model: PurchaseRequestItem, as: 'items' }]
+    transaction, lock: transaction.LOCK.UPDATE
   });
   if (!request) ctx.throw(404, '采购申请不存在');
   assertStoreVisible(ctx, request.store_id);
   if (request.status !== 'draft') ctx.throw(400, '只有草稿状态的采购申请可以提交');
   if (!canSubmitDraft(user, request)) ctx.throw(403, '只有草稿创建人、店长或管理员可以提交');
+  request.items = await PurchaseRequestItem.findAll({ where: { request_id: requestId },
+    order: [['item_id', 'ASC']], transaction, lock: transaction.LOCK.UPDATE });
 
   const shipping = await require('../finance/freightService').shipment({
     platformId: request.freight_platform_id, platformName: request.freight_platform_name,
@@ -1772,9 +1791,9 @@ async function submitRequestDraft(ctx) {
   Object.assign(request, shipping);
   const usedDraftItems = (request.items || []).filter(item => Number(item.is_used_product) === 1 && !item.product_id);
   usedDraftItems.forEach(item => { item.product_id = '__USED_PRODUCT__'; });
-  const goodsType = await validateDraftSubmission(request, ctx);
-  await assertSupplierCostModes(ctx, request.supplier_id, request.items || []);
-  const draftProductSnapshots = await loadPurchaseProductSnapshots(request.items || []);
+  const goodsType = await validateDraftSubmission(request, ctx, transaction);
+  await assertSupplierCostModes(ctx, request.supplier_id, request.items || [], transaction);
+  const draftProductSnapshots = await loadPurchaseProductSnapshots(request.items || [], transaction);
   for (const [index, item] of (request.items || []).entries()) {
     if (Number(item.is_used_product) === 1 || item.gross_profit_cost_mode !== 'COMPANY_PRICE') continue;
     const product = draftProductSnapshots.get(String(item.product_id || ''));
@@ -1783,11 +1802,11 @@ async function submitRequestDraft(ctx) {
     }
   }
   usedDraftItems.forEach(item => { item.product_id = null; });
-  await assertNewPurchasePnsAvailable(request.items);
-  await assertActivePurchaseProducts(request.items);
+  await assertNewPurchasePnsAvailable(request.items, transaction);
+  await assertActivePurchaseProducts(request.items, transaction);
   const deduction = Math.min(toMoney(request.rebate_deduction || 0), toMoney(request.total_amount || 0));
   if (deduction > 0) {
-    const currentBalance = await _getRebateBalance(request.supplier_id);
+    const currentBalance = await _getRebateBalance(request.supplier_id, transaction);
     if (deduction > currentBalance) ctx.throw(400, `返利余额不足，当前余额：￥${currentBalance.toFixed(2)}`);
     await recordRebateDeduction(
       request.supplier_id,
@@ -1795,7 +1814,8 @@ async function submitRequestDraft(ctx) {
       deduction,
       request.request_no,
       `采购申请 ${request.request_no} 返利抵扣`,
-      user.name || user.phone
+      user.name || user.phone,
+      transaction
     );
   }
 
@@ -1807,7 +1827,7 @@ async function submitRequestDraft(ctx) {
   request.submit_user = user.name || user.phone || String(user.staffId || '');
   request.submit_time = new Date();
   request.update_time = new Date();
-  await request.save();
+  await request.save({ transaction });
   await syncFreightRecord({
     sourceType: 'purchase',
     sourceId: request.request_id,
@@ -1819,7 +1839,8 @@ async function submitRequestDraft(ctx) {
     storeId: request.store_id,
     items: request.items,
     status: 'pending',
-    user
+    user,
+    transaction
   });
   await recordBusinessAction({
     businessType: 'purchase_request',
@@ -1828,10 +1849,13 @@ async function submitRequestDraft(ctx) {
     action: 'submitted',
     fromStatus: 'draft',
     toStatus: 'pending',
-    user
+    user,
+    detail: purchaseBasis.normalizeHeader(request),
+    transaction
   });
 
   ctx.body = { code: 0, message: '采购申请提交成功', requestId, requestNo: request.request_no, status: 'pending' };
+  });
 }
 
 async function deleteRequestDraft(ctx) {
@@ -1863,6 +1887,7 @@ async function updateRequestDraft(ctx) {
     freightPlatformId, freightPlatformName, freightAmount, freight_platform_id, freight_platform_name, freight_amount } = ctx.request.body;
   const request = await PurchaseRequest.findByPk(requestId);
   const usedProductPlaceholder = '__USED_PRODUCT__';
+  if (!Array.isArray(items) || items.some(item => !item || typeof item !== 'object')) ctx.throw(400, '请添加有效采购明细');
   if (Array.isArray(items)) {
     items.forEach(item => {
       if ((item.isUsedProduct || item.is_used_product) && !item.productId) item.productId = usedProductPlaceholder;
@@ -1885,12 +1910,13 @@ async function updateRequestDraft(ctx) {
   const previousStoreId = request.store_id;
   const targetStoreId = String(storeId || previousStoreId).trim();
   assertPurchaseAllocationStoresVisible(ctx, items, targetStoreId);
-  const targetStore = targetStoreId === previousStoreId ? null : await Store.findOne({
+  const targetStore = await Store.findOne({
     where: { store_id: targetStoreId, is_deleted: 0, status: 1 }
   });
-  if (targetStoreId !== previousStoreId && !targetStore?.distributor_id) ctx.throw(400, '请选择有效且已绑定经销商的采购门店');
+  if (!targetStore?.distributor_id) ctx.throw(400, '请选择有效且已绑定经销商的采购门店');
+  const basis = purchaseBasis.prepare({ ...ctx.request.body, invoiceType: normalizedInvoiceType }, items, targetStore.distributor_id, true);
   try {
-    await validatePurchaseAllocations(items, targetStoreId);
+    await validatePurchaseAllocations(items, targetStoreId, null, targetStore.distributor_id);
   } catch (error) {
     ctx.throw(400, error.message);
   }
@@ -1905,15 +1931,7 @@ async function updateRequestDraft(ctx) {
     : await GoodsType.findOne({ where: { name: productType, status: 1 } });
   const canonicalGoodsTypeId = goodsType?.goods_type_id || goodsTypeId || null;
   const canonicalProductType = goodsType?.name || productType || '';
-  const totalAmount = toMoney(items.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0), 0));
-  const rawItemDeductions = items.map(item => toMoney(item.rebateDeduction || 0));
-  const itemDeductionTotal = toMoney(rawItemDeductions.reduce((sum, amount) => sum + amount, 0));
-  const itemRebateAllocations = itemDeductionTotal > 0
-    ? rawItemDeductions.map((amount, index) => Math.min(amount, toMoney(Number(items[index].price || 0) * Number(items[index].quantity || 0))))
-    : allocateRebateByItems(items, Math.min(toMoney(rebateDeduction || 0), totalAmount));
-  const deduction = itemDeductionTotal > 0
-    ? Math.min(toMoney(itemRebateAllocations.reduce((sum, amount) => sum + amount, 0)), totalAmount)
-    : Math.min(toMoney(rebateDeduction || 0), totalAmount);
+  const { totalAmount, itemRebateAllocations, deduction, actualTotal } = purchaseAmounts(basis, items, rebateDeduction);
   const normalizedFreightPlatformId = freightPlatformId || freight_platform_id || '';
   const normalizedFreightPlatformName = freightPlatformName || freight_platform_name || '';
   const normalizedFreightAmount = toMoney(freightAmount === undefined ? freight_amount : freightAmount);
@@ -1943,11 +1961,11 @@ async function updateRequestDraft(ctx) {
       purchaseItemModeByProduct.set(productId, mode);
     });
     await request.update({
-      ...(targetStore ? { store_id: targetStoreId, distributor_id: targetStore.distributor_id } : {}),
+      store_id: targetStoreId, distributor_id: targetStore.distributor_id,
       supplier_id: supplierId || null,
       gross_profit_use_standard_price: null,
       gross_profit_pricing_reason: null,
-      invoice_type: normalizedInvoiceType,
+      ...basis.header,
       ...shipping,
       payment_method: paymentMethod || 'COMPANY_CREDIT',
       goods_type_id: canonicalGoodsTypeId,
@@ -1955,7 +1973,7 @@ async function updateRequestDraft(ctx) {
       reason: remark || '',
       total_amount: totalAmount,
       rebate_deduction: deduction,
-      actual_total: totalAmount - deduction,
+      actual_total: actualTotal,
       freight_amount: normalizedFreightAmount,
       update_time: new Date()
     }, { transaction });
@@ -1978,9 +1996,10 @@ async function updateRequestDraft(ctx) {
         gross_profit_cost_mode: submittedCostMode,
         direct_inbound: Number(item.directInbound || item.direct_inbound) ? 1 : 0,
         direct_inbound_sn_code: normalizeSnCode(item.directInboundSnCode || item.direct_inbound_sn_code || '') || null,
-        quantity: Number(item.quantity),
-        unit_price: Number(item.price || 0),
-        subtotal: Number(item.price || 0) * Number(item.quantity || 0),
+        quantity: basis.rows[index].quantity,
+        unit_price: basis.rows[index].price,
+        subtotal: basis.rows[index].cents == null ? null : basis.rows[index].cents / 100,
+        zero_cost_proof: basis.rows[index].zeroCostProof,
         rebate_deduction: itemRebateAllocations[index] || 0,
         goods_type_id: canonicalGoodsTypeId,
         product_type: canonicalProductType,
@@ -2003,16 +2022,11 @@ async function updateRequestDraft(ctx) {
       user,
       transaction
     });
-  });
-
-  await recordBusinessAction({
-    businessType: 'purchase_request',
-    businessId: request.request_id,
-    businessNo: request.request_no,
-    action: 'draft_saved',
-    fromStatus: 'draft',
-    toStatus: 'draft',
-    user
+    await recordBusinessAction({
+      businessType: 'purchase_request', businessId: request.request_id, businessNo: request.request_no,
+      action: 'draft_saved', fromStatus: 'draft', toStatus: 'draft', user, transaction,
+      detail: { ...basis.header, supplierId, distributorId: targetStore.distributor_id, pricePending: basis.incomplete }
+    });
   });
   ctx.body = { code: 0, message: '采购申请草稿已保存', requestId, requestNo: request.request_no, status: 'draft' };
 }
@@ -2078,7 +2092,7 @@ async function approveRequest(ctx) {
   const { status, comment, newProductCategories } = ctx.request.body;
   const user = ctx.state.user;
 
-  const request = await PurchaseRequest.findByPk(requestId, {
+  let request = await PurchaseRequest.findByPk(requestId, {
     include: [{ model: PurchaseRequestItem, as: 'items' }]
   });
   if (!request) {
@@ -2093,9 +2107,6 @@ async function approveRequest(ctx) {
     .filter(item => item && item.itemId && item.categoryId)
     .map(item => [String(item.itemId), String(item.categoryId)]));
 
-  const transaction = await sequelize.transaction();
-  let transactionCommitted = false;
-  const directInboundExecutions = [];
   const items = request.items.map(item => ({
     productId: item.product_id,
     productName: item.product_name,
@@ -2113,6 +2124,9 @@ async function approveRequest(ctx) {
     assertUsedProductDirectInbound(ctx, item);
     if ((!item.productId && !isUsedProduct) || (isUsedProduct && !String(item.productName || item.product_name || '').trim()) || Number(item.quantity) <= 0) ctx.throw(400, '商品名称、价格和数量不能为空');
   }
+  const transaction = await sequelize.transaction();
+  let transactionCommitted = false;
+  const directInboundExecutions = [];
   try {
   // 审批状态校验和入库单生成必须串行执行，避免重复点击或客户端重试
   // 同时通过两次审批并各自生成一套入库单。
@@ -2141,21 +2155,30 @@ async function approveRequest(ctx) {
     }
   }
 
+  request = lockedRequest;
+  if (status === 'approved') {
+    request.items = await PurchaseRequestItem.findAll({ where: { request_id: requestId }, order: [['item_id', 'ASC']],
+      transaction, lock: transaction.LOCK.UPDATE });
+    if (!request.items.length) ctx.throw(409, '采购明细已变化，请刷新后核对');
+  }
   const finalApprovalStep = await advanceApproval(ctx, 'purchase_request', lockedRequest, transaction, status, comment);
   let saleOrder;
   if (lockedRequest.display_sale && status==='approved') {
     const edit=ctx.request.body.purchaseEdits;
     if (!edit || edit.paymentMethod!=='COMPANY_CREDIT' || !['专票13%','收据'].includes(edit.invoiceType)
         || !Array.isArray(edit.items) || edit.items.length!==1) ctx.throw(400,'请在铺货采购详情确认票种和计价方式');
-    request.items=await PurchaseRequestItem.findAll({where:{request_id:requestId},transaction,lock:transaction.LOCK.UPDATE});
-    await request.update({invoice_type:edit.invoiceType,payment_method:edit.paymentMethod},{transaction});
+    const header = purchaseBasis.normalizeHeader(edit);
+    await request.update({...header,payment_method:edit.paymentMethod},{transaction});
     await assertActivePurchaseProducts(request.items,transaction);
     saleOrder=await displaySale.prepare(ctx,request,transaction);
   }
-  if (status === 'approved' && ctx.request.body.purchaseEdits !== undefined) {
-    if (!lockedRequest.display_sale) request.set({ invoice_type: lockedRequest.invoice_type, payment_method: lockedRequest.payment_method });
-    request.items = await PurchaseRequestItem.findAll({ where: { request_id: requestId }, transaction, lock: transaction.LOCK.UPDATE });
+  if (status === 'approved') {
+    if (ctx.request.body.purchaseEdits === undefined && request.items.some(purchaseBasis.needsZeroReview)) {
+      ctx.throw(400, '请打开采购详情，逐行确认零元商品权属和凭据');
+    }
     await applyPurchaseApprovalEdits(ctx, request, transaction);
+    purchaseBasis.validateStored(request, request.items);
+    await assertSupplierCostModes(ctx, request.supplier_id, request.items, transaction);
   }
   if (!finalApprovalStep) {
     await transaction.commit(); transactionCommitted = true; return;
@@ -2163,7 +2186,6 @@ async function approveRequest(ctx) {
   if (lockedRequest.display_sale) {
     if (status==='rejected') await displaySale.release(lockedRequest,user,transaction);
     else {
-      await assertSupplierCostModes(ctx,request.supplier_id,request.items,transaction);
       await displaySale.setStatus([request.items[0].source_sn_id],displaySale.HOLD,'in_stock',transaction);
     }
   }
@@ -2237,7 +2259,7 @@ async function approveRequest(ctx) {
       ? 0
       : Math.max(0, Number(purchaseSupplier?.gross_profit_uplift_amount || 0));
     await ensurePayableForApprovedRequest(request, user, transaction);
-    await validatePurchaseAllocations(request.items, request.store_id, transaction);
+    await validatePurchaseAllocations(request.items, request.store_id, transaction, request.distributor_id);
     for (const item of request.items) {
       if (typeof item.changed === 'function' && item.changed('store_allocations')) {
         await item.save({ transaction, fields: ['store_allocations'] });
@@ -2263,6 +2285,13 @@ async function approveRequest(ctx) {
         targetLocation: conversion.targetLocation,
         transaction
       });
+      const directReceipt = {
+        productId: conversion.item.product_id, purchaseId: request.request_id, purchaseNo: request.request_no,
+        purchaseItemId: conversion.item.item_id, supplierId: request.supplier_id,
+        source: 'special_warehouse_purchase', unitCost: Number(conversion.item.unit_price),
+        invoiceType: request.invoice_type, quoteTaxMode: request.quote_tax_mode, agreedTaxRate: request.agreed_tax_rate,
+        purchaseBasisVersion: request.purchase_basis_version, zeroCostConfirmed: Number(conversion.item.unit_price) === 0
+      };
       await conversion.sn.update({
         location_id: conversion.targetLocation.location_id,
         inventory_type: targetInventoryType,
@@ -2273,7 +2302,16 @@ async function approveRequest(ctx) {
         gross_profit_uplift_amount: purchaseUpliftFor(conversion.item),
         source_type: 'PURCHASED_FROM_SPECIAL_WAREHOUSE',
         update_time: new Date()
-      }, { transaction });
+      }, { transaction, foundationReceipt: directReceipt });
+      if (!saleOrder) await displaySale.confirmDirectReceipt(conversion.sn, directReceipt, user, transaction);
+      if (directReceipt.zeroCostConfirmed) {
+        await recordBusinessAction({ businessType: 'sn', businessId: String(conversion.sn.sn_id),
+          businessNo: request.request_no, action: 'zero_cost_purchase_received', user,
+          comment: '特殊仓转自有沿用本次零元采购审批', detail: {
+            requestId, requestItemId: conversion.item.item_id, productId: conversion.item.product_id,
+            proof: conversion.item.zero_cost_proof, after: { inbound_price: 0 }
+          }, transaction });
+      }
       await SnLog.create({
         log_id: generateUUID(),
         sn_id: conversion.sn.sn_id,
@@ -2355,7 +2393,7 @@ async function approveRequest(ctx) {
 
       const totalQuantity = items.reduce((sum, item) => sum + (item.allocatedQuantity || item.quantity), 0);
       const totalAmount = items.reduce((sum, item) => 
-        sum + (item.unit_price || 0) * (item.allocatedQuantity || item.quantity), 0);
+        sum + Number(item.unit_price) * (item.allocatedQuantity || item.quantity), 0);
 
       // 创建入库单
       await Inbound.create({

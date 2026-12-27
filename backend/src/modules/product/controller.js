@@ -39,6 +39,10 @@ const { getUserRoles } = require('../../middleware/permission');
 const { accessibleDistributorIds } = require('../../utils/distributorScope');
 const { advance: advanceApproval } = require('../approval/businessRuntime');
 const { sendExcel } = require('../../utils/excelExport');
+const stockAverages = require('./stockAverages');
+const { knownCost } = require('../../utils/costKnowledge');
+const { recordBusinessAction } = require('../../utils/businessActionLog');
+const masterCost = price => knownCost(price?.cost_price, Number(price?.cost_price_locked) === 1);
 
 // 字段标识到数据库列名的映射（field_key → DB column）
 const FIELD_TO_COLUMN = {
@@ -1844,7 +1848,6 @@ async function buildPriceProductWhere(query, scope = []) {
 }
 
 async function getPriceList(ctx) {
-  await applyPendingProductPriceChanges();
 
   const { page = 1, pageSize = 20 } = ctx.query;
   const productWhere = await buildPriceProductWhere(ctx.query, ctx.state.user?.accessibleStoreIds || []);
@@ -1881,6 +1884,7 @@ async function getPriceList(ctx) {
   }
 
   const policySettlementPrices = await require('./policySettlementPrices').loadPolicySettlementPrices(rows, barcodeRows);
+  const averages = await stockAverages.load(productIds, ctx.state.user);
 
   const list = rows.map(p => ({
     product_id: p.product_id,
@@ -1896,11 +1900,13 @@ async function getPriceList(ctx) {
     policy_settlement_prices: policySettlementPrices.get(p.product_id) || [],
     retail_price: p.ProductPrice ? p.ProductPrice.retail_price : 0,
     min_sale_price: p.ProductPrice ? p.ProductPrice.min_sale_price : 0,
-    cost_price: p.ProductPrice ? p.ProductPrice.cost_price : 0,
+    ...stockAverages.describe(averages, p.product_id),
+    cost_price: masterCost(p.ProductPrice),
     cost_price_locked: p.ProductPrice ? Number(p.ProductPrice.cost_price_locked || 0) : 0,
-    output_tax_rate: p.ProductPrice ? p.ProductPrice.output_tax_rate : 0.13,
-    input_tax_rate: p.ProductPrice ? p.ProductPrice.input_tax_rate : 0.13,
-    input_tax_deductible: p.ProductPrice ? Number(p.ProductPrice.input_tax_deductible) : 1,
+    output_tax_rate: p.ProductPrice?.output_tax_rate ?? null,
+    input_tax_rate: p.ProductPrice?.input_tax_rate ?? null,
+    input_tax_deductible: p.ProductPrice?.input_tax_deductible == null ? null : Number(p.ProductPrice.input_tax_deductible),
+
     gross_profit_cost_mode: p.gross_profit_cost_mode || 'PURCHASE_PRICE'
   }));
 
@@ -1908,15 +1914,21 @@ async function getPriceList(ctx) {
 }
 
 async function exportCostPrices(ctx) {
-  await applyPendingProductPriceChanges();
-
   const productWhere = await buildPriceProductWhere(ctx.query, ctx.state.user?.accessibleStoreIds || []);
+  if (ctx.query.categoryId) {
+    const categoryIds = await resolveCategorySubtreeIds(ctx.query.categoryId);
+    const categoryPath = await resolveCategoryPath(ctx.query.categoryId);
+    productWhere[Op.and].push({ [Op.or]: [
+      { category_id: { [Op.in]: categoryIds } },
+      ...(categoryPath ? [{category_path_legacy:{[Op.like]:categoryPath + '%'}}, {category:{[Op.like]:categoryPath + '%'}}] : [])
+    ] });
+  }
   const products = await Product.findAll({
     where: productWhere,
     attributes: ['product_id', 'product_code', 'manufacturer_code', 'name', 'unit', 'category'],
     include: [
       { model: ProductPn, attributes: ['pn_id', 'pn_code', 'is_primary'], where: { status: 1, is_deleted: 0 }, required: false },
-      { model: ProductPrice, attributes: ['standard_price', 'cost_price'] }
+      { model: ProductPrice, attributes: ['standard_price', 'cost_price', 'cost_price_locked'] }
     ],
     order: [[sequelize.literal(productSearch.expressions(sequelize, ctx.query.keyword, 'Product', ctx.state.user?.accessibleStoreIds || []).rank), 'ASC'], [sequelize.literal(productSearch.stock(sequelize, 'Product', ctx.state.user?.accessibleStoreIds || [])), 'DESC'], ['product_id', 'ASC']]
   });
@@ -1941,24 +1953,38 @@ async function exportCostPrices(ctx) {
     manufacturerCodeMap.set(row.product_id, codes);
   }
 
-  const rows = products.map(product => ({
-    '商品编码': product.product_code,
-    '厂商编码': productPnCodes(product, product.ProductPns || [], (manufacturerCodeMap.get(product.product_id) || []).map(code => ({type:'manufacturer',code}))).join(', '),
-    '商品名称': product.name,
-    '分类': product.category || '',
-    '单位': product.unit || '',
-    '库存成本': Number(product.ProductPrice?.cost_price || 0),
-    '产品定价': Number(product.ProductPrice?.standard_price || 0)
-  }));
-
-  sendExcel(
-    ctx,
-    rows,
-    ['商品编码', '厂商编码', '商品名称', '分类', '单位', '库存成本', '产品定价'],
-    `商品成本导出_${new Date().toISOString().slice(0, 10)}.xlsx`,
-    '商品成本'
-  );
+  const averages = await stockAverages.load(productIds, ctx.state.user);
+  const rows = products.flatMap(product => {
+    const {stock_averages: groups, stock_message} = stockAverages.describe(averages, product.product_id);
+    const codes = productPnCodes(product, product.ProductPns || [], (manufacturerCodeMap.get(product.product_id) || []).map(code => ({type:'manufacturer',code})));
+    return (groups.length ? groups : [{reason:stock_message}]).map(g => ({
+      '商品编码': product.product_code,
+      '厂商编码': codes.join(', '),
+      '商品名称': product.name,
+      '分类': product.category || '',
+      '单位': product.unit || '',
+      '经销商': g.distributorName || '',
+      '经销商ID': g.distributorId || '',
+      '自有在库': g.quantity ?? (stock_message === '无库存' ? 0 : null),
+      '排除件数': g.excluded ?? null,
+      '成本已核件数': g.costCovered ?? null,
+      '其中零成本': g.zeroQuantity ?? null,
+      '在库采购均价': g.purchaseAverage ?? null,
+      '可测算件数': g.netCovered ?? null,
+      '预计扣税后均价': g.netAverage ?? null,
+      '说明': g.reason || '',
+      '主档成本': masterCost(product.ProductPrice),
+      '成本锁定': Number(product.ProductPrice?.cost_price_locked) === 1 ? '是' : '否',
+      '产品定价': product.ProductPrice?.standard_price ?? null
+    }));
+  });
+  sendExcel(ctx, rows,
+    ['商品编码','厂商编码','商品名称','分类','单位','经销商','经销商ID','自有在库','排除件数','成本已核件数',
+      '其中零成本','在库采购均价','可测算件数','预计扣税后均价','说明','主档成本','成本锁定','产品定价'],
+    `商品成本导出_${new Date().toISOString().slice(0, 10)}.xlsx`, '商品成本',
+    {autoFilter:true,columnWidths:{商品名称:44,说明:46,经销商ID:36},textHeaders:['商品编码','经销商ID']});
 }
+
 
 async function setPrice(ctx) {
   const { productId, standardPrice, retailPrice, minSalePrice, outputTaxRate, inputTaxRate, inputTaxDeductible } = ctx.request.body;
@@ -2158,84 +2184,60 @@ async function calculateFifoCost(productId, { transaction = null, requireComplet
   return fifoRemainingAverageCost(batches || [], currentStockQty, { requireComplete });
 }
 
+// Old clients also call these endpoints when opening the price list. All
+// variants return a current preview, without creating or updating price rows.
+async function previewCosts(productIds, user) {
+  const ids = [...new Set(productIds)];
+  const prices = await ProductPrice.findAll({ where:{product_id:ids,status:1},
+    attributes:['product_id','cost_price_locked'],raw:true });
+  const locked = new Map(prices.map(p => [p.product_id,Number(p.cost_price_locked) === 1]));
+  const averages = await stockAverages.load(ids, user);
+  return ids.map(productId => {
+    const data = stockAverages.describe(averages, productId);
+    const groups = data.stock_averages;
+    return { productId, ...data, locked:locked.get(productId) || false,
+      costPrice:groups.length === 1 ? groups[0].purchaseAverage : null };
+  });
+}
+
 async function refreshCostPrice(ctx) {
   const { productId } = ctx.params;
-
-  const product = await Product.findOne({ where: { product_id: productId, is_deleted: 0 } });
-  if (!product) {
-    ctx.throw(404, '商品不存在');
-  }
-
-  let price = await ProductPrice.findOne({ where: { product_id: productId } });
-  if (price && Number(price.cost_price_locked || 0) === 1) {
-    ctx.body = { code: 0, costPrice: Number(price.cost_price || 0), locked: true, message: '库存成本已锁定，未执行自动重算' };
-    return;
-  }
-  const costPrice = await calculateFifoCost(productId);
-  if (price) {
-    await price.update({
-      cost_price: costPrice,
-      ...(Number(price.standard_price || 0) <= 0 && costPrice > 0 ? { standard_price: costPrice } : {})
-    });
-  } else {
-    await ProductPrice.create({
-      price_id: generateUUID(),
-      product_id: productId,
-      cost_price: costPrice,
-      standard_price: costPrice,
-      min_sale_price: 0
-    });
-  }
-
-  ctx.body = { code: 0, costPrice, message: '成本价刷新成功' };
+  const product = await Product.findOne({ where:{product_id:productId,is_deleted:0},attributes:['product_id'] });
+  if (!product) ctx.throw(404, '商品不存在');
+  const [result] = await previewCosts([productId], ctx.state.user);
+  ctx.body = { code:0, ...result, message:'在库均价已刷新，未修改价格档案' };
 }
 
 async function batchRefreshCost(ctx) {
   const { productIds } = ctx.request.body;
-
-  if (!productIds || !Array.isArray(productIds) || productIds.length === 0) {
+  if (!Array.isArray(productIds) || !productIds.length || productIds.some(id => typeof id !== 'string' || !id.trim())) {
     ctx.throw(400, '请提供商品ID列表');
   }
-
-  const results = [];
-  for (const productId of productIds) {
-    let price = await ProductPrice.findOne({ where: { product_id: productId } });
-    if (price && Number(price.cost_price_locked || 0) === 1) {
-      results.push({ productId, costPrice: Number(price.cost_price || 0), locked: true });
-      continue;
-    }
-    const costPrice = await calculateFifoCost(productId);
-    if (price) {
-      await price.update({
-        cost_price: costPrice,
-        ...(Number(price.standard_price || 0) <= 0 && costPrice > 0 ? { standard_price: costPrice } : {})
-      });
-    } else {
-      await ProductPrice.create({
-        price_id: generateUUID(),
-        product_id: productId,
-        cost_price: costPrice,
-        standard_price: costPrice,
-        min_sale_price: 0
-      });
-    }
-    results.push({ productId, costPrice });
-  }
-
-  ctx.body = { code: 0, data: results, message: '批量刷新成本价完成' };
+  ctx.body = { code:0, data:await previewCosts(productIds, ctx.state.user), message:'在库均价已刷新，未修改价格档案' };
 }
+
 
 async function setCostPriceLock(ctx) {
   const { productId, locked, costPrice } = ctx.request.body || {};
   if (!productId || typeof locked !== 'boolean') ctx.throw(400, '缺少商品ID或锁定状态');
-  if (costPrice !== undefined && (!Number.isFinite(Number(costPrice)) || Number(costPrice) < 0)) ctx.throw(400, '库存成本必须为大于等于0的数字');
-  const price = await ProductPrice.findOne({ where: { product_id: productId } });
-  if (!price) ctx.throw(404, '商品价格记录不存在');
-  const update = { cost_price_locked: locked ? 1 : 0 };
-  if (costPrice !== undefined) update.cost_price = moneyNumber(costPrice);
-  await price.update(update);
-  ctx.body = { code: 0, data: { productId, locked, costPrice: Number(update.cost_price ?? price.cost_price) }, message: locked ? '库存成本锁定成功' : '已解除库存成本锁定' };
+  await sequelize.transaction(async transaction => {
+    const price = await ProductPrice.findOne({where:{product_id:productId,status:1},transaction,lock:transaction.LOCK.UPDATE});
+    if (!price) ctx.throw(404, '商品价格记录不存在');
+    const previous = Number(price.cost_price_locked) === 1;
+    const amount = masterCost(price);
+    if (locked && amount == null) ctx.throw(400, '缺少主档成本依据，不能锁定空值或默认零价');
+    if (costPrice !== undefined && (isEmptyCell(costPrice) || Number(costPrice) !== amount)) {
+      ctx.throw(409, '主档成本已变化，锁定操作不能改写成本，请刷新');
+    }
+    if (previous !== locked) {
+      await price.update({cost_price_locked:locked ? 1 : 0}, {transaction});
+      await recordBusinessAction({businessType:'product_price',businessId:price.price_id,action:'cost_lock',
+        user:ctx.state.user,detail:{productId,previous,locked,amount},transaction});
+    }
+    ctx.body = {code:0,data:{productId,locked,costPrice:masterCost(price)},message:locked ? '主档成本已锁定' : '已解除锁定'};
+  });
 }
+
 
 // ===== 其他 =====
 
@@ -2590,7 +2592,6 @@ async function validatePriceImportRows(rows) {
 
 async function validateImportPrices(ctx) {
   const rows = await parsePriceImportRows(ctx);
-  await applyPendingProductPriceChanges();
   const validation = await validatePriceImportRows(rows);
 
   ctx.body = {
@@ -2811,7 +2812,6 @@ async function recoverProductImportTasks() {
 }
 
 async function getPriceChangeHistory(ctx) {
-  await applyPendingProductPriceChanges();
 
   const { productId, page = 1, pageSize = 20 } = ctx.query;
   const where = {};
@@ -2950,44 +2950,28 @@ async function importCostRefresh(ctx) {
       if (productCode) productWhere.product_code = productCode;
       else productWhere.name = productName;
 
-      const product = await Product.findOne({ where: productWhere });
-      if (!product) {
-        results.failed++;
-        results.errors.push({ row: index + 2, product: row, message: '商品不存在' });
-        continue;
-      }
-
       const costRaw = getRowValue(row, ['成本价', '成本价格', '库存成本', 'cost_price', 'costPrice']);
-      const importedCostPrice = parseMoney(costRaw);
-      if (costRaw !== undefined && (importedCostPrice === null || importedCostPrice < 0)) {
-        results.failed++;
-        results.errors.push({ row: index + 2, product: row, message: '成本价必须是大于等于0的数字' });
-        continue;
+      if (isEmptyCell(costRaw)) throw new Error('未填写成本价，已跳过。查看在库均价请直接刷新价格列表');
+      const text = String(costRaw).trim().replace(/^[￥¥]/,'');
+      if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(text) || Number(text) <= 0) {
+        throw new Error('主档成本须为正数且最多两位小数，真实零成本请按原始凭证核实');
       }
-      // 兼容旧模板：未填写成本价时仍按库存入库价加权刷新；填写后以导入值为准。
-      const existingPrice = await ProductPrice.findOne({ where: { product_id: product.product_id } });
-      if (Number(existingPrice?.cost_price_locked || 0) === 1 && importedCostPrice === null) {
-        results.success++;
-        continue;
-      }
-      const costPrice = importedCostPrice === null
-        ? await calculateFifoCost(product.product_id)
-        : moneyNumber(importedCostPrice);
-
-      if (existingPrice) {
-        await existingPrice.update({
-          cost_price: costPrice,
-          ...(Number(existingPrice.standard_price || 0) <= 0 && costPrice > 0 ? { standard_price: costPrice } : {})
-        });
-      } else {
-        await ProductPrice.create({
-          price_id: generateUUID(),
-          product_id: product.product_id,
-          cost_price: costPrice,
-          standard_price: costPrice,
-          min_sale_price: 0
-        });
-      }
+      const evidence = String(getRowValue(row, ['成本依据','原单号','凭证号','依据说明']) || '').trim();
+      if (!evidence) throw new Error('请填写成本依据，例如采购单号和明细行号');
+      const products = await Product.findAll({where:productWhere,attributes:['product_id','name'],limit:2,raw:true});
+      if (products.length !== 1) throw new Error('商品不存在或名称不唯一，请核对商品编码');
+      const productId = products[0].product_id;
+      if (productName && products[0].name !== productName) throw new Error('商品编码和名称不一致');
+      await sequelize.transaction(async transaction => {
+        const price = await ProductPrice.findOne({where:{product_id:productId,status:1},transaction,lock:transaction.LOCK.UPDATE});
+        if (!price) throw new Error('请先维护商品定价，成本导入不能建立默认公司价');
+        if (Number(price.cost_price_locked) === 1) throw new Error('主档成本已锁定，未修改');
+        const before = price.cost_price, after = Number(text);
+        if (Number(before) === after) return;
+        await price.update({cost_price:after},{transaction});
+        await recordBusinessAction({businessType:'product_price',businessId:price.price_id,action:'import_master_cost',
+          user:ctx.state.user,detail:{productId,before,after,evidence,row:index+2},transaction});
+      });
 
       results.success++;
     } catch (error) {
@@ -2996,7 +2980,7 @@ async function importCostRefresh(ctx) {
     }
   }
 
-  ctx.body = { code: 0, data: results, message: '成本批量刷新完成' };
+  ctx.body = { code: 0, data: results, message: '主档成本导入完成' };
 }
 
 async function getPnList(ctx) {
@@ -3561,9 +3545,7 @@ async function exportProducts(ctx) {
   const { keyword, categoryId, exportType } = ctx.query;
   const isPriceExport = ['price', 'cost'].includes(String(exportType || '').trim().toLowerCase());
 
-  if (isPriceExport) {
-    await applyPendingProductPriceChanges();
-  }
+  if (isPriceExport) return exportCostPrices(ctx);
 
   // 构建查询条件（复用getProductList的逻辑）
   const where = { is_deleted: 0 };
@@ -3588,41 +3570,10 @@ async function exportProducts(ctx) {
     where,
     include: [
       { model: ProductBarcode, attributes: ['barcode_id', 'barcode_type', 'barcode_code'], where: { status: 1 }, required: false },
-      { model: ProductPn, attributes: ['pn_id', 'pn_code', 'is_primary'], where: { status: 1, is_deleted: 0 }, required: false },
-      ...(isPriceExport ? [{ model: ProductPrice, attributes: ['standard_price', 'cost_price'] }] : [])
+      { model: ProductPn, attributes: ['pn_id', 'pn_code', 'is_primary'], where: { status: 1, is_deleted: 0 }, required: false }
     ],
     order: [['create_time', 'DESC']]
   });
-
-  if (isPriceExport) {
-    const exportData = products.map(p => {
-      const manufacturerCodes = productPnCodes(p, p.ProductPns || [], p.ProductBarcodes || []);
-
-      return {
-        '商品编码': p.product_code,
-        '厂商编码': manufacturerCodes.join(', '),
-        '商品名称': p.name,
-        '分类': p.category || '',
-        '单位': p.unit || '',
-        '库存成本': Number(p.ProductPrice?.cost_price || 0),
-        '产品定价': Number(p.ProductPrice?.standard_price || 0)
-      };
-    });
-
-    const worksheet = XLSX.utils.json_to_sheet(exportData);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, '商品成本');
-    worksheet['!cols'] = [
-      { wch: 15 }, { wch: 25 }, { wch: 25 }, { wch: 20 }, { wch: 10 }, { wch: 12 }, { wch: 12 }
-    ];
-
-    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
-    const filename = `商品成本导出_${new Date().toISOString().slice(0, 10)}.xlsx`;
-    ctx.set('Content-Disposition', `attachment; filename="products.xlsx"; filename*=UTF-8''${encodeURIComponent(filename)}`);
-    ctx.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    ctx.body = buffer;
-    return;
-  }
 
   // 构建导出数据
   const exportData = products.map(p => {

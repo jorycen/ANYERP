@@ -115,7 +115,7 @@ test('原采购审批通过按实际单价生成一次未付应付，免二次�
   const {approveRequest}=require(path);
   const ctx={params:{requestId:request.request_id},state:{user:{...user,accessibleStoreIds:['S']}},
     throw:(code,message)=>{throw Error(message);},request:{body:{status:'approved',
-      displayPurchase:{supplierId:'SUP',unitPrice:'500.00'},purchaseEdits:{paymentMethod:'COMPANY_CREDIT',invoiceType:'收据',
+      displayPurchase:{supplierId:'SUP',unitPrice:'500.00'},purchaseEdits:{paymentMethod:'COMPANY_CREDIT',invoiceType:'收据',quoteTaxMode:'UNTAXED',agreedTaxRate:null,
       items:[{itemId:12,grossProfitCostMode:'PURCHASE_PRICE'}]}}}};
   await approveRequest(ctx);
   await approveRequest(ctx);

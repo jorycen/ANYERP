@@ -11,7 +11,7 @@ test('selection deduplicates ids, enforces batch limits, and sums exact cents',(
 test('batch expense submission reuses original transitions, locks each row, and reports independent failures',async t=>{
  const transaction={LOCK:{UPDATE:'UPDATE'}};
  t.mock.method(M.sequelize,'transaction',async fn=>fn(transaction));
- const rows={a:{expense_id:'a',status:'pending',distributor_id:'A'},b:{expense_id:'b',status:'paid',distributor_id:'A'},c:{expense_id:'c',status:'pending',distributor_id:'B'}};
+ const rows={a:{expense_id:'a',status:'pending',store_id:'s',create_user:'tester',invoice_type:'无发票',distributor_id:'A'},b:{expense_id:'b',status:'paid',distributor_id:'A'},c:{expense_id:'c',status:'pending',distributor_id:'B'}};
  for(const row of Object.values(rows))row.update=async patch=>Object.assign(row,patch);
  t.mock.method(M.Expense,'findByPk',async(id,options)=>{assert.equal(options.lock,'UPDATE');return rows[id];});
  const first=ctx({ids:['a','a','b','c']});await E.batchSubmitExpenses(first);

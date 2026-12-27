@@ -8,7 +8,9 @@ function fixture(t) {
   ].map(row => ({ ...row, toJSON() { return { ...this }; } }));
   const invoice = { invoice_id: 'I', invoice_no: 'NO', distributor_id: 'D', status: 'active', total_amount: 300,
     toJSON() { return { ...this }; }, async update(patch, options) { assert.equal(options.transaction, tx); Object.assign(this, patch); } };
-  t.mock.method(M.sequelize, 'query', async () => { throw new Error('Tests must not access a database'); });
+  t.mock.method(require('../src/modules/finance/invoiceProof'),'usage',async()=>[]);
+  t.mock.method(M.Distributor,'findByPk',async()=>({distributor_id:'D'}));
+  t.mock.method(M.sequelize, 'query', async sql => { if(sql.includes('FROM T_EXPENSE_INVOICE_EVIDENCE'))return []; throw new Error('Tests must not access a database'); });
   t.mock.method(M.sequelize, 'transaction', async callback => {
     const status = invoice.status;
     try { return await callback(tx); } catch (error) { invoice.status = status; throw error; }

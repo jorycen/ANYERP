@@ -538,7 +538,8 @@ async function submitExpenseLocked(ctx, transaction) {
 
         await record.update({
           status: 'pending_approval', submit_user: user.name, update_time: new Date(),
-          invoice_type: invoiceType, has_invoice: invoiceType === '无发票' ? 0 : 1
+          invoice_type: invoiceType, has_invoice: invoiceType !== '无发票' && !!String(record.invoice_no || '').trim() ? 1 : 0,
+          ...(invoiceType === '无发票' ? {invoice_no:'',invoice_tax_rate:null} : {})
         }, { transaction });
         await startExpenseApproval(record, user, transaction);
       }
@@ -556,8 +557,7 @@ async function submitExpenseLocked(ctx, transaction) {
     status: 'processing',
     submit_user: user.name,
     invoice_type: invoiceType,
-    has_invoice: invoiceType === '无发票' ? 0 : 1,
-    invoice_no: invoiceType === '无发票' ? '' : record.invoice_no
+    ...expenseInvoice.documentFields(record, invoiceType)
   }, {transaction});
 
   ctx.body = { code: 0, message: '报销申请已提交' };
@@ -577,6 +577,8 @@ async function payExpense(ctx) {
     if (record.payment_method === 'PROFIT_DEDUCTION') ctx.throw(400,'抵扣毛利费用不产生现金付款');
     if (record.payable_id) ctx.throw(400, '该费用已进入付款管理，请在付款管理中登记实际付款');
     if (record.status !== 'processing') ctx.throw(400, '当前状态不可付款');
+    if(!canAccessDistributor(user,record.distributor_id))ctx.throw(403,'无权支付该主体费用');
+    expenseInvoice.requireType(record.invoice_type);
 
     const settleAccountId = settlementAccountId || record.settlement_account_id;
     if (record.prepaid_expense_account_id && !settleAccountId) ctx.throw(400, '快递预付费用单须关联实际付款账户');
@@ -1028,9 +1030,7 @@ async function createExpense(ctx) {
       }),
       prepaid_expense_account_id: prepaidAccountId,
       affects_store_profit: !prepaidAccountId && affectsStoreProfit ? 1 : 0,
-      has_invoice: invoiceChoice && invoiceChoice !== '无发票' ? 1 : 0,
-      invoice_type: invoiceChoice,
-      invoice_no: invoiceChoice && invoiceChoice !== '无发票' ? String(invoiceNo || '').trim() : '',
+      ...expenseInvoice.documentFields(existingRecord, invoiceChoice, invoiceNo),
       expense_date: expenseDate || new Date(),
       attachment_urls: JSON.stringify(files),
       status: isDraft ? (existingRecord?.status === 'rejected' ? 'rejected' : 'draft') : 'pending_approval',
@@ -1531,8 +1531,7 @@ async function updateExpenseInvoiceType(ctx) {
     if (record.invoice_type === type && previousRate === rate) return;
     const previousInvoiceType = record.invoice_type;
     await record.update({
-      invoice_type: type, invoice_tax_rate: rate, has_invoice: type === '无发票' ? 0 : 1,
-      invoice_no: type === '无发票' ? '' : record.invoice_no, update_time: new Date()
+      invoice_type: type, ...expenseInvoice.documentFields(record,type), invoice_tax_rate: rate, update_time: new Date()
     }, { transaction });
     await recordBusinessAction({
       businessType: 'expense', businessId: record.expense_id, businessNo: record.expense_no,

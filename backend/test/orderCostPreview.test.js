@@ -134,7 +134,7 @@ test('非SN获赠与有价物料混库时冻结平均成本，不把最新获赠
 
 test('有SN回收配件按公司定价展示销售毛利，同时冻结逐件回收成本',async t=>{
   const {item}=fixture(t,250);item.sn_id='SN';item.sn_code='RAM1';
-  t.mock.method(M.ProductSn,'findAll',async()=>[{sn_id:'SN',sn_code:'RAM1',inbound_price:200,source_type:'SALES_COMPONENT_RECOVERY',gross_profit_use_standard_price:1}]);
+  t.mock.method(M.ProductSn,'findAll',async()=>[{sn_id:'SN',sn_code:'RAM1',product_id:'product',inbound_price:200,source_type:'SALES_COMPONENT_RECOVERY',gross_profit_use_standard_price:1}]);
   t.mock.method(M.Store,'findOne',async()=>null);
   const result=snapshotToResponse(await calculateAndSaveOrderGrossProfit('order',{persist:false,final:false}));
   assert.equal(result.productPricingDetails[0].purchasePrice,200);
@@ -196,7 +196,7 @@ test('zero actual SN cost and zero SN special price survive the full pricing loo
   const { item } = fixture(t, 1500);
   item.sn_id = 'sn';
   item.sn_code = 'SN';
-  t.mock.method(M.ProductSn, 'findAll', async () => [{ sn_id: 'sn', sn_code: 'SN', inbound_price: 0 }]);
+  t.mock.method(M.ProductSn, 'findAll', async () => [{ sn_id: 'sn', sn_code: 'SN', product_id: 'product', inbound_price: 0 }]);
   t.mock.method(M.Store, 'findOne', async () => ({ distributor_id: 'dist' }));
   t.mock.method(M.SnDistributorPrice, 'findAll', async () => [{ sn_id: 'sn', sn_code: 'SN', special_price: 0 }]);
   let response = snapshotToResponse(await calculateAndSaveOrderGrossProfit('order', { persist: false, final: false }));
@@ -214,7 +214,7 @@ test('unconfirmed SN zero does not inherit a different unit cost', async t => {
   const { item } = fixture(t, 1500);
   item.sn_id = 'sn'; item.sn_code = 'SN';
   t.mock.method(require('../src/utils/costKnowledge'), 'confirmedZeroSnIds', async () => new Set());
-  t.mock.method(M.ProductSn, 'findAll', async () => [{ sn_id: 'sn', sn_code: 'SN', inbound_price: 0 }]);
+  t.mock.method(M.ProductSn, 'findAll', async () => [{ sn_id: 'sn', sn_code: 'SN', product_id: 'product', inbound_price: 0 }]);
   t.mock.method(M.Product, 'findAll', async () => [{ product_id: 'product', gross_profit_cost_mode: 'PURCHASE_PRICE' }]);
   const response = snapshotToResponse(await calculateAndSaveOrderGrossProfit('order', { persist: false, final: false }));
   assert.equal(response.pricingComplete, false);

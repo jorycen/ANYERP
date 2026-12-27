@@ -15,8 +15,10 @@ test('商品采购开关缺列时，启动先补列并验证模型可查询', as
     throw new Error('remaining schema checks');
   });
   await assert.rejects(runSchemaMigrations(), /remaining schema checks/);
-  assert.match(statements[1], /^ALTER TABLE T_PRODUCT ADD COLUMN PURCHASE_ALLOWED TINYINT\(1\) NOT NULL DEFAULT 1/);
-  assert.equal(statements[2], 'SELECT PURCHASE_ALLOWED FROM T_PRODUCT LIMIT 0');
+  const added = statements.findIndex(sql => sql.startsWith('ALTER TABLE T_PRODUCT ADD COLUMN PURCHASE_ALLOWED'));
+  assert.ok(added > 0);
+  assert.match(statements[added], /^ALTER TABLE T_PRODUCT ADD COLUMN PURCHASE_ALLOWED TINYINT\(1\) NOT NULL DEFAULT 1/);
+  assert.equal(statements[added+1], 'SELECT PURCHASE_ALLOWED FROM T_PRODUCT LIMIT 0');
 });
 
 test('商品字段已存在时只验证；字段仍不可读时迁移失败', async t => {

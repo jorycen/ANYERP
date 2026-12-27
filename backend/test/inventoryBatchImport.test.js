@@ -139,8 +139,8 @@ test('提交两种票种后保存逐行选择，审批执行把该票种传到�
   const { createBatchApplication } = require('../src/modules/inventory/batchMaintenance');
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet([
-    { 商品编码: 'A', 门店ID: 'S', 数量: 2, 采购票种: '专票13%', 提货价: 12 },
-    { 商品编码: 'B', 门店ID: 'S', 数量: 3, 采购票种: '专票13%', 提货价: 13 }
+    { 商品编码: 'A', 门店ID: 'S', 数量: 2, 采购票种: '专票13%', 最终应付单价: 12, 报价口径:'未税报价' },
+    { 商品编码: 'B', 门店ID: 'S', 数量: 3, 采购票种: '专票13%', 最终应付单价: 13, 报价口径:'含税报价' }
   ]), '库存');
   const transaction = { LOCK: { UPDATE:'UPDATE' }, commit: t.mock.fn(async () => {}), rollback: async () => {} };
   t.mock.method(M.sequelize,'transaction',async()=>transaction);

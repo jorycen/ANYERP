@@ -1,5 +1,5 @@
 const crypto = require('node:crypto');
-const { Op } = require('sequelize');
+const { Op,literal } = require('sequelize');
 const M = require('../../models');
 const { getUserRoles } = require('../../middleware/permission');
 const { canAccessDistributor } = require('../../utils/distributorScope');
@@ -10,14 +10,47 @@ function plain(row) { return row?.toJSON ? row.toJSON() : { ...row }; }
 function assertPermission(ctx) {
   if (!getUserRoles(ctx.state.user).some(role => ['boss', 'admin', 'finance'].includes(role))) ctx.throw(403, '仅财务或管理员可补录已售商品采购成本');
 }
-async function accessibleSettlement(ctx, transaction) {
+// Fetch the same guard in preview and in the write transaction. Locking the
+// store first serializes confirmation against financial close and review.
+function periodGuard() {
+  const posted=require('./commissionDates').saleSql('o');
+  const locked=date=>`(${date} IS NULL OR EXISTS(SELECT 1 FROM T_FINANCIAL_PROFIT_PERIOD p
+        WHERE p.MONTH_KEY=DATE_FORMAT(${date},'%Y-%m')) OR EXISTS(SELECT 1 FROM T_EXPENSE_ACCOUNTING_PERIOD ep
+        WHERE ep.DISTRIBUTOR_ID=s.DISTRIBUTOR_ID AND ep.MONTH_KEY=DATE_FORMAT(${date},'%Y-%m') AND ep.STATUS<>'open'))`;
+  return literal(`(SELECT CASE
+    WHEN ps.STORE_ID<>o.STORE_ID OR s.DISTRIBUTOR_ID IS NULL OR
+      (ps.DISTRIBUTOR_ID IS NOT NULL AND ps.DISTRIBUTOR_ID<>s.DISTRIBUTOR_ID) THEN '门店或经营主体不一致'
+    WHEN ${locked(posted)} OR ${locked('ps.BUSINESS_DATE')} THEN '销售或产品结算期间缺失或已锁定'
+    WHEN EXISTS(SELECT 1 FROM T_FINANCIAL_PROFIT_REVIEW f WHERE f.EVENT_KEY=CONCAT('sale:',o.ORDER_ID))
+      THEN '原销售已有财务核实，须走独立复核'
+    WHEN EXISTS(SELECT 1 FROM T_SALES_RETURN_REQUEST req LEFT JOIN T_PRODUCT_SETTLEMENT_ADJUSTMENT adj
+        ON adj.SOURCE_RETURN_ID=req.RETURN_ID AND adj.SOURCE_ORDER_ID=o.ORDER_ID
+      WHERE req.ORDER_ID=o.ORDER_ID AND req.STATUS IN ('pending','approved','completed') AND
+        (req.STATUS<>'completed' OR adj.ADJUSTMENT_ID IS NULL)) THEN '退货未完成或缺关联产品结算'
+    WHEN EXISTS(SELECT 1 FROM T_PRODUCT_SETTLEMENT_ADJUSTMENT a
+      LEFT JOIN T_SALES_RETURN_REQUEST r ON r.RETURN_ID=a.SOURCE_RETURN_ID AND r.ORDER_ID=a.SOURCE_ORDER_ID AND r.STATUS='completed'
+      LEFT JOIN (SELECT RETURN_ID,MIN(CREATE_TIME) posted FROM T_SALES_RETURN_GROSS_PROFIT GROUP BY RETURN_ID) g ON g.RETURN_ID=a.SOURCE_RETURN_ID
+      WHERE a.SOURCE_ORDER_ID=o.ORDER_ID AND (a.STORE_ID<>o.STORE_ID OR r.RETURN_ID IS NULL OR
+        (a.DISTRIBUTOR_ID IS NOT NULL AND a.DISTRIBUTOR_ID<>s.DISTRIBUTOR_ID) OR
+        ${locked('a.BUSINESS_DATE')} OR ${locked('g.posted')} OR
+        EXISTS(SELECT 1 FROM T_FINANCIAL_PROFIT_REVIEW rf WHERE rf.EVENT_KEY=CONCAT('return:',a.SOURCE_RETURN_ID))))
+      THEN '关联退货断链、已核实或期间已锁定'
+    ELSE 'open' END FROM T_ORDER o JOIN T_STORE s ON s.STORE_ID=o.STORE_ID
+    JOIN T_PRODUCT_SETTLEMENT_ORDER ps ON ps.SOURCE_ORDER_ID=o.ORDER_ID WHERE o.ORDER_ID=\`Order\`.ORDER_ID)`);
+}
+async function accessibleSettlement(ctx, transaction, checkPeriod=true) {
   const settlement = await M.ProductSettlementOrder.findByPk(ctx.params.settlementId, { transaction, ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}) });
   if (!settlement) ctx.throw(404, '产品端销售结算单不存在');
   const user = ctx.state.user, ids = (user.accessibleStoreIds || []).map(String);
-  const store = await M.Store.findByPk(settlement.store_id, { transaction });
+  const lock=transaction ? { lock:transaction.LOCK.UPDATE } : {};
+  const store = await M.Store.findByPk(settlement.store_id, { transaction,...lock });
   if (!store || (!ids.includes('*') && !ids.includes(String(settlement.store_id))) || !canAccessDistributor(user, store.distributor_id)) ctx.throw(403, '无权补录此门店的产品成本');
-  const order = await M.Order.findByPk(settlement.source_order_id, { transaction });
+  const order = await M.Order.findByPk(settlement.source_order_id, { transaction,...lock,
+    ...(checkPeriod ? {attributes:{include:[[periodGuard(),'period_guard']]}}:{}) });
   if (!order || Number(order.is_deleted) === 1 || !['已归档','completed','archived','returned','已退单','return_pending'].includes(order.order_status)) ctx.throw(409, '仅可补录有效已归档销售的产品成本');
+  const guard=order.get ? order.get('period_guard') : order.period_guard;
+  if(checkPeriod && guard!=='open')
+    ctx.throw(409,guard||'原销售与结算关系不完整，无法补录');
   return settlement;
 }
 function validateInput(body) {
@@ -54,18 +87,30 @@ async function selection(ctx, transaction) {
   const settlement = await accessibleSettlement(ctx, transaction);
   const options = { transaction, ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}) };
   const items = await M.ProductSettlementItem.findAll({ where: { settlement_id: settlement.settlement_id }, order: [['settlement_item_id', 'ASC']], ...options });
-  const snapshot = await M.OrderGrossProfit.findOne({ where: { order_id: settlement.source_order_id }, transaction });
+  const snapshot = await M.OrderGrossProfit.findOne({ where: { order_id: settlement.source_order_id }, ...options });
+  if(require('../sales/historicalImportProfit').isProtected(snapshot)) ctx.throw(409,'历史导入毛利已保护，不能用经营结算价补实际采购成本');
   const pricing = normalizePricingDetails(snapshot);
   const byId = new Map(items.map(item => [String(item.settlement_item_id), item]));
   const changes = input.map(incoming => {
     const item = byId.get(incoming.itemId);
     if (!item) ctx.throw(400, '补录商品不属于当前结算单');
+    const detail=pricing.get(String(item.source_order_item_id));
+    if(item.cost_source==='sales_component_recovery_value' || detail?.nonPurchaseSource==='SALES_COMPONENT_RECOVERY' ||
+       detail?.recoveryFinancialAllocationPending) ctx.throw(409,'拆机回收须在回收成本确认中分摊，不能登记外购成本');
+    if(detail?.purchasePriceKnown===true && detail.purchasePrice!=null) ctx.throw(409,'原销售行已有已确认采购成本，需先查明结算差异');
     if (item.cost_status === 'ready' || Number(item.purchase_unit_cost) > 0 || item.cost_source === 'manual_sold_cost') ctx.throw(409, '该商品已有采购成本或已补录，请刷新，不能覆盖已确认成本');
     return { item, before: plain(item), after: updatedItem(plain(item), incoming, pricing.get(String(item.source_order_item_id))) };
   });
   const afterItems = items.map(item => changes.find(change => change.item === item)?.after || plain(item));
   const adjustments = await M.ProductSettlementAdjustment.findAll({ where: { source_order_id: settlement.source_order_id }, order: [['adjustment_id', 'ASC']], ...options });
   const returnItems = adjustments.length ? await M.ProductSettlementAdjustmentItem.findAll({ where: { adjustment_id: { [Op.in]: adjustments.map(row => row.adjustment_id) } }, order: [['adjustment_item_id', 'ASC']], ...options }) : [];
+  if(adjustments.some(a=>!returnItems.some(r=>r.adjustment_id===a.adjustment_id))) ctx.throw(409,'退货结算明细缺失，请先核对关联');
+  for(const change of changes) {
+    const matches=returnItems.filter(item=>String(item.source_order_item_id)===String(change.before.source_order_item_id));
+    if(matches.some(item=>item.cost_status==='ready' || Number(item.quantity)>=0 || Number(item.purchase_unit_cost)>0) ||
+       matches.reduce((n,item)=>n+Math.abs(Number(item.quantity)),0)>Number(change.before.quantity))
+      ctx.throw(409,'退货已有有效成本或退回数量冲突，不能覆盖');
+  }
   const returnChanges = returnItems.map(item => {
     const sale = changes.find(change => String(change.before.source_order_item_id) === String(item.source_order_item_id));
     if (!sale) return { item, before: plain(item), after: plain(item) };
@@ -82,7 +127,8 @@ async function selection(ctx, transaction) {
       warning: change.after.cost_status !== 'ready' ? '原单缺少可确认的结算定价，采购成本可保存，但该商品仍待核对定价' : '' })),
     returns: adjustments.map(row => ({ adjustmentId: row.adjustment_id, adjustmentNo: row.adjustment_no,
       before: plain(row), after: { ...plain(row), ...summaryPatch(returnChanges.filter(change => change.before.adjustment_id === row.adjustment_id).map(change => change.after)) } })) };
-  const previewHash = crypto.createHash('sha256').update(JSON.stringify({ input, result })).digest('hex');
+  const previewHash = crypto.createHash('sha256').update(JSON.stringify({ input,result,pricing:[...pricing],
+    allItems:items.map(plain),returnItems:returnItems.map(plain) })).digest('hex');
   return { settlement, changes, returnChanges, adjustments, result, previewHash };
 }
 async function preview(ctx) {
@@ -119,7 +165,7 @@ async function apply(ctx) {
 }
 async function history(ctx) {
   assertPermission(ctx);
-  const settlement = await accessibleSettlement(ctx);
+  const settlement = await accessibleSettlement(ctx,undefined,false);
   ctx.body = { code: 0, data: await listBusinessActions('product_cost_supplement', settlement.settlement_id) };
 }
 module.exports = { preview, apply, history, validateInput, updatedItem, summaryPatch, assertPermission };

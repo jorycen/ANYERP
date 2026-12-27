@@ -75,6 +75,7 @@ async function fixture(t, { sn = true, partial = false, missingLocation = false,
   stub(models.Product, 'findAll', async () => [product]);
   stub(models.ProductPn, 'findAll', async () => [record({ pn_id: 'PNID', product_id: 'P', pn_code: 'PN', status: 1, is_deleted: 0 })]);
   stub(models.Product, 'findByPk', async () => product);
+  stub(require('../src/modules/sales/invoiceFacts'),'loadFacts',async()=>new Map());
   stub(models.sequelize, 'query', async () => { throw new Error('Unexpected database query in unit test'); });
   stub(models.ProductPn, 'findOne', async () => ({ pn_id: 'PNID', product_id: 'P', pn_code: 'PN', status: 1, is_deleted: 0 }));
   stub(models.ProductSn, 'findOne', async () => serial);

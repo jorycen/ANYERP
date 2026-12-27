@@ -51,7 +51,7 @@
             <el-table-column label="含税收入" width="130"><template #default="{row}">{{ money(row.grossRevenue) }}</template></el-table-column><el-table-column label="不含税收入" width="130"><template #default="{row}">{{ money(row.netRevenue) }}</template></el-table-column>
             <el-table-column label="存货成本" width="125"><template #default="{row}">{{ money(row.bookCost) }}</template></el-table-column><el-table-column label="商品毛利" width="125"><template #default="{row}">{{ money(row.grossProfit) }}</template></el-table-column>
             <el-table-column label="状态" width="130"><template #default="{row}"><el-tag>{{ stateText(row) }}</el-tag></template></el-table-column>
-            <el-table-column label="操作" width="230" fixed="right"><template #default="{row}"><el-button link type="primary" @click="showReview(row)">{{ row.closed ? '月结依据' : '核实/历史' }}</el-button><el-button v-if="canReview && row.closed" link @click="openAdjustment(row)">跨期调整</el-button></template></el-table-column>
+            <el-table-column label="操作" width="280" fixed="right"><template #default="{row}"><el-button v-if="canReview && row.orderId" link @click="invoiceFacts.open(row)">蓝票与红冲</el-button><el-button link type="primary" @click="showReview(row)">{{ row.closed ? '月结依据' : '核实/历史' }}</el-button><el-button v-if="canReview && row.closed" link @click="openAdjustment(row)">跨期调整</el-button></template></el-table-column>
           </el-table>
           <el-pagination v-model:current-page="params.page" v-model:page-size="params.pageSize" :total="total" :page-sizes="[20,50,100]" layout="total,sizes,prev,pager,next" @current-change="loadData" @size-change="loadData" />
         </el-tab-pane>
@@ -161,13 +161,16 @@
       <template #footer><el-button @click="adjustVisible=false">关闭</el-button><el-button type="primary" :loading="saving" @click="saveAdjustment">保存独立调整记录</el-button></template>
     </el-dialog>
   </div>
+<SalesInvoiceFacts ref="invoiceFacts" @updated="loadData" />
 </template>
 <script setup>
+import SalesInvoiceFacts from '../components/SalesInvoiceFacts.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '../api'
 import RebatePolicyDetail from '../components/RebatePolicyDetail.vue'
 const now = new Date(), localDate = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0,10), monthStart = `${localDate.slice(0,7)}-01`
+const invoiceFacts = ref(null)
 const issueItems = ref([]), followups=ref([])
 const recoveryVisible=ref(false), recoveryLoading=ref(false), recoveryRows=ref([]), recovery=ref(null)
 const recoveryError=ref(''), recoveryReason=ref('')

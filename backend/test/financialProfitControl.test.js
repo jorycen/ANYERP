@@ -69,9 +69,11 @@ test('review endpoint scopes, rejects stale preview, validates registered invoic
   const writes=[],logs=[],tx={LOCK:{UPDATE:'UPDATE'}};let invoiceAvailable=false;
   t.mock.method(M.sequelize,'transaction',async fn=>fn(tx));
   t.mock.method(M.Store,'findByPk',async()=>({store_id:'S',distributor_id:'D'}));
-  t.mock.method(M.PurchaseInvoice,'findOne',async()=>invoiceAvailable?({invoice_id:'I',invoice_no:'INV1',tax_amount:10,distributor_id:'D'}):null);
+  t.mock.method(M.PurchaseInvoice,'findByPk',async()=>invoiceAvailable?({status:'active',supplier_name:'SUP',invoice_type:'专票',invoice_id:'I',invoice_no:'INV1',tax_amount:10,distributor_id:'D'}):null);
   t.mock.method(M.BusinessActionLog,'create',async(value,options)=>{assert.equal(options.transaction,tx);logs.push(value)});
   t.mock.method(M.sequelize,'query',async(sql,options)=>{
+    if(sql.includes('SELECT DISTINCT i.INVOICE_ID'))return invoiceAvailable?[{id:'I'}]:[];
+    if(sql.includes('FROM T_PURCHASE_INVOICE_ALLOCATION'))return [{SETTLEMENT_ID:'S1'}];
     if(sql.includes('INSERT INTO T_FINANCIAL_PROFIT_REVIEW')){assert.equal(options.transaction,tx);writes.push(options.replacements);return[]}
     if(sql.includes('FROM T_ORDER o'))return[{orderId:'O',orderNo:'ORD1',storeId:'S',businessDate:'2026-09-01',totalAmount:113,quantity:1,subtotal:113,itemId:1,purchaseUnitCost:56.5,purchaseCostStatus:'ready',outputTaxRate:0.13,inputTaxRate:0.13,inputTaxDeductible:1}];
     return[];

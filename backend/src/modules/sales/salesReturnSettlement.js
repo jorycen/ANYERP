@@ -210,7 +210,7 @@ async function ensurePolicyNegativeDetail({ order, returnRequest, policyAmount, 
   });
 }
 
-async function createSalesReturnSettlement({ returnRequest, order, requestItems, user, transaction }) {
+async function createSalesReturnSettlement({ returnRequest, order, requestItems, user, transaction, invoiceFacts = [] }) {
   const existing = await SalesReturnSettlement.findOne({
     where: { return_id: returnRequest.return_id },
     include: [{ model: SalesReturnSettlementItem, as: 'items' }],
@@ -251,6 +251,16 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
   const refundPolicy = require('./refundPolicy').fromRequest(returnRequest);
   const customerRefundAmount = returnRequest.refund_choice === 'no' ? 0 : refundPolicy ? refundPolicy.customerRefundAmount : calculatedRefund;
   const settlementId = generateUUID();
+  // An invoice request is not proof of issuance. Do not manufacture a red amount from receipts.
+  const evidence = require('./invoiceEvidence');
+  const blue = evidence.status(invoiceFacts);
+  const priorRed = invoiceFacts.filter(f=>f.kind==='red');
+  let openCents=0;
+  for (const itemId of new Set(resolvedRequestItems.map(item=>String(item.order_item_id)))) {
+    openCents+=Math.max(0,evidence.totals(blue.selected,itemId).gross-evidence.totals(priorRed,itemId).gross);
+  }
+  const redStatus = !blue.complete ? 'verify' : blue.empty ? 'not_required' :
+    openCents > 0 && returnedReceivable > 0 ? 'pending' : 'verify';
   const settlement = await SalesReturnSettlement.create({
     settlement_id: settlementId,
     settlement_no: `SRS${moment().format('YYYYMMDDHHmmss')}${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`,
@@ -265,7 +275,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     education_subsidy_amount: -educationAmount,
     customer_refund_amount: customerRefundAmount,
     settlement_status: customerRefundAmount > 0 ? 'customer_refund_pending' : 'offset',
-    red_invoice_status: String(order.invoice_status || '') === '不开票' ? 'not_required' : 'pending',
+    red_invoice_status: redStatus,
     snapshot_json: JSON.stringify({
       formula: '用户应收=订单商品总额-普通折扣；国补/教育补贴沿用订单快照按适用商品比例分摊；15%国补后返为既有固定标准，不新增配置',
       orderReceivable: orderReceivable(order),
@@ -364,7 +374,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
       settlement_id: settlementId,
       order_id: order.order_id,
       order_no: order.order_no,
-      amount: returnedReceivable,
+      amount: Math.min(openCents/100,returnedReceivable),
       status: 'pending',
       create_user: user?.name || user?.staffId || 'system',
       create_time: new Date()

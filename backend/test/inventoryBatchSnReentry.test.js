@@ -47,7 +47,7 @@ function batchFixture(t) {
 
   async function upload(products, preview = true) {
     const workbook = XLSX.utils.book_new();
-    const rows = products.map(id => ({ 商品编码: id, PN: 'PN-' + id, SN: ' xyz ', 门店ID: 'S', 采购票种: '收据', 提货价: 12 }));
+    const rows = products.map(id => ({ 商品编码: id, PN: 'PN-' + id, SN: ' xyz ', 门店ID: 'S', 采购票种: '收据', 最终应付单价: 12, 报价口径: '含税报价' }));
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), '入库');
     const ctx = {
       state: { user: { accessibleStoreIds: ['S'] } },

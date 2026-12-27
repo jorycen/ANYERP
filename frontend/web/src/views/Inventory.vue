@@ -383,7 +383,7 @@
                 </el-select>
               </el-form-item>
               <el-form-item label="采购价" required>
-                <el-input-number v-model="snPurchaseForm.price" :min="0" :precision="2" :step="100" style="width:100%" />
+                <el-input-number v-model="snPurchaseForm.price" @change="snPurchaseForm.zeroCostProof=null" :min="0" :precision="2" :step="100" style="width:100%" />
               </el-form-item>
               <el-form-item label="毛利计价方式" required>
                 <el-select v-model="snPurchaseForm.grossProfitCostMode" placeholder="请选择毛利成本口径" style="width:100%">
@@ -410,10 +410,8 @@
                 </el-radio-group>
               </el-form-item>
               <el-form-item label="采购凭证类型" required>
-                <el-select v-model="snPurchaseForm.invoiceType" placeholder="请选择采购凭证类型" style="width:100%">
-                  <el-option label="专票13%" value="专票13%" />
-                  <el-option label="收据" value="收据" />
-                </el-select>
+                <PurchaseBasisFields :quote-tax-mode="snPurchaseForm.quoteTaxMode" :invoice-type="snPurchaseForm.invoiceType" @change="v=>Object.assign(snPurchaseForm,v,{zeroCostProof:null})" />
+                <PurchaseZeroProof :items="[snPurchaseForm]" @edit="(i,p)=>snPurchaseForm.zeroCostProof=p" />
               </el-form-item>
               <el-form-item label="目标库位" required>
                 <el-select v-model="snPurchaseForm.targetLocationId" placeholder="请选择销售仓或样品仓" style="width:100%">
@@ -1930,6 +1928,8 @@
           <el-table-column prop="productName" label="商品" min-width="145" show-overflow-tooltip />
           <el-table-column prop="snCode" label="SN" min-width="105" show-overflow-tooltip />
           <el-table-column prop="storeName" label="门店" min-width="100" show-overflow-tooltip />
+          <el-table-column label="应付单价" prop="unitPrice" width="100" />
+          <el-table-column label="零元依据" prop="receiptBasis.zeroCostProof.evidence" min-width="110" />
           <el-table-column label="采购票种" width="150">
             <template #default="{ row }">
               <el-select v-model="row.invoiceType" size="small" placeholder="请选择" :disabled="batchImportLoading" :aria-label="`第 ${row.rowNo} 行采购票种`">
@@ -2005,6 +2005,9 @@
           <el-table-column prop="store_id" label="门店ID" width="110" />
           <el-table-column prop="location_id" label="库位ID" width="110" />
           <el-table-column prop="quantity" label="数量" width="80" />
+          <el-table-column v-if="currentBatchApplication.operation_type === 'INBOUND'" label="零元原因及依据" min-width="160">
+            <template #default="{row}">{{ row.receipt_basis?.zeroCostProof?.reason }} {{ row.receipt_basis?.zeroCostProof?.evidence }}</template>
+          </el-table-column>
           <el-table-column v-if="currentBatchApplication.operation_type === 'INBOUND'" label="采购票种" width="130">
             <template #default="{ row }">{{ row.invoice_type ? batchInvoiceLabel(row.invoice_type) : '待核实' }}</template>
           </el-table-column>
@@ -2035,6 +2038,9 @@ import { ref, reactive, onMounted, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
+import PurchaseBasisFields from '../components/PurchaseBasisFields.vue'
+import PurchaseZeroProof from '../components/PurchaseZeroProof.vue'
+import {isZeroPrice} from '../utils/purchaseApproval'
 import api from '../api'
 import { getStoreId, getUserInfo, hasRole, isDistributorAccount, isStoreUser } from '../utils/user'
 import SnTrace from './SnTrace.vue'
@@ -2125,7 +2131,7 @@ const snPurchaseRebateBalance = ref(0)
 const snPurchaseForm = reactive({
   grossProfitCostMode: '',
   snId: '', snCode: '', productId: '', productName: '', productCode: '', pnCode: '',
-  storeId: '', storeName: '', sourceLocationName: '', supplierId: '', price: 0,
+  storeId: '', storeName: '', sourceLocationName: '', supplierId: '', price: undefined, quoteTaxMode:'', agreedTaxRate:null,zeroCostProof:null,
   goodsTypeId: '', paymentMethod: 'COMPANY_CREDIT', invoiceType: '', targetLocationId: '', remark: '', rebateDeduction: 0
 })
 const snPurchaseCostModes = computed(() => {
@@ -2837,7 +2843,7 @@ const resetSnPurchaseForm = () => {
   Object.assign(snPurchaseForm, {
     grossProfitCostMode: '',
     snId: '', snCode: '', productId: '', productName: '', productCode: '', pnCode: '',
-    storeId: '', storeName: '', sourceLocationName: '', supplierId: '', price: 0,
+    storeId: '', storeName: '', sourceLocationName: '', supplierId: '', price: undefined, quoteTaxMode:'', agreedTaxRate:null,zeroCostProof:null,
     goodsTypeId: '', paymentMethod: 'COMPANY_CREDIT', invoiceType: '', targetLocationId: '', remark: '', rebateDeduction: 0
   })
   snPurchaseRebateBalance.value = 0
@@ -2854,6 +2860,7 @@ const normalizeSnPurchaseRebate = () => {
 const onSnPurchaseSupplierChange = async supplierId => {
   const supplier = snPurchaseSuppliers.value.find(item => item.supplier_id === supplierId)
   snPurchaseForm.grossProfitCostMode = supplier?.purchase_cost_mode_default || (snPurchaseCostModes.value.length === 1 ? snPurchaseCostModes.value[0] : '')
+  Object.assign(snPurchaseForm,{quoteTaxMode:'',invoiceType:'',agreedTaxRate:null,price:undefined,zeroCostProof:null})
   snPurchaseForm.rebateDeduction = 0
   snPurchaseRebateBalance.value = 0
   if (!supplierId) return
@@ -2901,6 +2908,7 @@ const submitSnPurchase = async () => {
   if (!['专票13%', '收据'].includes(snPurchaseForm.invoiceType)) return ElMessage.warning('请选择采购凭证类型')
   if (!snPurchaseForm.goodsTypeId) return ElMessage.warning('请选择货型')
   if (!snPurchaseForm.targetLocationId) return ElMessage.warning('请选择目标库位')
+  if (!snPurchaseForm.quoteTaxMode || snPurchaseForm.price == null) return ElMessage.warning('请填写报价口径和实际应付单价')
   if (Number(snPurchaseForm.price) < 0) return ElMessage.warning('采购价不能小于0')
   normalizeSnPurchaseRebate()
   if (Number(snPurchaseForm.rebateDeduction || 0) > snPurchaseRebateBalance.value) {
@@ -2912,19 +2920,20 @@ const submitSnPurchase = async () => {
     const res = await api.createPurchaseRequest({
       supplierId: snPurchaseForm.supplierId,
       storeId: snPurchaseForm.storeId,
-      invoiceType: snPurchaseForm.invoiceType,
+      invoiceType: snPurchaseForm.invoiceType, quoteTaxMode:snPurchaseForm.quoteTaxMode, agreedTaxRate:snPurchaseForm.agreedTaxRate,
       paymentMethod: snPurchaseForm.paymentMethod,
       goodsTypeId: snPurchaseForm.goodsTypeId,
       productType: goodsType?.name || '',
       remark: snPurchaseForm.remark || `特殊仓SN采购：${snPurchaseForm.snCode}`,
       rebateDeduction: Number(snPurchaseForm.rebateDeduction || 0),
       items: [{
+        zeroCostProof:isZeroPrice(snPurchaseForm.price)?snPurchaseForm.zeroCostProof:null,
         productId: snPurchaseForm.productId,
         productName: snPurchaseForm.productName,
         productCode: snPurchaseForm.productCode,
         pnCode: snPurchaseForm.pnCode,
         quantity: 1,
-        price: Number(snPurchaseForm.price || 0),
+        price: snPurchaseForm.price,
         rebateDeduction: Number(snPurchaseForm.rebateDeduction || 0),
         goodsTypeId: snPurchaseForm.goodsTypeId,
         productType: goodsType?.name || '',
@@ -3101,32 +3110,33 @@ const downloadBatchTemplate = () => {
   }
   const isSn = batchForm.importMode === 'SN'
   const baseHeaders = isSn
-    ? ['门店ID', '商品编码', 'PN', 'SN', '提货价', '备注']
-    : ['门店ID', '商品编码', 'PN', '数量', '提货价', '备注']
+    ? ['门店ID', '商品编码', 'PN', 'SN', '最终应付单价', '备注']
+    : ['门店ID', '商品编码', 'PN', '数量', '最终应付单价', '备注']
   const example = isSn ? {
     门店ID: stores.value[0]?.store_id || '',
     商品编码: '',
     PN: '',
     SN: 'SN商品必填',
-    提货价: batchForm.operationType === 'INBOUND' ? 0 : '',
+    最终应付单价: '',
     备注: ''
   } : {
     门店ID: stores.value[0]?.store_id || '',
     商品编码: '',
     PN: '',
     数量: batchForm.operationType === 'ADJUST' ? '正数增加，负数减少' : 1,
-    提货价: batchForm.operationType === 'INBOUND' ? 0 : '',
+    最终应付单价: '',
     备注: ''
   }
-  if (batchForm.operationType === 'INBOUND') {
-    baseHeaders.splice(-1, 0, '采购票种')
+  if (['INBOUND','ADJUST'].includes(batchForm.operationType)) {
+    baseHeaders.splice(-1, 0, '报价口径','采购票种','零元原因','零元凭据','权属','后续应付','待分摊')
     example.采购票种 = ''
   }
   const ws = XLSX.utils.json_to_sheet([example], { header: baseHeaders })
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, ws, '批量维护')
-  if (batchForm.operationType === 'INBOUND') {
-    const types = XLSX.utils.aoa_to_sheet([['采购票种可填值'], ['收据'], ['专票13%']])
+  if (['INBOUND','ADJUST'].includes(batchForm.operationType)) {
+    const types = XLSX.utils.aoa_to_sheet([['正向入库必填','填表说明'], ['报价口径','含税报价 或 未税报价'], ['采购票种','收据 或 专票13%'],['最终应付单价','不自动加税。仅有提货价不能替代采购成本'],['确为零元时','填写零元原因、零元凭据，权属填自有可售，后续应付和待分摊各填无']])
+    types['!cols']=[{wch:22},{wch:90}]
     XLSX.utils.book_append_sheet(wb, types, '采购票种说明')
   }
   XLSX.writeFile(wb, `${batchOperationText(batchForm.operationType)}_${isSn ? 'SN商品' : '非SN商品'}模板.xlsx`)

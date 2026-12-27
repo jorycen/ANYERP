@@ -403,6 +403,8 @@ function normalizeSalesReturnListRow(returnRequest) {
   return {
     ...sourceOrder,
     record_type: 'sales_return',
+    red_invoice_status: settlement.red_invoice_status,
+    red_invoice_label: settlement.settlement_id ? require('./invoiceEvidence').label(settlement.red_invoice_status) : '退货尚未结算',
     return_id: data.return_id,
     source_order_id: sourceOrder.order_id || data.order_id,
     source_order_no: sourceOrder.order_no || data.order_no,
@@ -1431,7 +1433,7 @@ function buildSalesReturnSettlementExportRows(settlements, options = {}) {
     const sourceOrder = returnOrderById.get(String(data.order_id || '')) || {};
     const sourceSubmitter = sourceOrder.submit_user || sourceOrder.create_user || '';
     const items = Array.isArray(data.items) && data.items.length ? data.items : [{}];
-    return items.map(item => {
+    return items.map((item, lineIndex) => {
       const derivedAmounts = deriveReturnSettlementAmounts(data, item, returnOrderById);
       const userReceivable = firstNonZeroExportNumber(
         item.user_receivable_amount,
@@ -1472,8 +1474,11 @@ function buildSalesReturnSettlementExportRows(settlements, options = {}) {
         收款金额汇总: customerReceived,
         其他收款方式2: customerReceived,
         归档状态: '已退单',
-        开票状态: data.red_invoice_status === 'not_required' ? '不开票' : '红字发票待处理',
-        开票金额: data.red_invoice_status === 'not_required' ? 0 : userReceivable,
+        开票状态: require('./invoiceEvidence').label(data.red_invoice_status),
+        开票金额: data.red_invoice_status === 'not_required' ? 0 :
+          lineIndex === 0 && ['partial','completed'].includes(data.red_invoice_status) &&
+          data.redInvoice?.status===data.red_invoice_status && data.redInvoice.invoice_no && data.redInvoice.amount!=null
+            ? -Math.abs(Number(data.redInvoice.amount)) : '',
         商品名称: item.product_name || '销售退单负向结算',
         商品分类: options.categoryByProductId?.get(String(item.product_id ||
           (sourceOrder.OrderItems || []).find(source => String(source.item_id) === String(item.order_item_id))?.product_id || '')) || '',
@@ -1614,7 +1619,8 @@ async function exportOrders(ctx) {
             ]
           } : {})
         },
-        include: [{ model: SalesReturnSettlementItem, as: 'items', required: false }],
+        include: [{ model: SalesReturnSettlementItem, as: 'items', required: false },
+          { model: SalesReturnRedInvoice, as: 'redInvoice', required: false }],
         order: [['create_time', 'DESC'], ['settlement_id', 'DESC']]
       })
       : Promise.resolve([])
@@ -5338,7 +5344,7 @@ function isPolicySubsidyReceivable(payment) {
 }
 
 /**
- * 财务确认销售退单退款。负向结算在退库完成时已经生成，确认接口只登记实际退款和红字发票处理结果。
+ * 旧退款记录仅确认退款。实开票和红票走独立财务核实。
  */
 async function confirmSalesReturnRefund(ctx) {
   const { returnId } = ctx.params;
@@ -5351,37 +5357,30 @@ async function confirmSalesReturnRefund(ctx) {
   } = ctx.request.body || {};
   const method = String(refundMethod || refundMethodSnake || '').trim();
   const invoiceNo = String(redInvoiceNo || redInvoiceNoSnake || '').trim();
+  if (invoiceNo) ctx.throw(409, '请刷新，红字发票在销售票据核实中单独登记');
   const user = ctx.state.user;
   const result = await sequelize.transaction(async transaction => {
     const settlement = await SalesReturnSettlement.findOne({
       where: { return_id: returnId },
-      include: [{ model: SalesReturnRedInvoice, as: 'redInvoice' }],
       transaction,
       lock: transaction.LOCK.UPDATE
     });
     if (!settlement) ctx.throw(404, '销售退单负向结算不存在');
+    const store = await Store.findByPk(settlement.store_id,{transaction});
+    const ids=(user.accessibleStoreIds||[]).map(String);
+    if (!store?.distributor_id || (!ids.includes('*') && !ids.includes(String(settlement.store_id))) ||
+        !require('../../utils/distributorScope').canAccessDistributor(user,store.distributor_id))
+      ctx.throw(403,'无权确认该门店退款');
     if (settlement.settlement_status === 'customer_refund_pending') ctx.throw(409, '请到付款管理的客户退款页面确认');
     if (settlement.settlement_status !== 'pending_refund') ctx.throw(400, '该退单当前不在待退款状态');
     if (Number(settlement.customer_refund_amount || 0) > 0 && !method) ctx.throw(400, '请选择退款方式');
-    if (settlement.red_invoice_status === 'pending' && !invoiceNo) {
-      ctx.throw(400, '已开票订单必须先登记红字发票号码');
-    }
     const now = new Date();
-    if (settlement.redInvoice && settlement.red_invoice_status === 'pending') {
-      await settlement.redInvoice.update({
-        status: 'completed',
-        invoice_no: invoiceNo,
-        confirm_user: user.name || user.staffId || '',
-        confirm_time: now
-      }, { transaction });
-    }
     await settlement.update({
       settlement_status: Number(settlement.customer_refund_amount || 0) > 0 ? 'refunded' : 'offset',
       refund_method: method || null,
       refund_remark: String(remark || '').trim() || null,
       finance_confirm_user: user.name || user.staffId || '',
       finance_confirm_time: now,
-      red_invoice_status: settlement.red_invoice_status === 'pending' ? 'completed' : settlement.red_invoice_status,
       update_time: now
     }, { transaction });
     return settlement;
