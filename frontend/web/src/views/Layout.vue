@@ -187,6 +187,7 @@ const openedMenus = computed(() => {
 const pageTitles = {
   '/': '首页',
   '/sales/order': '销售订单',
+  '/fixed-assets': '固定资产管理',
   '/sales/mall-query': '商场销量查询',
   '/sales/sn-bonus': '销售红包发放明细',
   '/sales/subsidy-photos': '国补照片',

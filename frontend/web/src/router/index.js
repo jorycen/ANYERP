@@ -41,6 +41,7 @@ const routes = [
         name: 'Dashboard',
         component: () => import('../views/Dashboard.vue')
       },
+      { path: 'fixed-assets', name: 'FixedAssets', component: () => import('../views/FixedAssets.vue'), meta: { requireMenu: true } },
       { path: 'sales/mall-query', name: 'MallSalesQuery', component: () => import('../views/MallSalesQuery.vue'), meta: { requireMenu: true } },
       { path: 'sales/sn-bonus', name:'SalesSnBonus', component:()=>import('../views/SalesSnBonus.vue'), meta:{requireMenu:true} },
       {

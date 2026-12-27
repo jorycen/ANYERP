@@ -1,6 +1,11 @@
 const { randomUUID } = require('node:crypto');
 const managers = ['boss', 'admin'];
+const assetRoles = [...managers, 'finance', 'manager', 'store_manager', 'store_admin', 'staff', 'clerk'];
+function canViewAssets(roles = []) {
+  return !roles.includes('mall_report_viewer') && roles.some(role => assetRoles.includes(role));
+}
 const catalog = [
+  ['fixed_assets', '固定资产管理', null, '/fixed-assets', 'Box', assetRoles],
   ['sales_sn_bonus', '销售红包发放明细', 'sales', '/sales/sn-bonus', null, [...managers, 'finance']],
   ['anyshop', '商城管理', null, '/shop', 'Goods', managers],
   ['shop-referrals', '推荐管理', 'customer_ops', '/customer-ops/referrals', null, managers],
@@ -41,6 +46,7 @@ async function visibleMenus(menus, user) {
   const referrals = '/customer-ops/referrals';
   const showReferrals = menus.some(m => m.path === referrals) && await allStores(user);
   return menus.filter(m => (m.path !== referrals || showReferrals)
+    && (m.path !== '/fixed-assets' || canViewAssets(user.roles))
     && (m.path !== '/sales/sn-bonus' || user.roles.some(role => [...managers, 'finance'].includes(role)))
     && (m.path !== '/inventory/thresholds' || user.roles.some(role => managers.includes(role))));
 }
@@ -61,4 +67,4 @@ const requireMenu = path => async (ctx, next) => {
   return next();
 };
 
-module.exports = { ensureWebMenus, visibleMenus, allStores, hasMenu, requireMenu };
+module.exports = { canViewAssets, ensureWebMenus, visibleMenus, allStores, hasMenu, requireMenu };

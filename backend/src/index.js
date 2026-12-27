@@ -93,6 +93,7 @@ apiRouter.use(authMiddleware);
 apiRouter.use(storeAccessMiddleware);
 apiRouter.use(snNormalization);
 apiRouter.use('/daily-quiz', require('./modules/dailyQuiz/routes').routes());
+apiRouter.use('/fixed-assets', require('./modules/fixedAssets/routes').routes());
 apiRouter.use('/sales', salesRouter.routes());
 apiRouter.use('/inventory', inventoryRouter.routes());
 apiRouter.use('/purchase', purchaseRouter.routes());

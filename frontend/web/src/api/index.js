@@ -264,6 +264,17 @@ function exportPaymentWorkbook(path, params, fileName) {
 }
 
 export default {
+  assetOptions: () => api.get('/fixed-assets/options'),
+  assetList: params => api.get('/fixed-assets/list', { params }),
+  assetHistory: code => api.get('/fixed-assets/' + code + '/history'),
+  assetCreate: data => api.post('/fixed-assets/create', data),
+  assetChange: (code, data) => api.post('/fixed-assets/' + code + '/change', data),
+  assetWorkbook: (mode, params) => exportPaymentWorkbook('/fixed-assets/' + mode, params, mode === 'template' ? '资产建档模板.xlsx' : '资产台账.xlsx'),
+  assetImport: file => {
+    const form = new FormData()
+    form.append('file', file)
+    return api.post('/fixed-assets/import', form, { timeout: 120000 })
+  },
   saveServiceProviderTarget: data => api.put('/report/product-category-operations/targets', data),
   getProductCategoryProfit: params => api.get('/report/product-category-operations/profit', { params }),
   getServiceProviderPickup: params => api.get('/report/product-category-operations/pickup', { params }),
