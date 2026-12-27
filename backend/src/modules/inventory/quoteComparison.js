@@ -2,6 +2,7 @@ const { accessibleDistributorIds, isBoss } = require('../../utils/distributorSco
 const { scope, select, success, supplierInventory } = require('./secondaryQuotes');
 const foundation = require('./foundation');
 const { remainingLayers, combineUnitCost } = require('./foundationCostLayers');
+const { loadPurchases } = require('./storePurchasePrices');
 
 function effectiveSupplierQuote(quote, today) {
   if (!quote || quote.vendor_code !== 'tianjin' || !quote.promo_until || quote.promo_until >= today) return quote || null;
@@ -44,6 +45,11 @@ function lowest(rows, field) {
 
 async function compare(ctx) {
   await scope(ctx);
+  // Legacy product lookups request only the quote and current cost.
+  const withPurchases = ctx.query.purchaseDays !== undefined;
+  if (withPurchases && !['7', '30', '90'].includes(String(ctx.query.purchaseDays))) {
+    ctx.throw(400, '成交统计周期仅支持 7、30 或 90 天');
+  }
   await supplierInventory.ensureQuoteTable();
   const keyword = `%${String(ctx.query.keyword || '').trim().slice(0, 80).replace(/[\\%_]/g, '\\$&')}%`;
   const page = Math.min(100000, Math.max(1, Math.floor(Number(ctx.query.page) || 1)));
@@ -58,6 +64,12 @@ async function compare(ctx) {
     ? (await select('SELECT store_id FROM T_STORE WHERE status = 1 AND is_deleted = 0', [])).map(row => row.store_id)
     : stores;
   const distributors = accessibleDistributorIds(user);
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format();
+  const purchases = withPurchases ? await loadPurchases(select, {
+    days: Number(ctx.query.purchaseDays), stores: permittedStores, distributors, today
+  }) : new Map();
+  // Include purchase-only PN before both COUNT and LIMIT.
+  const purchaseFilter = purchases.size ? 'OR pn.pn_id IN (?)' : '';
   const supplierScope = distributors.includes('*') ? '' : 'distributor_id IN (?) AND ';
   const supplierArgs = supplierScope ? [distributors.length ? distributors : ['__NO_DISTRIBUTOR__']] : [];
   const exact = ctx.query.productId && ctx.query.pn;
@@ -65,9 +77,12 @@ async function compare(ctx) {
   const where = `FROM T_PRODUCT_PN pn JOIN T_PRODUCT p ON p.product_id = pn.product_id
     WHERE pn.status = 1 AND pn.is_deleted = 0 AND p.status = 1 AND p.is_deleted = 0
     ${exact ? 'AND p.product_id = ? AND pn.pn_code = ?' : 'AND (p.name LIKE ? OR pn.pn_code LIKE ?)'}
-    AND (EXISTS (SELECT 1 FROM T_SECONDARY_QUOTE_LINE q WHERE ${exactScope}q.pn_id = pn.pn_id)
-      OR EXISTS (SELECT 1 FROM T_SUPPLIER_QUOTE_CURRENT s WHERE ${supplierScope}s.normalized_pn = REPLACE(UPPER(pn.pn_code), ' ', ''))) `;
+    AND (pn.pn_id IN (SELECT q.pn_id FROM T_SECONDARY_QUOTE_LINE q WHERE ${exactScope}q.pn_id IS NOT NULL)
+      OR REPLACE(UPPER(pn.pn_code), ' ', '') IN
+        (SELECT s.normalized_pn FROM T_SUPPLIER_QUOTE_CURRENT s WHERE ${supplierScope}s.normalized_pn IS NOT NULL)
+      ${purchaseFilter}) `;
   const args = exact ? [String(ctx.query.productId), String(ctx.query.pn), ...supplierArgs, ...supplierArgs] : [keyword, keyword, ...supplierArgs];
+  if (purchases.size) args.push([...purchases.keys()]);
   const [[{ total }], products] = await Promise.all([
     select(`SELECT COUNT(*) AS total ${where}`, args),
     select(`SELECT pn.pn_id, pn.pn_code, p.product_id, p.name ${where} ORDER BY p.name, pn.pn_id LIMIT ? OFFSET ?`, [...args, size, (page - 1) * size])
@@ -84,7 +99,6 @@ async function compare(ctx) {
       ORDER BY q.uploaded_at DESC, q.id`, [...(exactScope ? supplierArgs : []), products.map(row => row.pn_id)]),
     salesCosts(permittedStores, products.map(row => row.product_id))
   ]);
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format();
   const rows = products.map(product => {
     const layers = costs.get(product.product_id) || [];
     const average = combineUnitCost(layers);
@@ -100,6 +114,7 @@ async function compare(ctx) {
       ? (Number(quote[field]) - average).toFixed(2) : null;
     return { ...product, average, averageStatus: !layers.length ? '无在库成本' : average === null ? '成本待核实' : invoice,
       layers, jiahua, huiyi, taxed, untaxed, details,
+      ...(withPurchases ? { purchases: purchases.get(product.pn_id) || [] } : {}),
       differences: { jiahua: difference(jiahua, 'price', '专票13%'), huiyi: difference(huiyi, 'price', '专票13%'),
         taxed: difference(taxed, 'taxed', '专票13%'), untaxed: difference(untaxed, 'untaxed', '收据') } };
   });

@@ -18,8 +18,11 @@
       <el-alert v-if="importResult" type="success" :title="`已保存，已匹配 ${importResult.matched} 条，待确认 ${importResult.pending} 条`" :closable="false" />
     </el-collapse-item>
   </el-collapse>
-  <div class="quote-toolbar">
+  <div class="quote-toolbar comparison-search">
     <el-input v-model="keyword" placeholder="搜索商品名称或 PN" clearable @keyup.enter="load(1)" />
+    <el-radio-group v-model="purchaseDays" aria-label="门店成交统计周期" @change="load(1, true)">
+      <el-radio-button v-for="n in [7, 30, 90]" :key="n" :label="n">近{{ n }}天</el-radio-button>
+    </el-radio-group>
     <el-button type="primary" :loading="loading" @click="load(1)">查询</el-button>
   </div>
   <el-alert v-if="error" type="error" :title="error" :closable="false" />
@@ -59,7 +62,32 @@
     <el-table-column label="二批最低含税" min-width="125">
       <template #default="{ row }">{{ money(row.taxed?.taxed) }}<div>{{ row.taxed?.vendor }}</div><div v-if="row.differences.taxed != null">较成本 {{ money(row.differences.taxed) }}</div></template>
     </el-table-column>
+    <el-table-column :label="'门店成交 · 近' + purchaseDays + '天'" min-width="258">
+      <template #default="{ row }">
+        <span v-if="!row.purchases">成交数据不可用</span>
+        <span v-else-if="!row.purchases.length">暂无成交</span>
+        <button v-for="group in row.purchases" :key="group.tax" class="purchase-link" @click="openPurchases(row, group)">
+          <strong>{{ group.tax }} · 最近 {{ money(group.latest) }}</strong>　明细 ›<br>
+          最低 {{ money(group.minimum) }} · 均价 {{ money(group.average) }}
+        </button>
+      </template>
+    </el-table-column>
   </el-table>
+  <el-dialog v-model="purchaseOpen" :title="purchaseTitle" append-to-body width="min(980px, 94vw)">
+    <p>按收货时间排列，数量已扣除完成退库。均价按净收货数量加权。</p>
+    <el-table :data="purchaseDetails" max-height="460" row-key="itemId">
+      <el-table-column prop="receivedAt" label="收货时间" width="170" />
+      <el-table-column prop="store" label="收货门店" min-width="115" />
+      <el-table-column prop="supplier" label="供应商" min-width="150" />
+      <el-table-column prop="quantity" label="数量" align="right" width="70" />
+      <el-table-column label="成交单价" align="right" width="110">
+        <template #default="{ row }">{{ money(row.price) }}</template>
+      </el-table-column>
+      <el-table-column label="采购申请 / 入库单" min-width="200">
+        <template #default="{ row }">{{ row.requestNo }}<div>{{ row.inboundNo }}</div></template>
+      </el-table-column>
+    </el-table>
+  </el-dialog>
   <el-pagination v-if="total > size" :total="total" :page-size="size" :current-page="page" layout="prev, pager, next, total" @current-change="load" />
   <el-dialog v-model="historyOpen" :title="historyProduct?.name + ' · 二批历史报价'" append-to-body>
     <el-alert v-if="historyError" :title="historyError" type="error" :closable="false" />
@@ -78,6 +106,15 @@ import { onMounted, ref } from 'vue'
 import api from '../api'
 
 const keyword = ref('')
+const purchaseDays = ref(30)
+const purchaseOpen = ref(false)
+const purchaseTitle = ref('')
+const purchaseDetails = ref([])
+function openPurchases(row, group) {
+  purchaseTitle.value = row.pn_code + ' · 近' + purchaseDays.value + '天门店成交 · ' + group.tax
+  purchaseDetails.value = group.details
+  purchaseOpen.value = true
+}
 const rows = ref([])
 const page = ref(1)
 const size = ref(25)
@@ -98,10 +135,12 @@ let comparisonRequest = 0
 async function load(next, force = false) {
   if (loading.value && !force) return
   const request = ++comparisonRequest
+  purchaseOpen.value = false
+  rows.value = []
   loading.value = true
   error.value = ''
   try {
-    const result = await api.getSecondaryQuoteComparison({ keyword: keyword.value, page: next })
+    const result = await api.getSecondaryQuoteComparison({ keyword: keyword.value, page: next, purchaseDays: purchaseDays.value })
     if (result.code !== 0) throw new Error(result.message || '比价查询失败')
     if (request !== comparisonRequest) return
     rows.value = result.data.rows
@@ -210,4 +249,8 @@ onMounted(() => {
 .quote-import .el-textarea { margin-bottom: 8px; }
 .quote-toolbar { display: flex; gap: 12px; margin-bottom: 12px; max-width: 420px; }
 .quote-details { padding: 8px 24px; overflow-wrap: anywhere; }
+.comparison-search { max-width: 700px; }
+.comparison-search .el-radio-group { flex-shrink: 0; }
+.purchase-link { display: block; text-align: left; font: inherit; border: none; background: none; cursor: pointer; color: #09658b; padding: 5px 0; }
+.purchase-link:hover { text-decoration: underline; }
 </style>
