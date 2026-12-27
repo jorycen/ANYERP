@@ -1695,6 +1695,7 @@ const OutboundItem = sequelize.define('OutboundItem', {
 
 // 调拨单
 const Transfer = sequelize.define('Transfer', {
+  rental_only: { type: DataTypes.TINYINT, allowNull: false, defaultValue: 0 },
   express_no: { type: DataTypes.STRING(128), comment: '快递单号' },
   applicant_staff_id: { type: DataTypes.BIGINT(20) },
   transfer_id: { type: DataTypes.STRING(32), primaryKey: true },

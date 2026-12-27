@@ -432,6 +432,8 @@ async function runSchemaMigrations() {
   await checkAndAddColumn('T_PRODUCT_SN', 'GROSS_PROFIT_UPLIFT_AMOUNT', 'DECIMAL(12,2) NULL COMMENT "采购毛利单件上浮快照"');
   await ensureApprovalSchemaCompatibility();
   await checkAndAddColumn('T_RETURN_STOCK', 'APPLICANT_STAFF_ID', 'BIGINT NULL');
+  await checkAndAddColumn('T_TRANSFER', 'RENTAL_ONLY', 'TINYINT NOT NULL DEFAULT 0');
+  await sequelize.query('SELECT RENTAL_ONLY FROM T_TRANSFER LIMIT 0');
   await checkAndAddColumn('T_TRANSFER', 'APPLICANT_STAFF_ID', 'BIGINT NULL');
   await ensureCriticalSchemaCompatibility();
   await require('../modules/report/storeManagerHistory').initialize();

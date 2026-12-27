@@ -455,6 +455,7 @@ export default {
   inbound: (data) => api.post('/inventory/inbound', data),
   outbound: (data) => api.post('/inventory/outbound', data),
   transfer: (data) => api.post('/inventory/transfer', data),
+  rentalTransferOptions: fromStoreId => api.get('/inventory/transfer-rental-options', { params: { fromStoreId, scope:'transfer' } }),
   getTransferList: (params) => api.get('/inventory/transfer-list', { params }),
   getTransferDetail: (id, params) => api.get(`/inventory/transfer/${id}`, { params }),
   confirmTransferOut: (data) => api.post('/inventory/transfer/confirm-out', data),

@@ -149,6 +149,7 @@ async function storeAccessMiddleware(ctx, next) {
   // 调拨商品查询由控制器按经销商/区域二次校验，不使用普通库存的门店授权列表。
   if (ctx.method === 'GET' && ctx.query?.scope === 'transfer' && (
     ctx.path === '/api/v1/inventory/list' ||
+    ctx.path === '/api/v1/inventory/transfer-rental-options' ||
     ctx.path === '/api/v1/inventory/sn-list' ||
     ctx.path.startsWith('/api/v1/inventory/locations/') ||
     ctx.path === '/api/v1/product/pn-list'

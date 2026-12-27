@@ -33,6 +33,7 @@ const { resolveInventoryWriteLocation } = require('../../utils/inventoryLocation
 const { sendExcel } = require('../../utils/excelExport');
 const { issueDownloadTicket } = require('../../utils/downloadTicket');
 const { recordBusinessAction, listBusinessActions } = require('../../utils/businessActionLog');
+const rentalTransfer = require('./rentalTransfer');
 const { assertTransferStoreScope, isTransferScope, transferRegionKeys } = require('../../utils/transferScope');
 const { canViewSnTraceReference, isDealerTraceAccount } = require('../../utils/snTracePermission');
 const { resolveAllReadableStoreIds } = require('../../utils/storePermissions');
@@ -175,8 +176,13 @@ async function assertTransferOperationStore(ctx, storeId) {
   return null;
 }
 
-async function assertTransferSnOutbound(sn, toStoreId, transaction) {
+async function assertTransferSnOutbound(sn, toStoreId, transaction, rental = false) {
   const state = await assertSnEligible(sn, { transaction, movement: true });
+  rentalTransfer.checkSource(state, rental);
+  if (rental || state.location?.type === rentalTransfer.TYPE) {
+    await rentalTransfer.requireTarget(toStoreId, transaction);
+    return state;
+  }
   if (state.restricted && !await Location.findOne({ where: { store_id: toStoreId, status: 1,
     type: { [Op.in]: ['display_qty', 'rental_demo_qty'] } }, transaction })) {
     throw Object.assign(new Error('接收门店没有有效特殊仓，特殊仓SN不能发往其他仓位'), { status: 409 });
@@ -238,6 +244,26 @@ function isDistributorAccount(user) {
   return roles.some(role => !STORE_ONLY_ROLE_CODES.has(role));
 }
 
+// 跨经销商单据不得仅因员工同名而可见。
+function transferReadScope(user, ids) {
+  const clauses = buildTransferVisibilityWhere(user, ids, user.distributorId);
+  if (getTransferVisibilityLevel(user) === 'participant') {
+    const stores = (ids || []).map(String);
+    const scope = [{rental_only:0}, {from_store_id:{[Op.in]:stores}}, {to_store_id:{[Op.in]:stores}}];
+    if (user.staffId) scope.push({applicant_staff_id:user.staffId});
+    clauses.push({[Op.or]:scope});
+  }
+  return clauses;
+}
+
+function rentalActions(data, user, storeIds) {
+  if (!rentalTransfer.isRental(data)) return;
+  const all = getTransferVisibilityLevel(user) === 'all';
+  const allowed = new Set((storeIds || []).map(String));
+  data.canShipRental = all || allowed.has(String(data.from_store_id));
+  data.canReceiveRental = all || allowed.has(String(data.to_store_id));
+}
+
 function buildTransferVisibilityWhere(user, distributorStoreIds = [], distributorId = '') {
   const level = getTransferVisibilityLevel(user);
   if (level === 'all') return [];
@@ -265,7 +291,7 @@ function buildTransferVisibilityWhere(user, distributorStoreIds = [], distributo
   return conditions;
 }
 
-async function assertTransferScope(ctx, fromStoreId, toStoreId) {
+async function assertTransferScope(ctx, fromStoreId, toStoreId, rental = false) {
   const stores = await Store.findAll({
     where: { store_id: { [Op.in]: [fromStoreId, toStoreId] }, is_deleted: 0, status: 1 },
     attributes: ['store_id', 'distributor_id', 'region_id'],
@@ -274,14 +300,14 @@ async function assertTransferScope(ctx, fromStoreId, toStoreId) {
   const fromStore = stores.find(store => String(store.store_id) === String(fromStoreId));
   const toStore = stores.find(store => String(store.store_id) === String(toStoreId));
   if (!fromStore || !toStore) ctx.throw(400, '调拨门店不存在或已停用');
-  if (!fromStore.distributor_id || String(fromStore.distributor_id) !== String(toStore.distributor_id)) {
+  if (!fromStore.distributor_id || !toStore.distributor_id || (!rental && String(fromStore.distributor_id) !== String(toStore.distributor_id))) {
     ctx.throw(400, '只能在同一经销商内发起调拨');
   }
   const fromRegionKeys = [fromStore.region_id, fromStore.Region?.region_id, fromStore.Region?.region_code, fromStore.Region?.name]
     .filter(Boolean).map(String);
   const toRegionKeys = [toStore.region_id, toStore.Region?.region_id, toStore.Region?.region_code, toStore.Region?.name]
     .filter(Boolean).map(String);
-  if (!fromRegionKeys.length || !toRegionKeys.some(key => fromRegionKeys.includes(key))) {
+  if (!rental && (!fromRegionKeys.length || !toRegionKeys.some(key => fromRegionKeys.includes(key)))) {
     ctx.throw(400, '商品不能跨区域调拨，请走出库及采购流程');
   }
 
@@ -325,6 +351,9 @@ function assertTransferRequestOpen(ctx, transfer) {
 }
 
 function isTransferApplicant(user, transfer) {
+  if (rentalTransfer.isRental(transfer) && transfer.applicant_staff_id) {
+    return String(user.staffId || user.staff_id || '') === String(transfer.applicant_staff_id);
+  }
   const applicant = String(transfer.apply_user || '').trim();
   const identities = [user.name, user.userName, user.staffId, user.staff_id, user.userId, user.user_id, user.phone]
     .map(value => String(value || '').trim())
@@ -467,8 +496,8 @@ async function returnTransfer(ctx) {
           product_id: item.product_id,
           store_id: transfer.from_store_id,
           action: 'transfer_return',
-          remark: reason || `调拨退回：${transfer.from_store_id} → ${transfer.to_store_id}，单号：${transfer.transfer_no}`,
-          create_user: transfer.apply_user || user.name || user.staffId
+          remark: `调拨退回：${transfer.from_store_id} → ${transfer.to_store_id}，单号：${transfer.transfer_no} ${reason || ""}`.trim(),
+          create_user: user.name || user.staffId
         }, { transaction: t });
         restoredSnQuantity += 1;
         restoredQuantity += 1;
@@ -2633,7 +2662,7 @@ async function snTrace(ctx) {
       : snMatch(alias, 'sn_id', 'sn_code');
 
     const traces = await sequelize.query(
-      `SELECT log_id, sn_id, sn_code, old_sn_code, action, remark, create_time,
+      `SELECT log_id, sn_id, sn_code, old_sn_code, action, remark, create_time, create_user,
               (SELECT name FROM T_STORE WHERE store_id = T_SN_LOG.store_id) AS store_name
        FROM T_SN_LOG
        WHERE (sn_id = :selectedId OR ((:selectedId IS NULL OR (NULLIF(sn_id, '') IS NULL AND product_id = :productId))
@@ -2732,7 +2761,7 @@ async function snTrace(ctx) {
         type: inboundEventType,
         label,
         description: `${store} · ${inboundDescriptionLabel}: ${inbound.inbound_no}${inbound.pn_code ? `; PN: ${inbound.pn_code}` : ''}`,
-        user: initiator,
+        user: transferLog?.create_user || initiator,
         time: inbound.receive_time || transferLog?.create_time || receiptLog?.create_time || returnReceipt?.create_time || inbound.create_time
       }, {
         ref_type: 'inbound', ref_no: inbound.inbound_no, ref_id: inbound.inbound_id,
@@ -2837,21 +2866,22 @@ async function snTrace(ctx) {
         from_store_id: row.from_store_id, to_store_id: row.to_store_id,
         distributor_id: row.distributor_id, creator_names: [initiator]
       };
-      const transferStep = (type, label, time) => {
+      const transferStep = (type, label, time, actor) => {
         if (!time) return;
         appendReferenceEvent({
           id: `${type}-${row.transfer_id}`, type, label,
-          description: `${route} · 调拨单号：${row.transfer_no}`, user: initiator, time
+          description: `${route} · 调拨单号：${row.transfer_no}`, user: actor || initiator, time
         }, ref, { summary: route });
       };
-      const out = logs.take(['transfer_out_confirm', 'transfer_out'], row.transfer_no);
+      const out = logs.take(['transfer_out_confirm'], row.transfer_no);
+      logs.take(['transfer_out'], row.transfer_no);
       const received = logs.take(['transfer_in_confirm'], row.transfer_no);
       const returned = logs.take(['transfer_return'], row.transfer_no);
-      transferStep('transfer_out_confirm', '调拨出库', out?.create_time || row.shipping_time);
+      transferStep('transfer_out_confirm', '调拨出库', out?.create_time || row.shipping_time, out?.create_user);
       if (!inboundItems.some(i => i.source_no === row.transfer_no && String(i.source_type).toUpperCase() === 'TRANSFER')) {
-        transferStep('transfer_in_confirm', '调拨入库', received?.create_time || row.receiving_time);
+        transferStep('transfer_in_confirm', '调拨入库', received?.create_time || row.receiving_time, received?.create_user);
       }
-      if (returned) transferStep('transfer_return', '调拨退回', returned.create_time);
+      if (returned) transferStep('transfer_return', '调拨退回', returned.create_time, returned.create_user);
       if (!out && !row.shipping_time && !received && !row.receiving_time && !returned) {
         transferStep('transfer', '调拨申请', row.create_time);
       }
@@ -3951,7 +3981,7 @@ async function ensureTransferInbound(transfer, items, transaction) {
     sn_id: item.sn_id || item.snId || null,
     sn_code: item.sn_code || item.snCode || '',
     quantity: Math.max(Number(item.quantity || 1), 1),
-    inventory_type: 'normal_qty'
+    inventory_type: rentalTransfer.isRental(transfer) ? rentalTransfer.TYPE : 'normal_qty'
   }));
 
   for (const item of normalizedItems) Object.assign(item, await readTransferPricing(item, transfer.from_store_id, transaction));
@@ -4764,12 +4794,18 @@ async function transfer(ctx) {
     const items = rawItems.map(normalizeTransferItem);
 
     if (!fromStoreId || !toStoreId) {
-      ctx.throw(400, '?????????????');
+      ctx.throw(400, '请选择调出和调入门店');
     }
-    if (fromStoreId === toStoreId) {
-      ctx.throw(400, '?????????????');
+    if (String(fromStoreId).trim() === String(toStoreId).trim()) {
+      ctx.throw(400, '调出和调入门店不能相同');
     }
-    const transferScope = await assertTransferScope(ctx, fromStoreId, toStoreId);
+    const rental = ctx.request.body.rentalOnly === true;
+    const transferScope = await assertTransferScope(ctx, fromStoreId, toStoreId, rental);
+    if (rental) {
+      await assertTransferStoreScope(ctx, fromStoreId);
+      rentalTransfer.validateLines(rawItems);
+      rentalTransfer.validateLines(items);
+    }
     if (items.length === 0) {
       ctx.throw(400, '????????');
     }
@@ -4818,7 +4854,8 @@ async function transfer(ctx) {
         if (!sn) {
           ctx.throw(400, `SN?[${item.snCode}]???????????`);
         }
-        await assertTransferSnOutbound(sn, toStoreId, t);
+        if (rental && Number(product.need_sn) !== 1) ctx.throw(400, '租赁样机必须为 SN 商品');
+        await assertTransferSnOutbound(sn, toStoreId, t, rental);
         normalizedItems.push({ ...item, quantity: 1, productName: product.name });
         continue;
       }
@@ -4840,6 +4877,7 @@ async function transfer(ctx) {
     const totalQuantity = normalizedItems.reduce((sum, item) => sum + Number(item.quantity || 1), 0);
 
     await Transfer.create({
+      rental_only: rental ? 1 : 0,
       applicant_staff_id: user.staffId,
       transfer_id: transferId,
       transfer_no: transferNo,
@@ -4886,7 +4924,7 @@ async function transfer(ctx) {
           product_id: item.productId,
           store_id: fromStoreId,
           action: 'transfer_out',
-          remark: `?????${fromStoreId} -> ${toStoreId}????${transferNo}`,
+          remark: `申请调拨：${fromStoreId} → ${toStoreId}，单号：${transferNo}`,
           create_user: user.name || user.staffId
         }, { transaction: t });
       }
@@ -4909,7 +4947,7 @@ async function transfer(ctx) {
     });
 
     await t.commit();
-    ctx.body = { code: 0, data: { transferId, transferNo }, message: '???????' };
+    ctx.body = { code: 0, data: { transferId, transferNo }, message: '调拨申请已提交' };
   } catch (err) {
     try {
       await t.rollback();
@@ -4973,7 +5011,7 @@ async function getTransferList(ctx) {
       }
     }
 
-    const where = { [Op.and]: buildTransferVisibilityWhere(user, distributorStoreIds, user.distributorId) };
+    const where = { [Op.and]: transferReadScope(user, distributorStoreIds) };
     if (status) where[Op.and].push({ status });
     if (fromStoreId) where[Op.and].push({ from_store_id: fromStoreId });
     if (toStoreId) where[Op.and].push({ to_store_id: toStoreId });
@@ -5025,6 +5063,7 @@ async function getTransferList(ctx) {
 
     const list = rows.map(row => {
       const data = row.toJSON();
+      rentalActions(data, user, distributorStoreIds);
       const summary = transferQuantitySummary(data, data.TransferItems || []);
       data.total_quantity = summary.totalQuantity;
       data.outbound_quantity = summary.outboundQuantity;
@@ -5080,7 +5119,7 @@ async function getTransferDetail(ctx) {
   const visible = await Transfer.findOne({
     where: {
       transfer_id: transfer.transfer_id,
-      [Op.and]: buildTransferVisibilityWhere(user, visibleStoreIds, user.distributorId)
+      [Op.and]: transferReadScope(user, visibleStoreIds)
     },
     attributes: ['transfer_id']
   });
@@ -5096,6 +5135,7 @@ async function getTransferDetail(ctx) {
   }
 
   const data = transfer.toJSON();
+  rentalActions(data, user, visibleStoreIds);
   const summary = transferQuantitySummary(data, data.TransferItems || []);
   data.total_quantity = summary.totalQuantity;
   data.outbound_quantity = summary.outboundQuantity;
@@ -5164,6 +5204,7 @@ async function confirmTransferOutPartial(ctx) {
 
     const requestItems = getPendingTransferItems(transfer.TransferItems || []);
     if (!requestItems.length) ctx.throw(400, '调拨单没有待处理明细');
+    if (rentalTransfer.isRental(transfer)) rentalTransfer.validateLines(requestItems);
     const preselectedSnItems = requestItems.filter(item => buildPreselectedTransferSelection(item));
     if (!selections.length && !preselectedSnItems.length) {
       ctx.throw(400, '请至少选择一项出库商品');
@@ -5181,6 +5222,7 @@ async function confirmTransferOutPartial(ctx) {
     for (const requestItem of requestItems) {
       const product = productMap.get(String(requestItem.product_id));
       if (!product) ctx.throw(400, `商品 ${requestItem.product_id} 不存在`);
+      if (rentalTransfer.isRental(transfer) && Number(product.need_sn) !== 1) ctx.throw(409,'租赁样机商品属性有变，请重新核实');
       const preselected = buildPreselectedTransferSelection(requestItem);
       const selected = byItem.get(String(requestItem.item_id))
         || byProduct.get(String(requestItem.product_id))
@@ -5227,7 +5269,7 @@ async function confirmTransferOutPartial(ctx) {
           ctx.throw(400, `SN ${sn.sn_code} 不能重复选择`);
         }
         selectedSnIds.add(String(sn.sn_id));
-        await assertTransferSnOutbound(sn, transfer.to_store_id, t);
+        await assertTransferSnOutbound(sn, transfer.to_store_id, t, rentalTransfer.isRental(transfer));
         await sn.update({ status: 'transferring' }, { transaction: t });
         await requestItem.update({ pn_code: pnCode, quantity: 1 }, { transaction: t });
         await SnLog.create({
@@ -5238,7 +5280,7 @@ async function confirmTransferOutPartial(ctx) {
           store_id: transfer.from_store_id,
           action: 'transfer_out_confirm',
           remark: `调拨出库确认：${transfer.from_store_id} → ${transfer.to_store_id}，单号：${transfer.transfer_no}`,
-          create_user: transfer.apply_user || user.name || user.staffId
+          create_user: user.name || user.staffId
         }, { transaction: t });
         await syncSerializedInventoryBalance({ productId: requestItem.product_id, storeId: transfer.from_store_id, transaction: t });
         outboundQuantity += 1;
@@ -5276,7 +5318,7 @@ async function confirmTransferOutPartial(ctx) {
           });
           if (!sn) ctx.throw(400, `SN ${snCode} 不在调出门店可用库存中`);
           if (sn.pn_code && !samePnCode(sn.pn_code, pnCode)) ctx.throw(400, `SN ${snCode} 与PN ${pnCode} 不匹配`);
-          await assertTransferSnOutbound(sn, transfer.to_store_id, t);
+          await assertTransferSnOutbound(sn, transfer.to_store_id, t, rentalTransfer.isRental(transfer));
           await sn.update({ status: 'transferring' }, { transaction: t });
           await TransferItem.create({
             transfer_id: transfer.transfer_id,
@@ -5294,7 +5336,7 @@ async function confirmTransferOutPartial(ctx) {
             store_id: transfer.from_store_id,
             action: 'transfer_out_confirm',
             remark: `调拨出库确认：${transfer.from_store_id} → ${transfer.to_store_id}，单号：${transfer.transfer_no}`,
-            create_user: transfer.apply_user || user.name || user.staffId
+            create_user: user.name || user.staffId
           }, { transaction: t });
           outboundQuantity += 1;
         }
@@ -5565,7 +5607,7 @@ async function confirmTransferOut(ctx) {
           store_id: transfer.from_store_id,
           action: 'transfer_out_confirm',
           remark: `???????${transfer.from_store_id} -> ${transfer.to_store_id}????${transfer.transfer_no}`,
-          create_user: transfer.apply_user || user.name || user.staffId
+          create_user: user.name || user.staffId
         }, { transaction: t });
       }
 
@@ -5644,7 +5686,7 @@ async function confirmTransferIn(ctx) {
     const hasRepairableSn = (transfer.TransferItems || []).some(item => item.sn_id) || requestedItems.some(item => (
       item.snId || item.sn_id || item.inventoryId || item.inventory_id
     ));
-    if (transfer.status === 'completed' && !hasRepairableSn) {
+    if (transfer.status === 'completed' && (!hasRepairableSn || rentalTransfer.isRental(transfer))) {
       await t.commit();
       ctx.body = { code: 0, message: '调拨已完成' };
       return;
@@ -5654,6 +5696,11 @@ async function confirmTransferIn(ctx) {
     }
 
     const items = visibleTransferItems(transfer.TransferItems || []);
+    if (rentalTransfer.isRental(transfer)) {
+      rentalTransfer.validateLines(items);
+      if (!transferInbound) ctx.throw(409,'租赁样机调拨缺少待入库单');
+      await rentalTransfer.requireTarget(transfer.to_store_id, t);
+    }
     const requestedByItemId = new Map(
       requestedItems
         .filter(item => item.itemId || item.item_id)
@@ -5711,14 +5758,18 @@ async function confirmTransferIn(ctx) {
       const item = items[index];
       const requested = requestedByItemId.get(String(item.item_id)) || requestedItems[index] || {};
       const product = productMap.get(String(item.product_id));
-      const inboundItem = transferInboundItems[index];
+      const inboundItem = rentalTransfer.isRental(transfer)
+        ? transferInboundItems.find(line => String(line.sn_id) === String(item.sn_id))
+        : transferInboundItems[index];
+      if (rentalTransfer.isRental(transfer) && (!inboundItem || String(inboundItem.product_id) !== String(item.product_id) ||
+        Number(product?.need_sn) !== 1 || Number(inboundItem.quantity) !== 1)) ctx.throw(409,'样机调拨与待入库明细不匹配');
       if (inboundItem && (inboundItem.gross_profit_use_standard_price === null || inboundItem.gross_profit_use_standard_price === undefined)) {
         await inboundItem.update(await readTransferPricing(item, transfer.from_store_id, t), { transaction: t });
       }
       const receiptPn = await requireInboundPn(product || item.product_id, requested.pnCode || requested.pn_code || item.pn_code || inboundItem?.pn_code || '', t);
       if (inboundItem) await inboundItem.update({ pn_code: receiptPn }, { transaction: t });
       const snBinding = resolveTransferInboundSnBinding(item, inboundItem, requested);
-      if (isTransferInbound && product && Number(product.need_sn) === 1) {
+      if ((isTransferInbound || rentalTransfer.isRental(transfer)) && product && Number(product.need_sn) === 1) {
         if (snBinding.sourceSnIdMismatch || snBinding.sourceSnCodeMismatch) {
           ctx.throw(409, '调拨明细与待入库明细的 SN 不一致');
         }
@@ -5728,7 +5779,7 @@ async function confirmTransferIn(ctx) {
       }
       const snId = snBinding.snId;
       const expectedSnCode = snBinding.snCode;
-      const requestedLocationId = String(requested.locationId || requested.location_id || '').trim();
+      const requestedLocationId = String(requested.locationId || requested.location_id || (rentalTransfer.isRental(transfer) ? ctx.request.body.locationId : '') || '').trim();
       const locationId = requestedLocationId || defaultTransferLocation?.location_id || '';
       const quantity = Math.max(Number(item.quantity || requested.quantity || 1), 1);
 
@@ -5768,7 +5819,9 @@ async function confirmTransferIn(ctx) {
           ? destinationLocations.find(location => location.type === sourceEligibility.location?.type)
             || destinationLocations.find(location => isSpecialWarehouse(location.type))
           : null;
-        const targetLocationId = resolveTransferInboundLocationId({
+        rentalTransfer.checkSource(sourceEligibility, rentalTransfer.isRental(transfer));
+        const targetLocationId = rentalTransfer.targetId(transfer, sourceEligibility, destinationLocations, requestedLocationId)
+          || resolveTransferInboundLocationId({
           requestedLocationId,
           defaultLocationId: (sourceEligibility.restricted ? matchingSpecialLocation : defaultTransferLocation)?.location_id || '',
           alreadyInDestination,
@@ -5796,7 +5849,7 @@ async function confirmTransferIn(ctx) {
             store_id: transfer.to_store_id,
             action: 'transfer_in_confirm',
             remark: `调拨入库确认：${transfer.from_store_id} → ${transfer.to_store_id}，单号：${transfer.transfer_no}`,
-            create_user: transfer.apply_user || user.name || user.staffId
+            create_user: user.name || user.staffId
           }, { transaction: t });
         }
 
@@ -7119,6 +7172,7 @@ module.exports = {
     canManageDistributorPrice,
     canViewSnPurchaseCost,
     getTransferVisibilityLevel,
+    assertTransferScope, assertTransferOperationStore, assertTransferSnOutbound, rentalActions, transferReadScope,
     buildTransferVisibilityWhere,
     isDistributorAccount,
     isTransferApplicant,

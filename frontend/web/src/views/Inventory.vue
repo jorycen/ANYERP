@@ -631,7 +631,7 @@
           <div class="transfer-section">
             <div class="section-title">调拨出库</div>
             <el-table :data="transferOutList" stripe border>
-              <el-table-column prop="transfer_no" label="调拨单号" width="200" />
+              <el-table-column prop="transfer_no" label="调拨单号" width="200"><template #default="{row}"><el-tag v-if="Number(row.rental_only)" size="small">租赁样机</el-tag> {{row.transfer_no}}</template></el-table-column>
               <el-table-column label="调出门店" width="130">
                 <template #default="{ row }">{{ row.from_store_name }}</template>
               </el-table-column>
@@ -662,7 +662,7 @@
               <el-table-column label="操作" width="260">
                 <template #default="{ row }">
                   <el-button link type="primary" @click="openTransferDetail(row)">查看</el-button>
-                  <el-button v-if="row.status === 'pending'" link type="success" @click="handleConfirmTransferOut(row)">确认出库</el-button>
+                  <el-button v-if="row.status === 'pending' && row.canShipRental !== false" link type="success" @click="handleConfirmTransferOut(row)">确认出库</el-button>
                   <el-button v-if="canRevokeTransfer(row)" link type="warning" @click="handleRevokeTransfer(row)">撤销申请</el-button>
                   <el-button v-if="canRejectTransfer(row)" link type="danger" @click="handleRejectTransfer(row)">拒绝申请</el-button>
                 </template>
@@ -673,7 +673,7 @@
           <div class="transfer-section mt-30">
             <div class="section-title">调拨入库</div>
             <el-table :data="transferInList" stripe border>
-              <el-table-column prop="transfer_no" label="调拨单号" width="200" />
+              <el-table-column prop="transfer_no" label="调拨单号" width="200"><template #default="{row}"><el-tag v-if="Number(row.rental_only)" size="small">租赁样机</el-tag> {{row.transfer_no}}</template></el-table-column>
               <el-table-column label="调出门店" width="130">
                 <template #default="{ row }">{{ row.from_store_name }}</template>
               </el-table-column>
@@ -704,7 +704,7 @@
               <el-table-column label="操作" width="220">
                 <template #default="{ row }">
                   <el-button link type="primary" @click="openTransferDetail(row)">查看</el-button>
-                  <el-button v-if="row.status === 'out_confirmed'" link type="success" @click="handleConfirmTransferIn(row)">确认入库</el-button>
+                  <el-button v-if="row.status === 'out_confirmed' && row.canReceiveRental !== false" link type="success" @click="handleConfirmTransferIn(row)">确认入库</el-button>
                   <el-button v-if="canReturnTransfer(row)" link type="danger" @click="handleReturnTransfer(row)">退回</el-button>
                 </template>
               </el-table-column>
@@ -734,7 +734,7 @@
               <el-button @click="resetTransferHistoryQuery">重置</el-button>
             </div>
             <el-table :data="transferHistoryList" stripe border v-loading="transferHistoryLoading">
-              <el-table-column prop="transfer_no" label="调拨单号" width="190" />
+              <el-table-column prop="transfer_no" label="调拨单号" width="190"><template #default="{row}"><el-tag v-if="Number(row.rental_only)" size="small">租赁样机</el-tag> {{row.transfer_no}}</template></el-table-column>
               <el-table-column prop="from_store_name" label="调出门店" width="130" />
               <el-table-column prop="to_store_name" label="调入门店" width="130" />
               <el-table-column label="调拨商品" min-width="200">
@@ -1338,6 +1338,13 @@
     <!-- 新增调拨对话框 -->
     <el-dialog v-model="transferDialogVisible" title="新增调拨" width="600px" @close="resetTransferForm">
       <el-form label-width="100px">
+        <el-form-item label="调拨类型">
+          <el-radio-group v-model="transferForm.rentalOnly" :disabled="transferForm.items.length > 0" @change="changeTransferKind">
+            <el-radio-button :label="false">普通调拨</el-radio-button>
+            <el-radio-button :label="true">租赁样机</el-radio-button>
+          </el-radio-group>
+          <div v-if="transferForm.rentalOnly">可跨经销商、跨区域，仅调入租赁样机仓</div>
+        </el-form-item>
         <el-form-item label="调出门店">
           <el-select
             v-model="transferForm.fromStoreId"
@@ -1350,7 +1357,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="调入门店">
-          <el-select v-model="transferForm.toStoreId" placeholder="请选择调入门店" style="width: 100%">
+          <el-select v-model="transferForm.toStoreId" filterable placeholder="请选择调入门店" style="width: 100%">
             <el-option v-for="store in availableStores" :key="store.store_id" :label="store.name" :value="store.store_id" />
           </el-select>
         </el-form-item>
@@ -1369,7 +1376,20 @@
         <el-form-item label="备注">
           <el-input v-model="transferForm.remark" type="textarea" :rows="2" maxlength="2000" show-word-limit placeholder="选填，最多2000字" />
         </el-form-item>
-        <el-form-item label="添加商品">
+        <el-form-item v-if="transferForm.rentalOnly" label="租赁样机">
+          <div v-loading="rentalLoading" style="width:100%">
+            <div v-if="!transferForm.fromStoreId">请先选择调出门店</div>
+            <template v-else>
+              <span>{{ rentalData ? '在库 ' + rentalData.total + ' 台' : '库存待加载' }}</span>
+              <el-button link type="primary" @click="loadRentalOptions">刷新库存</el-button>
+              <el-select :model-value="null" filterable placeholder="搜索商品、PN 或 SN，逐台添加" style="width:100%" @change="addRentalSn">
+                <el-option v-for="sn in rentalData?.items || []" :key="sn.snId" :value="sn.snId" :label="sn.label"
+                  :disabled="transferForm.items.some(line => line.snId === sn.snId)" />
+              </el-select>
+            </template>
+          </div>
+        </el-form-item>
+        <el-form-item v-else label="添加商品">
           <div class="transfer-add-row">
             <el-select
               v-model="transferAddForm.productId"
@@ -2370,7 +2390,11 @@ const transferOutSnLoading = ref(false)
 const transferOutConfirmRow = ref(null)
 const transferOutSnRows = ref([])
 const transferOutPhotoFiles = ref([])
+const rentalData = ref(null)
+const rentalLoading = ref(false)
+let rentalRequest = 0
 const transferForm = reactive({
+  rentalOnly: false,
   fromStoreId: '',
   fromStoreName: '',
   toStoreId: '',
@@ -2389,7 +2413,34 @@ const transferAddForm = reactive({
   quantity: 1
 })
 
+const loadRentalOptions = async () => {
+  const seq = ++rentalRequest
+  rentalData.value = null
+  rentalLoading.value = false
+  if (!transferForm.rentalOnly || !transferForm.fromStoreId) return
+  rentalLoading.value = true
+  try {
+    const result = await api.rentalTransferOptions(transferForm.fromStoreId)
+    if (seq !== rentalRequest) return
+    if (result.code !== 0 || !result.data) throw Error(result.message || '无法加载样机库存')
+    rentalData.value = result.data
+    if (!result.data.destinations.some(row => row.storeId === transferForm.toStoreId)) transferForm.toStoreId = ''
+  } catch (e) {
+    if (seq === rentalRequest) ElMessage.error(e.response?.data?.message || e.message)
+  } finally {
+    if (seq === rentalRequest) rentalLoading.value = false
+  }
+}
+const changeTransferKind = () => {
+  transferForm.toStoreId = ''
+  loadRentalOptions()
+}
+const addRentalSn = id => {
+  const sn = rentalData.value?.items.find(item => item.snId === id)
+  if (sn && !transferForm.items.some(item => item.snId === id)) transferForm.items.push({...sn})
+}
 const availableStores = computed(() => {
+  if (transferForm.rentalOnly) return (rentalData.value?.destinations || []).map(s => ({store_id:s.storeId,name:s.name}))
   return transferStoreOptions.value.filter(s => s.store_id !== transferForm.fromStoreId)
 })
 
@@ -4129,6 +4180,7 @@ const openTransferApplyDialog = async () => {
   }
   restoreTransferDraft()
   transferDialogVisible.value = true
+  if (transferForm.rentalOnly) return loadRentalOptions()
   if (transferForm.fromStoreId) {
     await searchTransferProducts('')
   }
@@ -4145,6 +4197,7 @@ const onTransferFromStoreChange = async (storeId) => {
   transferPnOptions.value = []
   transferProductOptions.value = []
   transferSnOptions.value = []
+  if (transferForm.rentalOnly) return changeTransferKind()
   if (storeId) {
     await searchTransferProducts('')
   }
@@ -4270,6 +4323,9 @@ const addTransferProductItem = () => {
 }
 
 const openTransferDialog = (row) => {
+  const rental = (row.location_type || row.inventory_type) === 'rental_demo_qty'
+  if (transferForm.items.length && rental !== transferForm.rentalOnly) return ElMessage.warning('租赁样机须单独调拨')
+  if (!transferForm.items.length) transferForm.rentalOnly = rental
   const existingIdx = transferForm.items.findIndex(i => i.snId === row.sn_id)
   if (existingIdx >= 0) {
     transferForm.items.splice(existingIdx, 1)
@@ -4287,6 +4343,7 @@ const openTransferDialog = (row) => {
     transferForm.fromStoreId = row.store_id || ''
     transferForm.fromStoreName = row.store_name || ''
   }
+  if (rental) loadRentalOptions()
   transferForm.items.push({
     snId: row.sn_id,
     snCode: row.sn_code,
@@ -4327,11 +4384,12 @@ const canRevokeTransfer = (row) => {
 }
 
 const canRejectTransfer = (row) => {
+  if (row.canShipRental === false) return false
   if (!isTransferRequestOpen(row)) return false
   return isDistributorAccount() || String(getStoreId()) === String(row.from_store_id || '')
 }
 
-const canReturnTransfer = (row) => ['out_confirmed', 'shipping_out', 'in_transit'].includes(String(row?.status || '').toLowerCase())
+const canReturnTransfer = (row) => row.canReceiveRental !== false && ['out_confirmed', 'shipping_out', 'in_transit'].includes(String(row?.status || '').toLowerCase())
 
 const openTransferDetail = async (row, { trace = false } = {}) => {
   try {
@@ -4348,6 +4406,9 @@ const openTransferDetail = async (row, { trace = false } = {}) => {
 }
 
 const resetTransferForm = () => {
+  ++rentalRequest
+  rentalData.value = null
+  transferForm.rentalOnly = false
   transferForm.fromStoreId = ''
   transferForm.fromStoreName = ''
   transferForm.toStoreId = ''
@@ -4395,6 +4456,7 @@ const submitTransfer = async () => {
   transferLoading.value = true
   try {
     const res = await api.transfer({
+      rentalOnly: transferForm.rentalOnly,
       fromStoreId: transferForm.fromStoreId,
       toStoreId: transferForm.toStoreId,
       expressNo: transferForm.expressNo.trim(),
