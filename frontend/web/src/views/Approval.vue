@@ -201,7 +201,7 @@
         <template v-else-if="currentInstance.moduleType === 'deposit_refund' || currentInstance.business_type === 'deposit_refund'">
           <el-divider>定金退款详情</el-divider>
           <el-descriptions v-if="currentInstance.moduleData?.approval_fields" :column="2" border>
-            <el-descriptions-item v-for="field in currentInstance.moduleData.approval_fields" :key="field.label" :label="field.label">{{ field.value }}</el-descriptions-item>
+            <el-descriptions-item v-for="field in currentInstance.moduleData.approval_fields" :key="field.label" :label="field.label" :span="field.label === '退款收款账户' ? 2 : 1"><span style="overflow-wrap:anywhere;white-space:pre-wrap">{{ field.value }}</span></el-descriptions-item>
             <el-descriptions-item label="退款凭证" :span="2">
               <div v-if="depositProofPreviews.length" style="display:flex;gap:8px;flex-wrap:wrap">
                 <el-image v-for="url in depositProofPreviews" :key="url" :src="url" :preview-src-list="depositProofPreviews" :initial-index="depositProofPreviews.indexOf(url)" preview-teleported fit="contain" style="width:110px;height:84px" />
@@ -1012,6 +1012,7 @@ const detailFieldLabels = {
   amount: '金额', total_amount: '申请金额', actual_total: '实际金额', current_actual_total: '当前实际金额',
   refund_amount: '退款金额', change_amount: '套回金额', signed_amount: '调整金额', base_gross_profit: '调整前毛利', negative_profit_bearer_label: '负毛利承担',
   original_customer_receipt: '原客户付款', refund_fee_amount: '手续费', refund_profit_difference: '退款差额毛利',
+  refund_destination: '退款去向', original_receipts: '原收款方式及金额',
   gross_profit_amount: '毛利金额', adjustment_type: '调整方向', status: '业务状态', approval_status: '审批状态',
   approval_stage: '审批阶段', review_comment: '审批意见', reviewer_name: '审批人', review_time: '审批时间',
   attachment_url: '附件地址', source_type: '来源类型', source_no: '来源单号'
@@ -1031,6 +1032,7 @@ const detailArrayColumnLabels = {
 Object.assign(detailArrayColumnLabels, { target_type: '\u5f52\u5c5e\u7c7b\u578b', target_name: '\u5f52\u5c5e\u5bf9\u8c61', url: '\u9644\u4ef6' })
 Object.assign(detailArrayColumnLabels,{expenseType:'报销类型',remark:'明细说明',attributionSummary:'明细归属'})
 const detailAllowedKeys = new Set([
+  'refund_destination', 'original_receipts',
   'original_customer_receipt', 'refund_fee_amount', 'refund_profit_difference',
   'resource_name', 'demand_type', 'quantity', 'expected_date',
   'sales_order_no', 'sale_price', 'original_pickup_price', 'original_pickup_price_display', 'pickup_price_at_sale_display', 'settlement_price_at_sale_display', 'settlement_price_at_sale', 'po_policy_at_sale', 'so_policy_at_sale', 'other_policy_at_sale', 'policy_remark', 'policy_name', 'policy_content', 'sn',
@@ -1097,7 +1099,7 @@ function detailScalarFields(data = {}) {
     .filter(([key]) => !isProfitCorrectionType(data.adjustment_type) || !['amount', 'signed_amount', 'base_gross_profit'].includes(key))
     .filter(([key, value]) => detailAllowedKeys.has(key) && !hiddenDetailKeys.has(key) && !Array.isArray(value) && (value === null || ['string', 'number', 'boolean'].includes(typeof value)))
     .filter(([key, value]) => key.startsWith('correction_') || (value !== null && value !== ''))
-    .map(([key, value]) => ({ key, label: detailLabel(key), value: formatDetailValue(value), span: ['remark', 'reason', 'return_reason', 'review_comment', 'policy_content', 'po_policy_at_sale', 'so_policy_at_sale', 'other_policy_at_sale', 'policy_remark'].includes(key) ? 2 : 1 }))
+    .map(([key, value]) => ({ key, label: detailLabel(key), value: formatDetailValue(value), span: ['refund_destination', 'original_receipts', 'remark', 'reason', 'return_reason', 'review_comment', 'policy_content', 'po_policy_at_sale', 'so_policy_at_sale', 'other_policy_at_sale', 'policy_remark'].includes(key) ? 2 : 1 }))
     .concat(data.correction_product_profit_visible === false ? [{ key: 'correction_product_access', label: '产品端毛利', value: '当前账号无查看权限，由有权限的审核人核对', span: 2 }] : [])
 }
 function correctionReviewSections(data) {

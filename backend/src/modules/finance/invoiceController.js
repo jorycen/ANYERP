@@ -145,6 +145,63 @@ async function exportInvoices(ctx) {
   ], `采购进项发票_${new Date().toISOString().slice(0, 10)}.xlsx`, '采购进项发票');
 }
 
+const { normalize: invoiceTypeName } = require('./expenseInvoiceType');
+const missingRate = rate => rate == null || String(rate).trim() === '';
+
+async function registrationTerms(settlements, payments) {
+  const incomplete = settlements.filter(({ purchase_basis: b }) =>
+    !b?.document || !b.status || missingRate(b.rate));
+  if (!incomplete.length) return settlements.map(s => s.purchase_basis);
+
+  // Keep unmatched lines: dropping a broken link could make a mixed group look unanimous.
+  const sources = await sequelize.query(`
+    SELECT i.SETTLEMENT_ID settlement_id, p.PAYABLE_ID payable_id,
+      r.REQUEST_ID request_id, r.INVOICE_TYPE invoice_type, r.AGREED_TAX_RATE agreed_tax_rate,
+      r.QUOTE_TAX_MODE quote_tax_mode, r.PURCHASE_BASIS_VERSION purchase_basis_version
+    FROM T_SETTLEMENT_ITEM i
+    JOIN T_SETTLEMENT s ON s.SETTLEMENT_ID = i.SETTLEMENT_ID
+    LEFT JOIN T_PAYABLE p ON p.PAYABLE_ID = i.PAYABLE_ID
+      AND p.DISTRIBUTOR_ID = s.DISTRIBUTOR_ID AND p.SUPPLIER_ID = s.SUPPLIER_ID
+      AND p.STATUS NOT IN ('cancelled','voided')
+    LEFT JOIN T_PURCHASE_REQUEST r ON r.REQUEST_ID = p.REQUEST_ID AND r.STATUS = 'approved'
+      AND r.DISTRIBUTOR_ID = s.DISTRIBUTOR_ID AND r.SUPPLIER_ID = s.SUPPLIER_ID
+    WHERE i.SETTLEMENT_ID IN (:ids)`, {
+    replacements: { ids: incomplete.map(s => s.settlement_id) }, type: sequelize.QueryTypes.SELECT
+  });
+  const grouped = new Map();
+  for (const line of sources) {
+    if (!grouped.has(line.settlement_id)) grouped.set(line.settlement_id, []);
+    grouped.get(line.settlement_id).push(line);
+  }
+  const { snapshot } = require('./settlementBasis');
+  const { parsePayableInvoice } = require('./payableController');
+  const resolved = new Map();
+  for (const settlement of incomplete) {
+    const { settlement_id: id, purchase_basis: saved } = settlement;
+    const lines = grouped.get(id);
+    if (!lines?.length || !settlement.distributor_id ||
+        payments.some(p => p.settlement_id === id && p.distributor_id !== settlement.distributor_id)) continue;
+    if (lines.some(line => !line.request_id || invoiceTypeName(line.invoice_type) !== '专票')) continue;
+    let basis;
+    try {
+      basis = snapshot(lines, lines, parsePayableInvoice).purchase_basis;
+    } catch (error) {
+      if (error.status === 409) continue;
+      throw error;
+    }
+    if (basis.status !== 'TAX_INCLUDED' || (basis.mode && basis.mode !== basis.status) ||
+        (saved?.status && saved.status !== basis.status) || (saved?.mode && saved.mode !== basis.status) ||
+        (saved?.document && invoiceTypeName(saved.document) !== invoiceTypeName(basis.document))) continue;
+    const rates = lines.map(line => line.agreed_tax_rate ?? basis.rate);
+    const rate = rates[0];
+    if (missingRate(rate) || rates.some(v => missingRate(v) || Number(v) !== Number(rate)) ||
+        (basis.rate != null && Number(rate) !== basis.rate) ||
+        (!missingRate(saved?.rate) && Number(saved.rate) !== Number(rate))) continue;
+    resolved.set(id, { ...basis, rate });
+  }
+  return settlements.map(s => resolved.get(s.settlement_id) || s.purchase_basis);
+}
+
 async function registrationDefaults(rows, totalAmount) {
   const allocations = rows.map(row => ({ paymentId: row.payment_id, amount: row.remaining_amount }));
   const defaults = { allocations, totalAmount, invoiceType: '', taxRate: null };
@@ -152,14 +209,14 @@ async function registrationDefaults(rows, totalAmount) {
   if (!ids.length || ids.some(id => !id)) return defaults;
   const settlements = await Settlement.findAll({
     where: { settlement_id: { [Op.in]: ids }, settlement_type: 'supplier', is_deleted: 0, tax_status: 'TAX_INCLUDED' },
-    attributes: ['settlement_id', 'purchase_basis']
+    attributes: ['settlement_id', 'distributor_id', 'purchase_basis']
   });
   if (settlements.length !== ids.length) return defaults;
   // Settlement snapshots store percentage points. Invoice APIs use decimal rates.
-  const terms = settlements.map(row => row.purchase_basis);
-  const type = require('./expenseInvoiceType').normalize(terms[0]?.document);
+  const terms = await registrationTerms(settlements, rows);
+  const type = invoiceTypeName(terms[0]?.document);
   if (!['专票', '普票'].includes(type) || terms.some(term =>
-    term?.status !== 'TAX_INCLUDED' || term.document !== terms[0].document)) return defaults;
+    term?.status !== 'TAX_INCLUDED' || invoiceTypeName(term.document) !== type)) return defaults;
   defaults.invoiceType = type;
   const rate = terms[0].rate;
   if (!terms.every(term => /^\d{1,3}(?:\.\d{1,2})?$/.test(String(term.rate)) &&

@@ -495,10 +495,11 @@ async function getInstance(ctx) {
   if (!row) ctx.throw(404, '审批实例不存在');
   if (!(await canReadInstance(ctx, row))) ctx.throw(403, '无权查看该审批实例');
   const data = toInstance(row);
-  if (data.business_type === 'deposit_refund') data.moduleData = await require('./depositRefundDetail').instanceDetail(data.business_id);
+  const refundDisplay = require('../sales/refundDisplay');
+  if (data.business_type === 'deposit_refund') data.moduleData = await require('./depositRefundDetail').instanceDetail(data.business_id, refundDisplay.assigned(data, ctx.state.user));
   if (data.business_type === 'sales_return') {
     const request = await require('../../models').SalesReturnRequest.findByPk(data.business_id);
-    if (request) data.moduleData = require('../sales/refundPolicy').displayRequest(request);
+    if (request) data.moduleData = await refundDisplay.salesApproval(request, refundDisplay.assigned(data, ctx.state.user));
   }
   if (data.business_type === 'store_demand') {
     const demand = data.payload || {};

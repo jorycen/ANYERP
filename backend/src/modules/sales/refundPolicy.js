@@ -7,10 +7,13 @@ function amount(value) {
   if (value === '' || value == null || !/^\d+(\.\d{1,2})?$/.test(String(value)) || !Number.isFinite(Number(value)) || Number(value) > 9999999999.99) fail('请输入有效退款金额，最多两位小数');
   return money(value);
 }
+function selectCustomerPayments(payments) {
+  return (payments || []).filter(p => !p.coupon_snapshot && !String(p.payment_method).includes('政策补贴应收'));
+}
 function calculate({ payments, feeDetails, fallbackReceipt, ratio = 1, priorRatio = 0, method, choice = 'yes', requestedAmount }) {
   if (!(ratio >= 0 && ratio <= 1 && priorRatio >= 0 && ratio + priorRatio <= 1.000000001)) fail('退货比例无效');
   const allocate = value => money(money(value * Math.min(1, priorRatio + ratio)) - money(value * priorRatio));
-  const customerPayments = (payments || []).filter(p => !p.coupon_snapshot && !String(p.payment_method).includes('政策补贴应收'));
+  const customerPayments = selectCustomerPayments(payments);
   if ((!payments?.length && (fallbackReceipt == null || fallbackReceipt === '')) || customerPayments.some(p => p.amount == null || p.amount === '' || !Number.isFinite(Number(p.amount)) || Number(p.amount) < 0)) fail('原客户付款金额缺失，请先核实');
   const originalReceipt = money(payments?.length ? customerPayments.reduce((s, p) => s + Number(p.amount), 0) : Number(fallbackReceipt));
   if (!Number.isFinite(originalReceipt) || originalReceipt < 0) fail('原客户付款金额缺失，请先核实');
@@ -82,4 +85,4 @@ async function postDifference({ order, returnRequest, policy, user, transaction 
     user, detail: { adjustmentId: row.adjustment_id, ...policy }, transaction });
   return row;
 }
-module.exports = { VERSION, calculate, quote, fromRequest, displayRequest, postDifference };
+module.exports = { VERSION, calculate, quote, fromRequest, displayRequest, postDifference, selectCustomerPayments };

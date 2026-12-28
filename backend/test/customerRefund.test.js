@@ -51,6 +51,9 @@ test('退款详情按经销商授权校验，并按原销售单所在门店加�
   assert.equal(refund.number, 'SR1');
   assert.equal(refund.items[0].product_name, '测试商品');
   assert.equal(refund.destination, '指定账户 · 尾号 7890');
+  ctx.state.user.roles=['finance'];
+  await detail(ctx);
+  assert.equal(ctx.body.data.refund.destination,'指定账户 · 账号: 6222001234567890');
   assert.equal(refund.approvedAt, null);
   assert.equal(original.number, 'SO1');
 });

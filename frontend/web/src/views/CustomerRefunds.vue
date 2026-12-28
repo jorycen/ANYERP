@@ -40,7 +40,7 @@
     <el-table-column label="销售人" min-width="100"><template #default="{ row }">{{ row.salesperson || '未记录' }}</template></el-table-column>
     <el-table-column label="退款发起时间" min-width="175"><template #default="{ row }">{{ formatTime(row.requestedAt) }}</template></el-table-column>
     <el-table-column label="审批完成时间" min-width="175"><template #default="{ row }">{{ formatTime(row.approvedAt) }}</template></el-table-column>
-    <el-table-column label="退款去向" min-width="160"><template #default="{ row }">{{ row.method === 'original' ? '原路退回' : row.method === 'specified' ? row.destination || '指定账户' : '未记录' }}</template></el-table-column>
+    <el-table-column label="退款去向" min-width="240"><template #default="{ row }">{{ row.method === 'original' ? '原路退回' : row.method === 'specified' ? row.destination || '指定账户' : '未记录' }}<div v-if="row.originalReceipts">原收款　{{ row.originalReceipts }}</div></template></el-table-column>
     <el-table-column prop="amount" label="待退款（元）" width="130" />
     <el-table-column label="操作" width="110" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="open(row)">确认完成</el-button></template></el-table-column>
   </el-table>
@@ -64,7 +64,7 @@
         <el-table-column prop="line" label="行号" width="65"/>
         <el-table-column prop="number" label="退款单号" min-width="180"/>
         <el-table-column prop="customer" label="客户" min-width="100"/>
-        <el-table-column prop="destination" label="退款去向" min-width="150"/>
+        <el-table-column label="退款去向" min-width="200"><template #default="{row}">{{ row.destination }}<div v-if="row.originalReceipts">原收款　{{ row.originalReceipts }}</div></template></el-table-column>
         <el-table-column prop="amount" label="退款金额" width="110" align="right"/>
         <el-table-column label="校验结果" min-width="190"><template #default="{row}">
           <el-text :type="row.error ? 'danger' : 'success'">{{ row.error || '通过' }}</el-text>
@@ -94,6 +94,7 @@
           <el-descriptions-item label="退款发起时间">{{ formatTime(documentDetail.requestedAt) }}</el-descriptions-item>
           <el-descriptions-item label="审批完成时间">{{ formatTime(documentDetail.approvedAt) }}</el-descriptions-item>
           <el-descriptions-item label="退款去向" :span="2">{{ documentDetail.destination || '未记录' }}</el-descriptions-item>
+          <el-descriptions-item v-if="documentDetail.originalReceipts" label="原收款方式及金额" :span="2">{{ documentDetail.originalReceipts }}</el-descriptions-item>
           <el-descriptions-item label="退款原因" :span="2">{{ documentDetail.reason || '未记录' }}</el-descriptions-item>
           <template v-if="documentDetail.refundPolicy">
             <el-descriptions-item label="原客户付款">¥{{ documentDetail.refundPolicy.receiptAmount }}</el-descriptions-item>
@@ -104,7 +105,7 @@
         <template v-else>
           <el-descriptions-item v-if="detailType === 'sales'" label="折扣金额">{{ documentDetail.discountAmount == null ? '未记录' : '¥' + documentDetail.discountAmount }}</el-descriptions-item>
           <el-descriptions-item label="开单时间">{{ formatTime(documentDetail.createdAt) }}</el-descriptions-item>
-          <el-descriptions-item v-if="detailType === 'deposit'" label="收款方式">{{ documentDetail.paymentMethod || '未记录' }}</el-descriptions-item>
+          <el-descriptions-item v-if="detailType === 'deposit' || documentDetail.paymentMethod" label="收款方式">{{ documentDetail.paymentMethod || '未记录' }}</el-descriptions-item>
           <el-descriptions-item v-if="detailType === 'deposit'" label="预定商品" :span="2">{{ documentDetail.reservedProduct || '未记录' }}</el-descriptions-item>
           <el-descriptions-item label="备注" :span="2">{{ documentDetail.remark || '未记录' }}</el-descriptions-item>
         </template>
@@ -122,6 +123,8 @@
     <el-form v-if="selected" label-width="110px">
       <el-form-item label="退款单号">{{ selected.number }}</el-form-item>
       <el-form-item label="退款金额">¥{{ selected.amount }}</el-form-item>
+      <el-form-item v-if="selected.originalReceipts" label="原收款方式">{{ selected.originalReceipts }}</el-form-item>
+      <el-form-item v-else-if="selected.method === 'specified'" label="退款收款账户">{{ selected.destination || '未记录' }}</el-form-item>
       <el-form-item label="实际退款账户" required>
         <el-select v-model="accountId" filterable placeholder="请选择实际支出账户">
           <el-option v-for="account in accounts" :key="account.account_id" :value="account.account_id" :label="account.account_name" />

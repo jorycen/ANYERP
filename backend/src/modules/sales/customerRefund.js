@@ -3,6 +3,8 @@ const { Op } = require('sequelize');
 const { canAccessDistributor, distributorWhere } = require('../../utils/distributorScope');
 const { recordCustomerRefund } = require('./salesReturnSettlement');
 const { refundReason, destination } = require('../approval/depositRefundDetail');
+const { originalSales, receiptLine } = require('./refundDisplay');
+const { hasAnyRole } = require('../../middleware/permission');
 
 const pending = 'customer_refund_pending';
 const sale = { model: M.SalesReturnSettlement, status: 'settlement_status', id: 'return_id', amount: 'customer_refund_amount' };
@@ -58,9 +60,13 @@ async function pendingRows(ctx, transaction) {
   ]);
   const byId = new Map(requests.map(row => [row.return_id, row]));
   const ordersById = new Map(orders.map(row => [`${row.store_id}:${row.order_id}`, row]));
+  const receipts = await originalSales(sales.filter(row =>
+    byId.get(row.return_id)?.refund_method === 'original' &&
+    ordersById.has(`${row.store_id}:${row.order_id}`)).map(row=>row.order_id),transaction);
   const rows = [
     ...sales.filter(row=>byId.get(row.return_id)?.refund_choice !== 'no').map(row => ({ type: 'sales', id: row.return_id, storeId: row.store_id, number: row.return_no, original: row.order_no,
       salesperson: salesperson('sales', ordersById.get(`${row.store_id}:${row.order_id}`)),
+      originalReceipts: byId.get(row.return_id)?.refund_method === 'original' ? receipts.get(row.order_id) || '未记录' : '',
       ...refundDates(byId.get(row.return_id), approved.get(`sales_return:${row.return_id}`)),
       store: names.get(row.store_id)?.name, distributorId: names.get(row.store_id)?.distributor_id, amount: row.customer_refund_amount,
       customer: byId.get(row.return_id)?.customer_name, method: byId.get(row.return_id)?.refund_method, destination: byId.get(row.return_id)?.refund_bank_info,
@@ -68,6 +74,7 @@ async function pendingRows(ctx, transaction) {
       invoiceFollowup: require('./invoiceEvidence').label(row.red_invoice_status) })),
     ...deposits.filter(row=>row.refund_choice !== 'no').map(row => ({ type: 'deposit', id: row.refund_id, storeId: row.DepositOrder.store_id, number: row.refund_no, original: row.DepositOrder.deposit_no,
       salesperson: salesperson('deposit', row.DepositOrder),
+      originalReceipts: row.refund_method === 'original' ? receiptLine(row.DepositOrder.payment_method,row.DepositOrder.amount) : '',
       ...refundDates(row, approved.get(`deposit_refund:${row.refund_id}`)),
       store: names.get(row.DepositOrder.store_id)?.name, distributorId: names.get(row.DepositOrder.store_id)?.distributor_id,
       customer: row.DepositOrder.customer_name, amount: row.amount, method: row.refund_method, destination: row.refund_bank_info }))
@@ -110,6 +117,9 @@ async function detail(ctx) {
     isSale ? approvalTimes([id], []) : approvalTimes([], [id])
   ]);
   const dates = refundDates(request, approved.get(`${isSale ? 'sales_return' : 'deposit_refund'}:${id}`));
+  const originalReceipts = request?.refund_method !== 'original' ? '' : isSale
+    ? (source && (await originalSales([source.order_id])).get(source.order_id)) || '未记录'
+    : receiptLine(source.payment_method,source.amount);
   ctx.body = { code: 0, data: {
     refund: {
       number: isSale ? refund.return_no : refund.refund_no,
@@ -122,7 +132,8 @@ async function detail(ctx) {
       ...(isSale ? { refundPolicy: require('./refundPolicy').fromRequest(request || {}) } : {}),
       applicant: request?.create_user,
       reason: isSale ? request?.reason : refundReason(request?.reason),
-      destination: request ? destination(request, request.refund_bank_info) : null,
+      destination: request ? destination(request, request.refund_bank_info, hasAnyRole(ctx.state.user,['finance'])) : null,
+      originalReceipts,
       items: request?.items,
       ...dates
     },
@@ -135,7 +146,7 @@ async function detail(ctx) {
       createdAt: source.create_time,
       amount: isSale ? source.actual_payment : source.amount,
       ...(isSale ? { discountAmount: source.discount_amount } : {}),
-      paymentMethod: source.payment_method,
+      paymentMethod: isSale ? originalReceipts : source.payment_method,
       reservedProduct: source.reserved_product,
       remark: source.remark,
       items: source.OrderItems

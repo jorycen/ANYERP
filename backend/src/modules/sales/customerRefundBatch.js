@@ -29,7 +29,7 @@ function columns(row) {
     经销商:row.distributor, 门店:row.store, 客户:row.customer || '', 销售人:row.salesperson || '',
     '退款金额（元）':Number(row.amount),
     退款去向:row.method === 'original' ? '原路退回' : row.method === 'specified' ? row.destination || '指定账户' : '未记录',
-    付款结果:'', 导入标识:key(row)
+    原收款方式及金额:row.originalReceipts || '', 付款结果:'', 导入标识:key(row)
   };
 }
 module.exports = function handlers({pendingRows, completeOne}) {
@@ -54,8 +54,8 @@ module.exports = function handlers({pendingRows, completeOne}) {
       const data = (chosen.size ? picked : rows).map(columns);
       if (!data.length) ctx.throw(400,'没有可导出的待退款记录');
       return sendExcel(ctx,data,Object.keys(data[0]),'客户退款付款清单.xlsx','客户退款',{
-        textHeaders:['退款单号','原单号','退款去向','导入标识'], autoFilter:true,
-        columnWidths:{退款单号:28,原单号:28,退款去向:44,导入标识:46}
+        textHeaders:['退款单号','原单号','退款去向','原收款方式及金额','导入标识'], autoFilter:true,
+        columnWidths:{退款单号:28,原单号:28,退款去向:44,原收款方式及金额:48,导入标识:46}
       });
     }
     if (action==='selection') {
@@ -99,7 +99,8 @@ module.exports = function handlers({pendingRows, completeOne}) {
       else if (text(line.付款结果)!=='成功') error='仅可登记实际退款成功的记录，付款结果须填“成功”';
       else {
         const original=columns(row);
-        const mismatch=Object.keys(original).find(k=>k!=='付款结果' &&
+        // Older workbooks did not include the informational receipt column.
+        const mismatch=Object.keys(original).find(k=>k!=='付款结果' && !(k==='原收款方式及金额' && !(k in line)) &&
           (k==='退款金额（元）' ? !/^\d+(?:\.\d{1,2})?$/.test(text(line[k])) || Number(line[k])!==original[k] :
             text(original[k])!==text(line[k])));
         if (mismatch) error=mismatch+'与待退款记录不符';
@@ -107,7 +108,7 @@ module.exports = function handlers({pendingRows, completeOne}) {
       seen.add(id);
       if (!error) valid.push(row);
       return {line:Number.isInteger(line.excelLine) ? line.excelLine : index+2,number:text(line.退款单号),
-        customer:row?.customer,amount:row?.amount,destination:row && columns(row).退款去向,error};
+        customer:row?.customer,amount:row?.amount,originalReceipts:row?.originalReceipts,destination:row && columns(row).退款去向,error};
     });
     return {account,valid,data:{rows:report,summary:summary(valid),errors:report.length-valid.length}};
   }

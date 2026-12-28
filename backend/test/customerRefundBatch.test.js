@@ -33,7 +33,8 @@ function setup(t) {
   });
   mock(M.DepositOrder,'findByPk',async id=>batch[id-1].DepositOrder);
   mock(M.SalesReturnSettlement,'findAll',async()=>[sale]);
-  mock(M.SalesReturnRequest,'findAll',async()=>[{return_id:'R1',refund_method:'specified',refund_bank_info:'00123'}]);
+  const request={return_id:'R1',refund_method:'specified',refund_bank_info:'00123'};
+  mock(M.SalesReturnRequest,'findAll',async()=>[request]);
   mock(M.Order,'findAll',async()=>[{order_id:'o3',store_id:'s',operator_name:'店员'}]);
   mock(M.ApprovalFlowInstance,'findAll',async()=>[
     {business_type:'deposit_refund',business_id:'R1',completed_time:'2026-12-27T16:00:00Z'},
@@ -53,7 +54,7 @@ function setup(t) {
       throw e;
     }
   });
-  return {batch,account,entries,sale,tx};
+  return {batch,account,entries,sale,tx,request};
 }
 async function workbook(body={filters:{type:'deposit'}}) {
   const ctx=context(body);
@@ -80,6 +81,35 @@ test('汇总、交叉筛选、北京时间审批日边界、勾选导出与Excel
   assert.equal(rows.length,1);
   assert.equal(rows[0].退款去向,'00123');
   await assert.rejects(workbook({filters,selected:['sales:R1']}),{status:409});
+});
+
+test('原路多渠道和定金收款展示与 Excel、导入预览一致，兼容旧模板',async t=>{
+  const {request,batch}=setup(t);
+  request.refund_method='original';
+  batch[0].DepositOrder.payment_method='微信';
+  batch[0].DepositOrder.amount='15.00';
+  t.mock.method(M.OrderPayment,'findAll',async()=>[
+    {order_id:'o3',payment_method:'刷卡',amount:'20.00'},
+    {order_id:'o3',payment_method:'微信',amount:'10.01'},
+    {order_id:'o3',payment_method:'政策补贴应收',amount:900},
+    {order_id:'o3',payment_method:'商场券',coupon_snapshot:{},amount:200}
+  ]);
+  const ctx=context();
+  await R.query(ctx);
+  const methods=ctx.body.data.rows.map(row=>row.originalReceipts);
+  assert.deepEqual(methods,['刷卡 ¥20.00；微信 ¥10.01','微信 ¥15.00','未记录']);
+  const rows=await workbook({});
+  assert.deepEqual(rows.map(r=>r.原收款方式及金额),methods);
+  ctx.request.body={accountId:'cash',rows};
+  await R.preview(ctx);
+  assert.deepEqual(ctx.body.data.rows.map(r=>r.originalReceipts),methods);
+  assert.equal(ctx.body.data.errors,0);
+  rows[0].原收款方式及金额='错误渠道';
+  await R.preview(ctx);
+  assert.equal(ctx.body.data.errors,1);
+  rows.forEach(row=>delete row.原收款方式及金额);
+  await R.preview(ctx);
+  assert.equal(ctx.body.data.errors,0);
 });
 
 test('预览只读，成功后禁止重复确认',async t=>{
