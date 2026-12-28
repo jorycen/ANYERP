@@ -82,7 +82,9 @@ async function updateDraft(ctx) {
       patch.supplier_account_snapshot = JSON.stringify({ accountId: account.account_id, companyName: account.company_name || '', taxNo: account.tax_no || '', bankName: account.bank_name || '', accountNumber: account.account_number || '', remark: account.remark || '' });
       patch.other_payment_remark = null; patch.other_payment_image = null;
     }
-    Object.assign(patch, await require('./settlementBasis').validate(state.settlement, transaction, {items:planned.map(p=>p.item), rebuild:true}));
+    Object.assign(patch, await require('./settlementBasis').validate(state.settlement, transaction, {
+      items: planned.map(({item, amount}) => ({ payable_id: item.payable_id, amount })), rebuild:true
+    }));
     const kept = new Set(planned.map(row => String(row.item.item_id)));
     for (const item of state.items) if (!kept.has(String(item.item_id))) await item.destroy({ transaction });
     for (const { item, amount } of planned) if (Number(item.amount) !== amount) await item.update({ amount, quantity: null }, { transaction });

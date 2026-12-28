@@ -20,12 +20,52 @@ function describe(terms) {
   return [terms.status === 'TAX_INCLUDED' ? '含税' : '未税', terms.document,
     terms.rate == null ? '无约定税率' : terms.rate + '%', '报价' + mode];
 }
-function snapshot(payables, requests, parse) {
+// Closed purchases may only clear against their own completed negative adjustments.
+async function verifiedSnapshot(payables, requests, items, parse, transaction) {
+  const closed = new Map(requests.filter(r => ['revoked','replaced'].includes(r.status))
+    .map(r => [String(r.request_id), r]));
+  if (!closed.size) return snapshot(payables, requests, parse);
+  const rows = payables.filter(p => closed.has(String(p.request_id)));
+  const ids = [...new Set(rows.filter(p => p.source_type === 'purchase_adjustment')
+    .map(p => p.source_id).filter(Boolean))];
+  const adjustments = ids.length ? await require('../../models').PurchaseAdjustment.findAll({
+    where: { adjustment_id: ids },
+    ...(transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {})
+  }) : [];
+  const byId = new Map(adjustments.map(a => [String(a.adjustment_id), a]));
+  const amounts = new Map();
+  for (const item of items) {
+    const key = String(item.payable_id);
+    amounts.set(key, (amounts.get(key) ?? 0) + Math.round(Number(item.amount) * 100));
+  }
+  const totals = new Map();
+  const same = (a,b) => !!a && !!b && String(a) === String(b);
+  for (const p of new Map(rows.map(row => [String(row.payable_id), row])).values()) {
+    const key = String(p.request_id), r = closed.get(key);
+    const amount = amounts.get(String(p.payable_id));
+    const matches = row => same(row.request_id,r.request_id) && same(row.supplier_id,r.supplier_id)
+      && same(row.distributor_id,r.distributor_id);
+    const a = byId.get(String(p.source_id));
+    const valid = p.source_type === 'purchase'
+      ? same(p.source_id,r.request_id) && amount > 0 && Number(p.total_amount) > 0
+      : p.source_type === 'purchase_adjustment' && a?.status === 'completed' && matches(a)
+        && Number(a.total_amount_delta) < 0 && Number(p.total_amount) < 0 && amount < 0;
+    const limit = Math.round(Math.abs(Number(p.total_amount)) * 100) - Math.round(Number(p.offset_amount ?? 0) * 100);
+    if (!matches(p) || !valid || !Number.isSafeInteger(amount) || !Number.isSafeInteger(limit) || Math.abs(amount) > limit)
+      conflict('采购单 ' + r.request_no + ' 需同时选择原应付和对应的已完成负向调整');
+    totals.set(key, (totals.get(key) ?? 0) + amount);
+  }
+  for (const [key, total] of totals) {
+    if (total !== 0) conflict('采购单 ' + closed.get(key).request_no + ' 已撤单或换单，请与本单负向调整等额冲平');
+  }
+  return snapshot(payables, requests, parse, totals);
+}
+function snapshot(payables, requests, parse, cleared = new Map()) {
   const byId = new Map(requests.map(r => [String(r.request_id), r]));
   const lines = payables.map(p => {
     const r = byId.get(String(p.request_id));
     const label = r?.request_no || p.request_no || p.payable_id || p.request_id;
-    if (!r || !p.request_id || (r.status && r.status !== 'approved') ||
+    if (!r || !p.request_id || (r.status && r.status !== 'approved' && !cleared.has(String(p.request_id))) ||
       (r.distributor_id && p.distributor_id && String(p.distributor_id)!==String(r.distributor_id)) ||
       (p.supplier_id && r.supplier_id && String(p.supplier_id) !== String(r.supplier_id)))
       conflict('来源采购单缺失、未生效或供应商不一致，请核实 ' + label);
@@ -61,7 +101,7 @@ async function validate(settlement, transaction, {items, rebuild=false}={}) {
     String(p.distributor_id)!==String(settlement.distributor_id) || String(p.supplier_id)!==String(settlement.supplier_id)))
     conflict('结算来源已作废或主体、供应商不一致');
   const requests=await M.PurchaseRequest.findAll({where:{request_id:{[Op.in]:[...new Set(payables.map(p=>p.request_id))]}},...options});
-  const result=snapshot(payables,requests,require('./payableController').parsePayableInvoice);
+  const result=await verifiedSnapshot(payables,requests,items,require('./payableController').parsePayableInvoice,transaction);
   if (!rebuild) {
     let prev=settlement.purchase_basis;
     // Existing all-legacy settlements may predate the mode field or the entire snapshot.
@@ -74,4 +114,4 @@ async function validate(settlement, transaction, {items, rebuild=false}={}) {
   }
   return result;
 }
-module.exports={combine,snapshot,validate};
+module.exports={combine,snapshot,verifiedSnapshot,validate};

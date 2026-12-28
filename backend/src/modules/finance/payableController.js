@@ -1036,7 +1036,8 @@ async function createSettlement(ctx) {
         });
       }
     }
-    const terms = basis.snapshot(finalRows.map(row=>row.payable), requestsForTax, parsePayableInvoice);
+    const terms = await basis.verifiedSnapshot(finalRows.map(row => row.payable), requestsForTax,
+      finalRows.map(row => ({ payable_id: row.payable.payable_id, amount: row.amount })), parsePayableInvoice, transaction);
     const regionIds = [...new Set(finalRows.map(row => row.payable.region_id).filter(Boolean).map(String))];
     settlement = await Settlement.create({
       settlement_id: generateUUID(),
