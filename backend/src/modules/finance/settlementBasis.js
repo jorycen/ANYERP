@@ -7,11 +7,13 @@ function combine(values) {
   if (!values.every(v=>known.has(v))) return 'UNKNOWN';
   return new Set(values).size === 1 ? values[0] : 'MIXED';
 }
-// Only the explicit legacy voucher supplies both the tax basis and the rate.
-function legacySpecial13(r) {
-  return r.purchase_basis_version == null && r.quote_tax_mode == null &&
-    String(r.invoice_type || '').trim() === '专票13%' &&
-    (r.agreed_tax_rate == null || Number(r.agreed_tax_rate) === 13);
+// 仅兼容明确的旧凭证，不覆盖已记录的报价，也不将空税率当作零税率。
+function legacyQuoteMode(r) {
+  if (r.purchase_basis_version != null || r.quote_tax_mode != null) return null;
+  const voucher = String(r.invoice_type || '').trim();
+  if (voucher === '收据' && r.agreed_tax_rate == null) return 'UNTAXED';
+  if (voucher === '专票13%' && (r.agreed_tax_rate == null || Number(r.agreed_tax_rate) === 13)) return 'TAX_INCLUDED';
+  return null;
 }
 function describe(terms) {
   const mode = {TAX_INCLUDED:'含税', UNTAXED:'未税'}[terms.mode] || '未记录';
@@ -29,7 +31,7 @@ function snapshot(payables, requests, parse) {
       conflict('来源采购单缺失、未生效或供应商不一致，请核实 ' + label);
     const parsed = parse(r.invoice_type);
     if (!known.has(parsed.taxStatus)) conflict('采购单 '+label+' 的约定票种待补，请先核实或移出结算单');
-    const mode = legacySpecial13(r) ? 'TAX_INCLUDED' : r.quote_tax_mode || null;
+    const mode = legacyQuoteMode(r) || r.quote_tax_mode || null;
     if (r.purchase_basis_version != null && (Number(r.purchase_basis_version)!==1 || !known.has(mode) ||
       !['专票13%', '收据'].includes(r.invoice_type) ||
       (r.invoice_type==='收据' ? r.agreed_tax_rate!=null : Number(r.agreed_tax_rate)!==13)))
@@ -63,8 +65,8 @@ async function validate(settlement, transaction, {items, rebuild=false}={}) {
   if (!rebuild) {
     let prev=settlement.purchase_basis;
     // Existing all-legacy settlements may predate the mode field or the entire snapshot.
-    if (requests.every(legacySpecial13) && prev?.mode == null) {
-      prev = prev ? { ...prev, mode: 'TAX_INCLUDED' } : result.purchase_basis;
+    if (prev?.mode == null && requests.every(legacyQuoteMode)) {
+      prev = prev ? { ...prev, mode: result.purchase_basis.mode } : result.purchase_basis;
     }
     if (settlement.tax_status!==result.tax_status || (!prev && result.purchase_basis.mode) ||
       (prev && Object.keys(result.purchase_basis).some(k=>prev[k]!==result.purchase_basis[k])))

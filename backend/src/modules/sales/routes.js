@@ -100,6 +100,9 @@ const invoiceFacts = require('./invoiceFacts');
 router.get('/orders/:orderId/invoice-facts', requireRole('finance','admin','boss'), invoiceFacts.detail);
 router.post('/orders/:orderId/invoice-facts', requireRole('finance','admin','boss'), invoiceFacts.register);
 router.get('/customer-refunds', requireRole('finance', 'admin', 'boss'), customerRefund.list);
+for (const action of ['query', 'selection', 'export', 'preview', 'confirm']) {
+  router.post('/customer-refunds/' + action, requireRole('finance', 'admin', 'boss'), customerRefund[action]);
+}
 router.get('/customer-refunds/:type/:id', requireRole('finance', 'admin', 'boss'), customerRefund.detail);
 router.post('/customer-refunds/:type/:id/complete', requireRole('finance', 'admin', 'boss'), customerRefund.complete);
 router.post('/return-requests/:returnId/refund-confirm', requireRole('finance'), confirmSalesReturnRefund);

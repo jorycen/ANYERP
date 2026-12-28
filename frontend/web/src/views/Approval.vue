@@ -235,7 +235,7 @@
                 </el-row>
                 <el-row v-if="productApplicationCategoryFields.length" :gutter="12">
                   <el-col v-for="field in productApplicationCategoryFields" :key="field.field_key" :span="8">
-                    <el-form-item :label="field.field_label" :required="Number(field.required) === 1">
+                    <el-form-item label-position="top" :label="field.field_label" :required="Number(field.required) === 1">
                       <el-select v-if="field.field_type === 'select'" :model-value="productApplicationFieldValue(field)" clearable style="width:100%" @update:model-value="value => setProductApplicationField(field, value)"><el-option v-for="option in field.options || []" :key="option" :label="option" :value="option" /></el-select>
                       <el-input v-else :model-value="productApplicationFieldValue(field)" @update:model-value="value => setProductApplicationField(field, value)" />
                     </el-form-item>
@@ -421,14 +421,13 @@
           :stores="attributionLineStores" :month="attributionEditMonth" :store-id="attributionSourceStoreId" />
       </div>
       <ExpenseProfitDeductionFields v-if="attributionProfitDeduction" v-model="attributionProfitDeduction" :store-id="attributionSourceStoreId" :amount="attributionEditAmount" />
-      <el-form-item label="经营归属月份" required><el-date-picker v-model="attributionEditMonth" type="month" value-format="YYYY-MM" :clearable="false" /></el-form-item>
+      <el-form-item label="计入月份" required><el-date-picker v-model="attributionEditMonth" type="month" value-format="YYYY-MM" :clearable="false" /></el-form-item>
       <el-form-item label="分月摊销">
         <el-switch :model-value="Boolean(attributionAmortizationRange)" @change="toggleAttributionAmortization" />
         <el-date-picker v-if="attributionAmortizationRange" v-model="attributionAmortizationRange[0]"
           type="month" value-format="YYYY-MM" placeholder="起始月份" :clearable="false" />
         <el-date-picker v-if="attributionAmortizationRange" v-model="attributionAmortizationRange[1]"
           type="month" value-format="YYYY-MM" placeholder="结束月份" :clearable="false" />
-        <span v-if="!attributionAmortizationRange" class="form-help">关闭时按经营归属月一次计入</span>
       </el-form-item>
       <el-alert title="仅影响经营核算，不扣减员工绩效，不改变付款来源。" type="info" :closable="false" />
       <el-select v-model="attributionEditType" style="margin:14px 0"><el-option label="门店承担" value="STORE" /><el-option label="产品端承担" value="PRODUCT_SIDE" /></el-select>

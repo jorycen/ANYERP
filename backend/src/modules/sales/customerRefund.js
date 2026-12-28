@@ -12,7 +12,7 @@ function pendingWhere(config) {
   return { [config.status]: pending, [config.amount]: { [Op.gt]: 0 } };
 }
 
-async function approvalTimes(salesIds, depositIds) {
+async function approvalTimes(salesIds, depositIds, transaction) {
   const types = [['sales_return', salesIds], ['deposit_refund', depositIds]]
     .filter(([, ids]) => ids.length);
   if (!types.length) return new Map();
@@ -21,7 +21,7 @@ async function approvalTimes(salesIds, depositIds) {
       [Op.or]: types.map(([business_type, business_id]) => ({ business_type, business_id })) },
     attributes: ['business_type', 'business_id', 'completed_time'],
     order: [['completed_time', 'ASC']],
-    raw: true
+    raw: true, transaction
   });
   return new Map(instances.map(row => [`${row.business_type}:${row.business_id}`, row.completed_time]));
 }
@@ -39,40 +39,44 @@ function salesperson(type, source) {
   return (type === 'sales' ? source?.operator_name || source?.create_user : source?.create_user) || null;
 }
 
-async function list(ctx) {
-  const stores = await M.Store.findAll({ where: distributorWhere(ctx.state.user), attributes: ['store_id', 'name', 'distributor_id'], raw: true });
+async function pendingRows(ctx, transaction) {
+  const stores = await M.Store.findAll({ where: distributorWhere(ctx.state.user), attributes: ['store_id', 'name', 'distributor_id'], raw: true, transaction });
   const names = new Map(stores.map(row => [row.store_id, row]));
   const storeIds = [...names.keys()];
   const [sales, deposits] = await Promise.all([
-    sale.model.findAll({ where: { ...pendingWhere(sale), store_id: storeIds } }),
-    deposit.model.findAll({ where: pendingWhere(deposit),
+    sale.model.findAll({ transaction, where: { ...pendingWhere(sale), store_id: storeIds } }),
+    deposit.model.findAll({ transaction, where: pendingWhere(deposit),
       include: [{ model: M.DepositOrder, required: true, where: { store_id: storeIds } }] })
   ]);
   const [requests, orders, approved] = await Promise.all([
-    sales.length ? M.SalesReturnRequest.findAll({ where: { return_id: sales.map(row => row.return_id), store_id: storeIds } }) : [],
+    sales.length ? M.SalesReturnRequest.findAll({ transaction, where: { return_id: sales.map(row => row.return_id), store_id: storeIds } }) : [],
     sales.length ? M.Order.findAll({
       where: { order_id: sales.map(row => row.order_id), store_id: storeIds },
-      attributes: ['order_id', 'store_id', 'operator_name', 'create_user'], raw: true
+      attributes: ['order_id', 'store_id', 'operator_name', 'create_user'], raw: true, transaction
     }) : [],
-    approvalTimes(sales.map(row => row.return_id), deposits.map(row => row.refund_id))
+    approvalTimes(sales.map(row => row.return_id), deposits.map(row => row.refund_id), transaction)
   ]);
   const byId = new Map(requests.map(row => [row.return_id, row]));
   const ordersById = new Map(orders.map(row => [`${row.store_id}:${row.order_id}`, row]));
   const rows = [
-    ...sales.map(row => ({ type: 'sales', id: row.return_id, number: row.return_no, original: row.order_no,
+    ...sales.filter(row=>byId.get(row.return_id)?.refund_choice !== 'no').map(row => ({ type: 'sales', id: row.return_id, storeId: row.store_id, number: row.return_no, original: row.order_no,
       salesperson: salesperson('sales', ordersById.get(`${row.store_id}:${row.order_id}`)),
       ...refundDates(byId.get(row.return_id), approved.get(`sales_return:${row.return_id}`)),
       store: names.get(row.store_id)?.name, distributorId: names.get(row.store_id)?.distributor_id, amount: row.customer_refund_amount,
       customer: byId.get(row.return_id)?.customer_name, method: byId.get(row.return_id)?.refund_method, destination: byId.get(row.return_id)?.refund_bank_info,
       redInvoiceRequired: false, redInvoiceStatus: row.red_invoice_status,
       invoiceFollowup: require('./invoiceEvidence').label(row.red_invoice_status) })),
-    ...deposits.map(row => ({ type: 'deposit', id: row.refund_id, number: row.refund_no, original: row.DepositOrder.deposit_no,
+    ...deposits.filter(row=>row.refund_choice !== 'no').map(row => ({ type: 'deposit', id: row.refund_id, storeId: row.DepositOrder.store_id, number: row.refund_no, original: row.DepositOrder.deposit_no,
       salesperson: salesperson('deposit', row.DepositOrder),
       ...refundDates(row, approved.get(`deposit_refund:${row.refund_id}`)),
       store: names.get(row.DepositOrder.store_id)?.name, distributorId: names.get(row.DepositOrder.store_id)?.distributor_id,
       customer: row.DepositOrder.customer_name, amount: row.amount, method: row.refund_method, destination: row.refund_bank_info }))
   ];
-  ctx.body = { code: 0, data: rows };
+  return rows;
+}
+
+async function list(ctx) {
+  ctx.body = { code: 0, data: await pendingRows(ctx) };
 }
 
 async function detail(ctx) {
@@ -141,28 +145,41 @@ async function detail(ctx) {
 
 async function complete(ctx) {
   const { type, id } = ctx.params;
-  const config = type === 'sales' ? sale : type === 'deposit' ? deposit : null;
-  if (!config) ctx.throw(404, '退款类型不存在');
   const { accountId, redInvoiceNo, red_invoice_no } = ctx.request.body || {};
   if (redInvoiceNo || red_invoice_no) ctx.throw(409,'退款与红票已分开，请刷新并在销售票据核实中单独登记');
   if (!accountId) ctx.throw(400, '请选择实际退款账户');
-  await M.sequelize.transaction(async transaction => {
+  await M.sequelize.transaction(transaction => completeOne(ctx, type, id, accountId, transaction));
+  ctx.body = { code: 0, message: '退款已确认，负向日结已生成' };
+}
+
+async function completeOne(ctx, type, id, accountId, transaction, expected, batchAccount) {
+    const config = type === 'sales' ? sale : type === 'deposit' ? deposit : null;
+    if (!config) ctx.throw(404, '退款类型不存在');
     const lock = transaction.LOCK.UPDATE;
     const refund = await config.model.findOne({ where: { [config.id]: id }, transaction, lock });
     if (!refund) ctx.throw(404, '退款单不存在');
     if (refund[config.status] !== pending || Number(refund[config.amount]) <= 0) ctx.throw(409, '退款单已处理或无需支付');
     const source = type === 'sales'
-      ? await M.Order.findByPk(refund.order_id, { transaction })
+      ? await M.Order.findByPk(refund.order_id, { transaction, lock })
       : await M.DepositOrder.findByPk(refund.deposit_id, { transaction, lock });
-    const store = source && await M.Store.findByPk(source.store_id, { transaction });
+    const store = source && await M.Store.findByPk(source.store_id, { transaction, lock });
     if (!store?.distributor_id || !canAccessDistributor(ctx.state.user, store.distributor_id)) ctx.throw(403, '无权操作该门店退款');
-    const account = await M.SettlementAccount.findByPk(accountId, { transaction });
+    const account = batchAccount || await M.SettlementAccount.findByPk(accountId, { transaction });
     if (!account || Number(account.status) !== 1 || account.account_type !== 'FUND' ||
         (account.distributor_id && account.distributor_id !== store.distributor_id)) ctx.throw(400, '退款账户不可用或不属于该经销商');
+    const request = type === 'sales' ? await M.SalesReturnRequest.findByPk(id, { transaction, lock }) : refund;
+    if (expected && (!request || String(source.store_id) !== String(expected.storeId) ||
+        store.distributor_id !== expected.distributorId ||
+        Number(refund[config.amount]) !== Number(expected.amount) ||
+        ((type === 'sales' ? request : source).customer_name || '') !== (expected.customer || '') ||
+        (refund.return_no || refund.refund_no) !== expected.number ||
+        (type === 'sales' ? source.order_no : source.deposit_no) !== expected.original ||
+        (request.refund_method || '') !== (expected.method || '') ||
+        (request.refund_bank_info || '') !== (expected.destination || '') ||
+        (request.refund_choice === 'no'))) ctx.throw(409, '退款单 ' + expected.number + ' 已变化，请重新核对');
     const now = new Date();
     const actor = ctx.state.user.name || String(ctx.state.user.staffId || '');
     if (type === 'sales') {
-      const request = await M.SalesReturnRequest.findByPk(id, { transaction });
       if (!request || request.refund_choice === 'no') ctx.throw(409, '该销售退单无需退款');
       await recordCustomerRefund({ order: source, returnRequest: request, amount: Number(refund.customer_refund_amount), account, transaction });
       await refund.update({ settlement_status: 'refunded', finance_confirm_user: actor, finance_confirm_time: now,
@@ -177,8 +194,6 @@ async function complete(ctx) {
     await require('../../utils/businessActionLog').recordBusinessAction({ businessType: type === 'sales' ? 'sales_return' : 'deposit_refund',
       businessId: id, businessNo: refund.return_no || refund.refund_no, action: 'complete_customer_refund', user: ctx.state.user,
       detail: { accountId, amount: refund[config.amount] }, transaction });
-  });
-  ctx.body = { code: 0, message: '退款已确认，负向日结已生成' };
 }
 
-module.exports = { list, detail, complete };
+module.exports = { list, detail, complete, ...require('./customerRefundBatch')({ pendingRows, completeOne }) };

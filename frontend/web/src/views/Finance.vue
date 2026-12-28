@@ -1111,7 +1111,7 @@
 
     <!-- 添加支出对话框-->
     <el-dialog v-model="expenseDialogVisible" :class="{ 'claim-window': personalExpense }" :fullscreen="personalExpense" destroy-on-close :title="expenseAttributionOnly ? '调整费用归属' : (['withdrawn', 'rejected'].includes(expenseForm.status) ? '编辑并重新提交费用单' : (expenseForm.expenseId ? '编辑费用单草稿' : (personalExpense ? '新增报销' : '新建费用单')))" width="min(760px, 94vw)" @close="handleDialogClose">
-      <el-form :model="expenseForm" :class="{ reimbursement: personalExpense }" :label-position="personalExpense ? 'top' : 'right'" label-width="100px">
+      <el-form :model="expenseForm" :class="{ reimbursement: personalExpense }" :label-position="personalExpense ? 'top' : 'right'" label-width="112px">
         <div v-if="personalExpense" class="claim-heading"><strong>费用信息</strong>
           <el-popconfirm v-if="!expenseForm.expenseId" title="确认清空未提交内容？" @confirm="handleAddExpense">
             <template #reference><el-button link type="danger">清空未提交内容</el-button></template>
@@ -1123,7 +1123,7 @@
             <el-option v-for="s in stores" :key="s.store_id" :label="s.name" :value="s.store_id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="区域"><el-input :model-value="expenseRegionName" readonly placeholder="随门店自动带入" /></el-form-item>
+        <el-form-item label="区域"><el-input :model-value="expenseRegionName" readonly placeholder="请先选择门店" /></el-form-item>
         </div>
         <el-form-item v-if="!expenseAttributionOnly && ['CORPORATE', 'CORPORATE_OTHER'].includes(expenseForm.paymentMethod)" label="快递预付账户">
           <el-select v-model="expenseForm.prepaidExpenseAccountId" clearable filterable :disabled="!expenseForm.storeId"
@@ -1131,7 +1131,7 @@
             <el-option v-for="account in expensePrepaidAccounts" :key="account.account_id"
               :label="account.account_name" :value="account.account_id" />
           </el-select>
-          <div v-if="expenseForm.prepaidExpenseAccountId">沿用本费用单审批，实际付款后计入预付余额。</div>
+          <div v-if="expenseForm.prepaidExpenseAccountId">付款后计入预付余额。</div>
         </el-form-item>
         <div class="expense-form-pair">
         <el-form-item label="支付方式">
@@ -1150,7 +1150,7 @@
           <el-date-picker v-model="expenseForm.accountingMonth" :clearable="false" type="month" value-format="YYYY-MM" />
           <small>补报费用须计入 {{ submissionMonth }} 或以后的月份</small>
         </el-form-item>
-        <el-form-item v-if="!expenseAttributionOnly" :label="expenseForm.paymentMethod === 'PERSONAL_ADVANCE' ? '收款人名称' : '收款人名称（查询公司合作伙伴）'" required>
+        <el-form-item v-if="!expenseAttributionOnly" label="收款人名称" required>
           <div v-if="expenseForm.paymentMethod === 'PERSONAL_ADVANCE'">
             <el-radio-group :model-value="expenseForm.recipient.mode === 'EXTERNAL_PERSON' ? 'EXTERNAL_PERSON' : 'EMPLOYEE'" @change="mode => expenseForm.recipient = { mode }">
               <el-radio label="EMPLOYEE">员工收款</el-radio><el-radio label="EXTERNAL_PERSON">外部个人收款</el-radio>
@@ -1162,7 +1162,7 @@
               <el-option v-for="person in advancePayees" :key="person.staffId" :value="person.staffId" :label="person.label" />
             </el-select>
           </div>
-          <el-input v-else v-model="expenseForm.expenseParty" placeholder="输入姓名或单位名称，可直接手填" @input="expenseForm.recipient = {}" @keyup.enter="expensePaymentFields?.search(expenseForm.expenseParty)">
+          <el-input v-else v-model="expenseForm.expenseParty" placeholder="输入姓名或单位名称" @input="expenseForm.recipient = {}" @keyup.enter="expensePaymentFields?.search(expenseForm.expenseParty)">
             <template #append><el-button @click="expensePaymentFields?.search(expenseForm.expenseParty)">查询</el-button></template>
           </el-input>
 
@@ -1208,7 +1208,7 @@
         </el-form-item>
         <template v-if="expenseForm.attributionType === 'STORE'">
           <el-form-item label="分摊门店">
-            <el-select v-model="expenseForm.allocationStoreIds" multiple filterable collapse-tags placeholder="默认当前门店，可多选" style="width: 100%">
+            <el-select v-model="expenseForm.allocationStoreIds" multiple filterable collapse-tags placeholder="本门店，可多选" style="width: 100%">
               <el-option v-for="s in expenseAllocationStores" :key="s.store_id" :label="s.name" :value="s.store_id" />
             </el-select>
           </el-form-item>
@@ -1247,20 +1247,18 @@
             <el-option v-for="s in suppliers" :key="s.supplier_id" :label="s.name" :value="s.supplier_id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="默认计入月份" required>
+        <el-form-item label="计入月份" required>
           <el-date-picker v-model="expenseForm.accountingMonth" type="month" value-format="YYYY-MM" style="width: 100%" />
-          <div class="form-help">归属月不得早于提交月。</div>
         </el-form-item>
-        <el-form-item label="默认计入区间">
+        <el-form-item label="计入区间">
           <el-date-picker v-model="expenseForm.amortizationRange" type="monthrange" value-format="YYYY-MM"
             start-placeholder="起始月份" end-placeholder="结束月份" range-separator="至" style="width: 100%" />
-          <div class="form-help">不选摊销期间时，全部计入归属月。</div>
         </el-form-item>
         <el-form-item v-if="expenseForm.attributionType === 'PRODUCT_SIDE'" label="产品端归属">
-          <div class="form-help">默认计入来源门店，产品端承担时请选择自营仓。</div>
+          <div class="form-help">产品端承担时请选择自营仓。</div>
         </el-form-item>
-        <el-form-item label="计入门店经营利润" label-position="top">
-          <el-switch :model-value="!expenseForm.prepaidExpenseAccountId && expenseForm.affectsStoreProfit"
+        <el-form-item label="门店经营利润">
+          <el-switch active-text="计入" :model-value="!expenseForm.prepaidExpenseAccountId && expenseForm.affectsStoreProfit"
             :disabled="!!expenseForm.prepaidExpenseAccountId" @update:model-value="value => expenseForm.affectsStoreProfit = value" />
         </el-form-item>
 
@@ -4806,11 +4804,19 @@ const restoreAccountTxnDraft = () => {
 .expense-item-row :deep(.el-select) { min-width:145px; }
 .expense-form-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
 .expense-form-pair > * { min-width: 0; }
+.expense-form-pair :deep(.el-date-editor.el-input) { width: 100%; }
 .expense-total-row { padding: 16px 0 0; margin-bottom: 20px; background: var(--el-fill-color-light); border-radius: 6px; }
 .expense-total { color: var(--el-color-primary); font-size: 18px; font-variant-numeric: tabular-nums; }
 .expense-item-row { display: grid; grid-template-columns: minmax(145px, 1fr) 150px 32px; }
 .expense-line-remark { grid-column: 1 / -1; }
-@media (max-width: 600px) { .expense-form-pair { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+@media (max-width: 760px) {
+  .expense-form-pair { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+@media (max-width: 480px) {
+  .expense-item-row { grid-template-columns: minmax(0, 1fr) 114px 28px; gap: 6px; }
+  .expense-item-row :deep(.el-select) { min-width: 0; }
+  .expense-item-row :deep(.el-input-number) { max-width: 100%; }
+}
 .reimbursement {max-width:820px;margin:auto;font-size:14px}
 .claim-heading {display:flex;align-items:center;justify-content:space-between;font-size:16px;margin-bottom:20px}
 .claim-total {margin-right:32px;color:var(--el-color-primary)}

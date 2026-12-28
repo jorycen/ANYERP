@@ -56,7 +56,7 @@
     </el-table>
   </el-dialog>
   <el-dialog v-model="totalVisible" title="调整总目标" width="440px">
-    <el-form label-width="100px"><el-form-item v-for="metric in totalGroup?.metrics || []" :key="metric.metric" :label="labels[metric.metric]">
+    <el-form label-width="100px"><el-form-item v-for="metric in totalGroup?.metrics || []" :key="metric.metric" label-position="top" :label="labels[metric.metric]">
       <el-input-number v-model="totalTargets[metric.metric]" :min="precision(metric.metric) ? 0.01 : 1" :precision="precision(metric.metric)" />
     </el-form-item></el-form>
     <template #footer><el-button @click="totalVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveTotal">保存</el-button></template>
@@ -148,7 +148,7 @@
         </el-select>
       </el-form-item>
       <template v-if="selectedDefinition">
-        <el-form-item v-for="metric in selectedDefinition.config.metrics" :key="metric" :label="'总目标·' + labels[metric]">
+        <el-form-item v-for="metric in selectedDefinition.config.metrics" :key="metric" label-position="top" :label="'总目标·' + labels[metric]">
           <el-input-number v-model="publication.companyTargets[metric]" :disabled="!!existingPlan" :min="precision(metric) ? 0.01 : 1" :precision="precision(metric)" />
         </el-form-item>
       </template>

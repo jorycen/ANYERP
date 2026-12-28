@@ -558,7 +558,7 @@
           <el-divider content-position="left" style="margin: 0 0 10px 0;">{{ categoryFieldCatName }} 商品字段</el-divider>
           <el-row :gutter="16">
             <el-col :span="8" v-for="field in categoryFields" :key="field.field_key">
-              <el-form-item :label="field.field_label" :required="Number(field.required) === 1" label-width="75px">
+              <el-form-item :label="field.field_label" :required="Number(field.required) === 1" label-position="top">
                 <el-select v-if="field.field_type === 'select' && getStandardFieldKey(field.field_key)" v-model="productForm[getStandardFieldKey(field.field_key)]"
                   :placeholder="field.placeholder || ('请选择' + field.field_label)" size="small" clearable style="width: 100%">
                   <el-option v-for="opt in field.options" :key="opt" :label="opt" :value="opt" />

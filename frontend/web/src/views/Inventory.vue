@@ -1781,7 +1781,7 @@
           <el-divider content-position="left" style="margin: 0 0 10px 0;">{{ conversionProductCategoryFieldName }} 补充字段</el-divider>
           <el-row :gutter="16">
             <el-col :span="8" v-for="field in conversionProductExtraFields" :key="field.field_key">
-              <el-form-item :label="field.field_label" :required="field.required" label-width="75px">
+              <el-form-item :label="field.field_label" :required="field.required" label-position="top">
                 <el-select
                   v-if="field.field_type === 'select'"
                   v-model="conversionProductForm.attributes[field.field_key]"

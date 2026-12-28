@@ -44,7 +44,7 @@ const emit = defineEmits(['update:modelValue'])
 const visible = ref(false), ids = ref([]), months = ref([]), other = ref(false), range = ref(false)
 const summary = computed(() => {
   const a = props.modelValue
-  if (!a) return '默认 · 本门店 · ' + props.month
+  if (!a) return '本门店 · ' + props.month
   const names = a.storeIds.map(id => String(id) === String(props.storeId) ? '本门店' :
     props.stores.find(s => String(s.store_id) === String(id))?.name || id)
   return names.join('、') + ' · ' + a.startMonth + (a.endMonth === a.startMonth ? '' : ' 至 ' + a.endMonth)
