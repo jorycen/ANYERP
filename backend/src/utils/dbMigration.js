@@ -392,6 +392,7 @@ async function runSchemaMigrations() {
   await sequelize.query('SELECT result_text FROM T_MONTHLY_INDICATOR_EVIDENCE LIMIT 0');
   await ensureExpenseRemarkSchema();
   await ensureExpenseRecipientSchema();
+  await ensurePersonalAdvanceAccountSchema();
   await checkAndAddColumn('T_SETTLEMENT', 'PURCHASE_BASIS', 'JSON NULL');
   await sequelize.query('SELECT PURCHASE_BASIS FROM T_SETTLEMENT LIMIT 0');
   await ensureExpenseInvoiceTaxRateSchema();
@@ -1505,6 +1506,18 @@ async function ensureExpenseRecipientSchema() {
   // The shared Expense model is also queried by inbound pages. Do not mark
   // the API ready if the compatibility column could not be created.
   await sequelize.query('SELECT RECIPIENT_SNAPSHOT_JSON FROM T_EXPENSE LIMIT 0');
+}
+
+async function ensurePersonalAdvanceAccountSchema() {
+  await checkAndCreateTable('T_PERSONAL_ADVANCE_ACCOUNT', `
+    CREATE TABLE IF NOT EXISTS T_PERSONAL_ADVANCE_ACCOUNT (
+      DOCUMENT_TYPE VARCHAR(16) NOT NULL, DOCUMENT_ID VARCHAR(64) NOT NULL,
+      ACCOUNT_NUMBER VARCHAR(128) NOT NULL,
+      PRIMARY KEY (DOCUMENT_TYPE, DOCUMENT_ID)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  // The shared helper logs creation failures. Verify readiness without reading account data.
+  await sequelize.query('SELECT DOCUMENT_TYPE, DOCUMENT_ID, ACCOUNT_NUMBER FROM T_PERSONAL_ADVANCE_ACCOUNT LIMIT 0');
 }
 
 async function ensureExpenseItemsSchema() {
@@ -3297,13 +3310,7 @@ async function runMigrations() {
     await checkAndAddColumn('T_SETTLEMENT', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "结算单所属经销商快照"', 'SOURCE_NO');
     await checkAndAddColumn('T_PURCHASE_REQUEST', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "采购业务所属经销商快照"', 'STORE_ID');
     await checkAndAddColumn('T_PURCHASE_ADJUSTMENT', 'DISTRIBUTOR_ID', 'VARCHAR(32) COMMENT "采购调整所属经销商快照"', 'STORE_ID');
-    await checkAndCreateTable('T_PERSONAL_ADVANCE_ACCOUNT', `
-      CREATE TABLE T_PERSONAL_ADVANCE_ACCOUNT (
-        DOCUMENT_TYPE VARCHAR(16) NOT NULL, DOCUMENT_ID VARCHAR(64) NOT NULL,
-        ACCOUNT_NUMBER VARCHAR(128) NOT NULL,
-        PRIMARY KEY (DOCUMENT_TYPE, DOCUMENT_ID)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    `);
+    await ensurePersonalAdvanceAccountSchema();
     await checkAndAddColumn('T_SETTLEMENT', 'PURCHASE_BASIS', 'JSON NULL');
   await sequelize.query('SELECT PURCHASE_BASIS FROM T_SETTLEMENT LIMIT 0');
   await ensureExpenseInvoiceTaxRateSchema();

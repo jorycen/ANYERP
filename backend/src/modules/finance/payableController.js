@@ -890,7 +890,7 @@ async function createSettlement(ctx) {
     const requestsForTax = requestIdsForTax.length
       ? await PurchaseRequest.findAll({
           where: { request_id: { [Op.in]: requestIdsForTax } },
-          attributes: ['request_id', 'invoice_type', 'supplier_id', 'distributor_id', 'status', 'purchase_basis_version', 'quote_tax_mode', 'agreed_tax_rate'],
+          attributes: ['request_id', 'request_no', 'invoice_type', 'supplier_id', 'distributor_id', 'status', 'purchase_basis_version', 'quote_tax_mode', 'agreed_tax_rate'],
           lock: transaction.LOCK.UPDATE, transaction
         })
       : [];
@@ -2544,7 +2544,8 @@ async function validatePaymentImportRows(rows, accountId, user = null) {
       continue;
     }
 
-    try { await basis.validate(settlement, null, {items:settlement.items}); }
+    let verifiedTerms;
+    try { verifiedTerms = await basis.validate(settlement, null, {items:settlement.items}); }
     catch (err) {
       if (err.status !== 409) throw err;
       errors.push({row:rowNo,settlementNo,message:err.message}); continue;
@@ -2568,7 +2569,7 @@ async function validatePaymentImportRows(rows, accountId, user = null) {
       taxStatus: settlement.tax_status || 'UNKNOWN',
       supplierName: settlement.supplier_name || '',
       supplierAccountId: settlement.supplier_account_id || '',
-      quoteMode: settlement.purchase_basis?.mode,
+      quoteMode: verifiedTerms.purchase_basis?.mode ?? settlement.purchase_basis?.mode,
       supplierAccount: parseJsonText(settlement.supplier_account_snapshot),
       counterpartyPaymentInfo: buildCounterpartyPaymentInfo(settlement),
       totalAmount: Number(settlement.total_amount || 0),

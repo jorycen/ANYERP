@@ -25,7 +25,7 @@
     </div>
 
     <el-alert
-      title="关联仅核对金额，不会重复增加返利余额。"
+      title="关联不增加返利余额。"
       type="info"
       :closable="false"
       show-icon

@@ -1,7 +1,7 @@
 <template>
   <div class="sales-cash-rebate-management">
     <el-alert
-      title="销售现金红包由外部服务商直接发放到个人。本页仅展示红包政策及符合条件的销售商品，不计公司收入、销售毛利、产品端毛利或员工考核毛利。"
+      title="红包由服务商直接发放给个人，不计入公司收入或销售、产品端及员工考核毛利。"
       type="info"
       :closable="false"
       show-icon

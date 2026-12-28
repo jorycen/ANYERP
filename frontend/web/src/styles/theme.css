@@ -8,7 +8,7 @@
   --erp-surface: #ffffff;
   --erp-text: #182230;
   --erp-text-secondary: #475467;
-  --erp-text-muted: #98a2b3;
+  --erp-text-muted: #667085;
   --erp-border: #e4e7ec;
   --erp-border-soft: #eef1f5;
   --erp-success: #079455;
@@ -175,6 +175,8 @@ select { font: inherit; }
 .el-tabs__active-bar { height: 3px; border-radius: 3px 3px 0 0; }
 
 .el-dialog {
+  --el-dialog-padding-primary: 0px;
+  max-width: calc(100% - 32px);
   overflow: hidden;
   border-radius: 12px;
   box-shadow: 0 24px 48px rgba(16, 24, 40, .18);
@@ -182,13 +184,15 @@ select { font: inherit; }
 
 .el-dialog__header {
   margin-right: 0;
-  padding: 18px 22px 15px;
+  padding: 17px 56px 16px 22px;
   border-bottom: 1px solid var(--erp-border-soft);
 }
 
 .el-dialog__title { color: var(--erp-text); font-size: 17px; font-weight: 650; }
 .el-dialog__body { padding: 20px 22px; }
-.el-dialog__footer { padding: 14px 22px 18px; border-top: 1px solid var(--erp-border-soft); }
+.el-dialog__footer { padding: 14px 22px; border-top: 1px solid var(--erp-border-soft); background: #fafbfd; }
+.el-dialog .el-dialog__headerbtn { top: 7px; right: 8px; }
+.el-dialog.is-fullscreen { max-width: 100%; }
 
 .el-drawer__header {
   margin-bottom: 0;
@@ -238,4 +242,79 @@ select { font: inherit; }
 @media (max-width: 760px) {
   #app .erp-query-grid { grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .erp-query-field--range { grid-column: span 1; }
+}
+
+/* Shared workspace layout. Keep custom dashboard grids and table editors independent. */
+#app .main-content :is(.page-header, .card-header, .header-actions, .toolbar, .filter-bar) {
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  min-width: 0;
+}
+#app .main-content .page-header > :is(h1, h2, h3) {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 30px;
+  color: var(--erp-text);
+}
+#app .main-content :is(.header-actions, .toolbar, .filter-bar, .card-header) > .el-button + .el-button {
+  margin-left: 0;
+}
+#app .main-content .el-form--inline:not(.erp-query-grid) > .el-form-item {
+  margin: 0 16px 12px 0;
+  max-width: 100%;
+  vertical-align: top;
+}
+:is(.main-content, .el-dialog, .el-drawer) .el-form-item__content { min-width: 0; }
+:is(.main-content, .el-dialog, .el-drawer) .el-form-item__label {
+  color: #344054;
+  font-weight: 500;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.el-form-item:not(.el-form-item--label-top) > .el-form-item__label {
+  min-width: max-content;
+  height: auto;
+}
+.el-form-item.el-form-item--label-top > .el-form-item__label {
+  margin-bottom: 6px;
+  line-height: 21px;
+}
+:is(.el-dialog, .el-drawer) .el-form-item__content > :is(.el-input-number, .el-select, .el-date-editor) {
+  max-width: 100%;
+}
+:is(.main-content, .el-dialog, .el-drawer) :is(.el-table, .el-statistic, .el-input-number, .el-descriptions) {
+  font-variant-numeric: tabular-nums;
+}
+.el-table th.el-table__cell .cell { line-height: 19px; word-break: normal; overflow-wrap: anywhere; }
+.el-table :is(th, td).is-right .cell { padding-right: 14px; }
+.el-pagination { flex-wrap: wrap; row-gap: 8px; }
+.el-dialog__footer .el-button + .el-button { margin-left: 8px; }
+.el-alert.el-alert--info.is-light {
+  --el-alert-bg-color: #f4f7fb;
+  color: var(--erp-text-secondary);
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+.erp-help { margin: 0 0 12px; color: var(--erp-text-secondary); line-height: 1.65; }
+.erp-help summary { cursor: pointer; color: var(--erp-primary); font-size: 14px; }
+.erp-help p { margin: 6px 0; }
+@media (max-width: 760px) {
+  .el-dialog:not(.is-fullscreen) { max-width: calc(100% - 16px); }
+  .el-dialog__header { padding: 16px 48px 14px 16px; }
+  .el-dialog__body { padding: 16px; overflow-x: auto; }
+  .el-dialog__footer { padding: 10px 16px; }
+  :is(.el-dialog, .el-drawer) .el-form:not(.el-form--inline) .el-form-item:has(> .el-form-item__label) {
+    flex-direction: column;
+  }
+  :is(.el-dialog, .el-drawer) .el-form:not(.el-form--inline) .el-form-item > .el-form-item__label {
+    min-width: 0;
+    width: 100% !important;
+    justify-content: flex-start;
+    line-height: 21px;
+    margin-bottom: 6px;
+  }
+  #app .main-content :is(.filter-bar, .header-actions, .toolbar) { gap: 8px; }
+  #app .main-content .el-form--inline > .el-form-item { margin-right: 8px; }
+  .el-pagination { justify-content: flex-start; }
 }

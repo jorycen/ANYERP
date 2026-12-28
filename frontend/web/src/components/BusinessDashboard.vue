@@ -522,7 +522,7 @@
         />
       </DashboardPanel>
       <DashboardPanel title="重点分类销售情况">
-        <div class="panel-note">由商品分类管理统一设置，包含下级分类；重叠分类独立展示。</div>
+        <div class="panel-note">包含下级分类，重叠分类独立统计。</div>
         <ProductTable v-if="dashboard.productAnalysis.focusCategoryMode === 'category'"
           :rows="dashboard.productAnalysis.focusCategories || []" value-key="salesAmount"
           value-label="销售额" variant="focus" :quantity-label="dashboard.productAnalysis.quantityLabel" :can-view-profit="dashboard.meta.canViewProfit" />

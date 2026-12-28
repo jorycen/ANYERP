@@ -151,7 +151,7 @@
         </el-form-item>
         <el-form-item label="返利金额" required>
           <el-input-number v-model="form.amount" :precision="2" :step="1000" style="width: 100%" />
-          <div style="color:#909399;font-size:12px;line-height:20px">输入负数表示供应商扣减返利；确认扣减后会直接减少可用返利额度。</div>
+          <div style="color:#909399;font-size:12px;line-height:20px">负数为扣减，确认后立即减少可用返利额度。</div>
         </el-form-item>
         <el-form-item label="备注" required>
           <el-input

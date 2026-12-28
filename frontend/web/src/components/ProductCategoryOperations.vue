@@ -25,7 +25,7 @@
       <el-form label-width="155px">
         <el-form-item label="价位分界（元）"><el-input v-model.trim="thresholds.priceBands" placeholder="3000,5000,8000" /></el-form-item>
         <el-form-item label="每档主销 PN 数"><el-input-number v-model="thresholds.mainTop" :min="1" :max="100" /></el-form-item>
-        <el-form-item label="满足要求的覆盖天数"><el-input-number v-model="thresholds.coverDays" :min="1" :max="365" /></el-form-item>
+        <el-form-item label="目标覆盖天数"><el-input-number v-model="thresholds.coverDays" :min="1" :max="365" /></el-form-item>
         <el-form-item label="超期库存天数"><el-input-number v-model="thresholds.agedDays" :min="1" :max="3650" /></el-form-item>
         <el-form-item label="滞销未售天数"><el-input-number v-model="thresholds.slowDays" :min="1" :max="3650" /></el-form-item>
       </el-form>

@@ -31,7 +31,7 @@
           <p>暂估销项税：{{ money(summary.outputVat) }}；其中已核实：{{ money(summary.confirmedOutputVat) }}。暂估成本分摊进项税：{{ money(summary.deductibleInputVat) }}；其中已核实：{{ money(summary.confirmedInputVat) }}。分摊税额不代表实际申报抵扣金额。</p>
           <el-descriptions title="经营与财务口径对照" :column="3" border><el-descriptions-item label="销售经营毛利（含考核调整）">{{ money(summary.managementSalesGross) }}</el-descriptions-item><el-descriptions-item label="产品端经营毛利">{{ money(summary.managementProductGross) }}</el-descriptions-item><el-descriptions-item label="经营合计">{{ money(summary.managementCombinedGross) }}</el-descriptions-item><el-descriptions-item label="财务商品及政策收益">{{ money(summary.financialComparableGross) }}</el-descriptions-item><el-descriptions-item label="口径差额">{{ money(summary.managementDifference) }}</el-descriptions-item><el-descriptions-item label="对账状态">{{ summary.managementIncomplete ? '存在待核算项目，差额仅供核对' : '可逐项核对差异' }}</el-descriptions-item></el-descriptions>
           <details style="margin:6px 0 10px;font-size:13px;line-height:1.7;color:var(--el-text-color-secondary)"><summary style="cursor:pointer;color:var(--el-color-primary)">经营与财务对照说明</summary><div style="padding:6px 0">对照使用本期间销售/退货对应的冻结经营快照、产品端提货差及外调转移，另计本期间个人考核调整和产品政策分配。差额需核对税额、手续费/运费、政策确认时点及跨期调整；个人考核奖励不自动作为财务费用。内部转移不增加公司收益。</div></details>
-          <p>本表未完整列示财务费用、所得税等全部损益；内部前折、内部外调费及80%/20%考核分配不再叠加到公司收益。费用优先按归属月份（月初）统计，未设置归属月时按费用日期。</p>
+          <p>本表未涵盖全部损益。内部前折、外调费及考核分配不重复计入。费用按归属月月初统计，无归属月时按费用日期。</p>
           <el-table :data="expenseEntries" border stripe>
             <el-table-column prop="businessDate" label="归属日期" width="115" /><el-table-column prop="expenseType" label="费用类型" min-width="140" />
             <el-table-column label="归属" width="100"><template #default="{row}">{{ ({store:'门店',product:'产品端',company:'公司'})[row.category] }}</template></el-table-column>
@@ -45,7 +45,7 @@
           <el-table :data="rows" border stripe v-loading="loading">
             <el-table-column type="expand"><template #default="{row}"><div class="expanded"><p>事件：{{ row.eventKey }}；{{ row.closed ? '已关账快照' : stateText(row) }}。{{ row.pendingCostReason }}</p><p v-if="row.review">凭据：{{ row.review.invoiceNo || '见核实说明' }}；{{ row.review.evidence }}</p>
               <el-table :data="row.detailItems || []" border size="small"><el-table-column prop="productName" label="商品" /><el-table-column prop="quantity" label="数量" /><el-table-column prop="unitCost" label="冻结采购单价" /><el-table-column prop="costSource" label="成本来源" min-width="170" /><el-table-column prop="grossRevenue" label="含税收入" /><el-table-column prop="bookCost" label="原行暂估存货成本" /></el-table>
-              <p>商品行保留原始暂估计算，单据合计采用财务核实值；进项及销项税额以单据核实依据为准。</p></div></template></el-table-column>
+              <p>商品行显示暂估值，单据合计及税额以财务核实结果为准。</p></div></template></el-table-column>
             <el-table-column prop="businessDate" label="日期" width="115" /><el-table-column label="类型" width="100"><template #default="{row}">{{ typeText(row.entryType) }}</template></el-table-column>
             <el-table-column prop="entryNo" label="单据" min-width="180" /><el-table-column prop="orderNo" label="原销售单" min-width="180" /><el-table-column prop="storeName" label="门店" min-width="115" />
             <el-table-column label="含税收入" width="130"><template #default="{row}">{{ money(row.grossRevenue) }}</template></el-table-column><el-table-column label="不含税收入" width="130"><template #default="{row}">{{ money(row.netRevenue) }}</template></el-table-column>
@@ -66,7 +66,7 @@
           </el-table>
         </el-tab-pane>
         <el-tab-pane label="待核算与差异" name="issues">
-          <div class="header"><p>待核算清单（包含当前筛选范围内全部页的待处理项目）</p>
+          <div class="header"><p>待核算清单（全部筛选结果）</p>
             <el-button v-if="canReview" type="primary" @click="openRecovery()">回收成本确认</el-button>
           </div>
           <el-table :data="issues" border><el-table-column prop="businessDate" label="日期" width="115" /><el-table-column prop="entryNo" label="单号" min-width="175" /><el-table-column label="状态"><template #default="{row}">{{ stateText(row) }}</template></el-table-column><el-table-column prop="pendingCostReason" label="原因/核对方向" min-width="260" /><el-table-column label="操作"><template #default="{row}"><el-button v-if="canReview && row.needsRecovery" type="primary" link @click="openRecovery(row)">确认回收成本</el-button><el-button v-else link :disabled="!row.businessDate" @click="showReview(row)">{{ row.businessDate ? "查看/核实" : "先补原费用归属" }}</el-button></template></el-table-column></el-table>
@@ -90,7 +90,7 @@
     </el-card>
     <RebatePolicyDetail ref="policyDetail" />
     <el-dialog v-model="recoveryVisible" title="回收成本确认" width="min(940px, 94vw)" :close-on-click-modal="false">
-      <p>当前门店范围内全部月份的拆机回收单。按已审批金额从原商品转入配件，保留原采购进项和经营毛利。</p>
+      <p>当前门店全部月份。按审批金额将原商品成本转入配件，采购进项和经营毛利不变。</p>
       <el-alert v-if="recoveryError" :title="recoveryError" type="error" :closable="false" />
       <el-table v-else v-loading="recoveryLoading" :data="recoveryRows" max-height="240" border empty-text="暂无回收单">
         <el-table-column prop="receiptNo" label="回收单号" min-width="235"/>
@@ -131,15 +131,15 @@
         <template v-if="selected?.entryType === 'policy'">
           <el-form-item label="财务分类"><el-select v-model="reviewForm.treatment"><el-option v-for="(label,value) in treatments" :key="value" :label="label" :value="value" /></el-select></el-form-item>
           <el-form-item label="本期损益政策金额"><el-input-number v-model="reviewForm.eligibleAmount" :precision="2" :min="0" :max="Math.abs(selected?.policyAmount || 0)" /></el-form-item>
-          <el-form-item label="其中税务影响"><el-input-number v-model="reviewForm.taxImpact" :precision="2" :min="0" /></el-form-item><p>其余金额记为待分摊/排除，不在本期重复确认；负向冲回单据填写正数金额，系统沿用原单方向。</p>
+          <el-form-item label="其中税务影响"><el-input-number v-model="reviewForm.taxImpact" :precision="2" :min="0" /></el-form-item><p>冲回金额填正数，其余金额待分摊或排除，不计入本期。</p>
         </template>
         <template v-else>
           <el-form-item v-if="selected?.entryType !== 'expense'" label="销项税额（绝对值）"><el-input-number v-model="reviewForm.outputVat" :precision="2" :min="0" /></el-form-item>
           <el-form-item label="进项抵扣判断"><el-select v-model="reviewForm.inputTaxMode" placeholder="请根据凭据选择"><el-option label="可抵扣，按凭据分摊" value="deductible" /><el-option label="不可抵扣，计入成本费用" value="non_deductible" /></el-select></el-form-item>
-          <el-form-item label="分摊进项税（绝对值）"><el-input-number v-model="reviewForm.inputVat" :precision="2" :min="0" /></el-form-item><p>显示值来自暂估或上次核实，请根据原凭据核对后保存；本操作不等同于税务申报或发票认证。</p>
+          <el-form-item label="分摊进项税（绝对值）"><el-input-number v-model="reviewForm.inputVat" :precision="2" :min="0" /></el-form-item><p>请按原凭据核对暂估值或上次核实值。保存不代表税务申报或发票认证。</p>
         </template>
         <el-table v-if="reviewForm.itemTaxes?.length > 1" :data="reviewForm.itemTaxes" border style="margin-bottom:14px"><el-table-column prop="productName" label="商品行" /><el-table-column label="销项税（绝对值）"><template #default="{row}"><el-input-number v-model="row.outputVat" :precision="2" :min="0" :controls="false" @change="sumLineTaxes" /></template></el-table-column><el-table-column label="进项税（绝对值）"><template #default="{row}"><el-input-number v-model="row.inputVat" :precision="2" :min="0" :controls="false" @change="sumLineTaxes" /></template></el-table-column></el-table>
-        <el-form-item label="发票/凭据编号（可抵扣时须为系统已登记号码）"><el-input v-model="reviewForm.invoiceNo" maxlength="512" /></el-form-item><el-form-item label="核实依据"><el-input v-model="reviewForm.evidence" type="textarea" maxlength="2000" show-word-limit /></el-form-item><el-form-item label="本次操作原因"><el-input v-model="reviewForm.reason" maxlength="512" /></el-form-item>
+        <el-form-item label="发票 / 凭据编号"><el-input v-model="reviewForm.invoiceNo" placeholder="可抵扣时须填系统已登记号码" maxlength="512" /></el-form-item><el-form-item label="核实依据"><el-input v-model="reviewForm.evidence" type="textarea" maxlength="2000" show-word-limit /></el-form-item><el-form-item label="本次操作原因"><el-input v-model="reviewForm.reason" maxlength="512" /></el-form-item>
       </el-form>
       <el-table :data="history" border max-height="200"><el-table-column prop="create_time" label="时间" /><el-table-column prop="actor_name" label="核实人" /><el-table-column prop="comment" label="原因" /></el-table>
       <template #footer><el-button @click="reviewVisible=false">关闭</el-button><el-button v-if="canReview && selected?.needsRecovery && !selected?.closed" type="primary" @click="reviewVisible=false;openRecovery(selected)">确认回收成本</el-button><el-button v-if="canReview && !selected?.autoOffset && !selected?.needsRecovery && !selected?.sourceEventKey && !selected?.closed && !['adjustment','policy_adjustment','policy_pending'].includes(selected?.entryType)" type="primary" :loading="saving" @click="saveReview">保存核实依据</el-button></template>

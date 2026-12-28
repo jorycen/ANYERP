@@ -145,7 +145,6 @@
           <div class="category-toolbar">
             <div>
               <div class="category-toolbar-title">分类层级</div>
-              <div class="category-toolbar-subtitle">按分类、品牌、系列、型号逐级维护，最多支持四级分类</div>
             </div>
             <div class="category-toolbar-actions">
               <span class="category-count">共 {{ categoryCount }} 个分类</span>
@@ -525,7 +524,7 @@
                 style="width: 100%"
                 @change="onCategoryChange"
               />
-              <div class="text-muted" style="margin-top: 4px;">可选择1～4级；不选择时可直接手工填写下面字段。</div>
+              <div class="text-muted" style="margin-top: 4px;">可选 1 至 4 级，也可直接填写下方字段。</div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -587,18 +586,18 @@
               <el-option label="按采购价" value="PURCHASE_PRICE" :disabled="forceCompanyCostMode" />
               <el-option label="按公司定价" value="COMPANY_PRICE" />
             </el-select>
-            <div class="text-muted" style="margin-top: 6px;">这是商品默认的毛利成本口径；具体库存SN已单独设置时优先使用库存设置，已归档订单保持冻结。</div>
-            <div v-if="forceCompanyCostMode" class="text-muted" style="margin-top: 4px;">选件及Care服务的商品默认口径按现有规则使用公司定价；具体库存可在价格管理中单独调整。</div>
-            <div v-else class="text-muted" style="margin-top: 4px;">按公司定价时需有有效定价，0元定价有效；缺少必要价格时订单会提示成本待补。</div>
+            <div class="text-muted" style="margin-top: 6px;">库存 SN 单独设置时优先，已归档订单不变。</div>
+            <div v-if="forceCompanyCostMode" class="text-muted" style="margin-top: 4px;">选件和 Care 服务默认按公司定价。</div>
+            <div v-else class="text-muted" style="margin-top: 4px;">公司定价可为 0 元，缺价时成本待补。</div>
           </div>
         </el-form-item>
         <el-form-item label="厂商编码 / PN" required>
-          <div class="text-muted" style="margin-bottom: 6px;">厂商编码即 PN，69 码请单独维护。</div>
+          <div class="text-muted" style="margin-bottom: 6px;">69 码请单独填写。</div>
           <el-alert
             v-if="pnLoadFailed"
             type="error"
             :closable="false"
-            title="PN主数据加载失败，已禁止保存，避免用旧厂商编码覆盖PN。请刷新后重试。"
+            title="PN 加载失败，暂不能保存。请刷新重试。"
             style="margin-bottom: 8px;"
           />
           <div v-else style="width: 100%;">
@@ -613,14 +612,14 @@
               v-if="productForm.pns.length === 0"
               type="warning"
               :closable="false"
-              title="当前商品没有有效厂商编码 / PN，请先添加。"
+              title="请添加有效的厂商编码 / PN。"
               style="margin-bottom: 8px;"
             />
             <el-alert
               v-else-if="productForm.needSn && productForm.pns.length > 1"
               type="warning"
               :closable="false"
-              title="SN商品只能保留一个有效厂商编码 / PN；请删除多余编码后再保存。"
+              title="SN 商品只能保留一个有效厂商编码 / PN。"
               style="margin-bottom: 8px;"
             />
             <el-button v-if="!productForm.needSn" type="primary" link size="small" @click="addPnToForm">+ 添加厂商编码 / PN</el-button>
@@ -653,7 +652,7 @@
         </el-row>
         <el-form-item label="重点产品">
           <el-switch v-model="productForm.isFocusProduct" />
-          <span class="text-muted" style="margin-left: 10px;">旧版重点产品标记；报表重点分类请在分类管理中设置</span>
+          <span class="text-muted" style="margin-left: 10px;">报表重点分类请在分类管理中设置。</span>
         </el-form-item>
         <el-form-item label="详细配置">
           <el-input v-model="productForm.remark" type="textarea" rows="2" placeholder="详细配置信息" />
@@ -720,9 +719,8 @@
     <!-- 批量导入对话框 -->
     <el-dialog v-model="importDialogVisible" title="批量导入商品" width="700px">
       <div class="import-tips">
-        <p>下载模板，按模板格式填写后上传。“商品分类”可填写单个分类名称，也兼容旧的一级/二级/三级/四级路径；品牌、系列、型号分别填写独立字段。分类字段列名需与“商品字段管理”中配置的<strong>字段名</strong>一致，系统会自动匹配并拼装商品名称。</p>
-        <p style="color: #e6a23c;">也可以直接填写"商品名称"列，系统优先使用该值。</p>
-        <p style="color: #409eff;">大文件请在任务列表查看导入结果。</p>
+        <details class="erp-help"><summary>商品导入填写要求</summary><p>商品分类可填名称或完整路径。品牌、系列、型号分列填写，分类字段名须与商品字段管理一致。</p>
+        <p>填写商品名称时优先使用该名称。大文件导入结果可在任务列表查看。</p></details>
         <el-button type="primary" size="small" @click="downloadTemplate">下载导入模板</el-button>
       </div>
       <div class="upload-area">

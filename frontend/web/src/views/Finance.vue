@@ -501,12 +501,6 @@
             <el-button @click="router.push('/finance/settlement')">应付结算单管理</el-button>
           </div>
 
-          <el-alert
-            title="采购结算审批通过后进入付款管理。报销和费用审批通过后直接进入付款管理。"
-            type="info"
-            :closable="false"
-            show-icon
-          />
 
           <div class="filter-bar">
             <el-date-picker
@@ -1162,7 +1156,8 @@
               <el-radio label="EMPLOYEE">员工收款</el-radio><el-radio label="EXTERNAL_PERSON">外部个人收款</el-radio>
             </el-radio-group>
             <el-input v-if="expenseForm.recipient.mode === 'EXTERNAL_PERSON'" v-model.trim="expenseForm.recipient.payeeName" placeholder="实际收款人姓名" maxlength="64" />
-            <el-select v-else :model-value="expenseForm.recipient.staffId || ''" filterable @change="chooseAdvanceEmployee">
+            <el-select v-else :model-value="expenseForm.recipient.staffId || ''" filterable
+              no-match-text="当前可选范围内未找到该员工" @change="chooseAdvanceEmployee">
               <el-option value="" :label="(claimant || '发起人') + '（本人）'" />
               <el-option v-for="person in advancePayees" :key="person.staffId" :value="person.staffId" :label="person.label" />
             </el-select>
@@ -1251,21 +1246,20 @@
           <el-select v-model="expenseForm.rebateSupplierId" filterable style="width: 100%">
             <el-option v-for="s in suppliers" :key="s.supplier_id" :label="s.name" :value="s.supplier_id" />
           </el-select>
-          <div class="form-help">审批通过后同时进入付款管理和待下账返利池；供应商返利到账后，在已上账返利中登记并关联。</div>
         </el-form-item>
         <el-form-item label="默认计入月份" required>
           <el-date-picker v-model="expenseForm.accountingMonth" type="month" value-format="YYYY-MM" style="width: 100%" />
-          <div class="form-help">新申请的经营归属月不得早于提交月份。</div>
+          <div class="form-help">归属月不得早于提交月。</div>
         </el-form-item>
         <el-form-item label="默认计入区间">
           <el-date-picker v-model="expenseForm.amortizationRange" type="monthrange" value-format="YYYY-MM"
             start-placeholder="起始月份" end-placeholder="结束月份" range-separator="至" style="width: 100%" />
-          <div class="form-help">留空时按归属月一次计入。选择起止月份后按月摊销，审批人可以调整。</div>
+          <div class="form-help">不选摊销期间时，全部计入归属月。</div>
         </el-form-item>
         <el-form-item v-if="expenseForm.attributionType === 'PRODUCT_SIDE'" label="产品端归属">
-          <div class="form-help">费用计入来源门店。产品端自行承担时，在上方门店选择相应的自营仓。</div>
+          <div class="form-help">默认计入来源门店，产品端承担时请选择自营仓。</div>
         </el-form-item>
-        <el-form-item label="计入门店经营利润">
+        <el-form-item label="计入门店经营利润" label-position="top">
           <el-switch :model-value="!expenseForm.prepaidExpenseAccountId && expenseForm.affectsStoreProfit"
             :disabled="!!expenseForm.prepaidExpenseAccountId" @update:model-value="value => expenseForm.affectsStoreProfit = value" />
         </el-form-item>
@@ -1797,7 +1791,7 @@
       </template>
     </el-dialog>
     <el-dialog v-model="dailyAccountDialog" title="选择下账账户" width="760px" :close-on-click-modal="false" :before-close="done => { if (!dailyAccountSubmitting) done() }">
-      <el-alert title="以下收款记录尚未绑定账户，请选择本次下账账户。已有绑定的记录使用原账户。" type="info" :closable="false" />
+      <el-alert title="请为未绑定账户的收款记录选择下账账户。已绑定的沿用原账户。" type="info" :closable="false" />
       <el-table :data="dailyAccountDetails" style="margin-top: 16px">
         <el-table-column prop="order_no" label="业务单号" min-width="170" />
         <el-table-column prop="payment_method" label="收款方式" width="110" />

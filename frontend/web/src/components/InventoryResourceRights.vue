@@ -43,7 +43,7 @@
 
       <el-tab-pane v-if="!financeOnly" label="教育优惠政策" name="education-policy">
         <div class="filter-bar">
-          <el-alert title="上传教育优惠政策表后，系统更新当前有效政策及符合条件的库存 SN 权益；已售商品按销售归档时的政策处理。" type="info" :closable="false" />
+          <el-alert title="上传后更新有效政策和符合条件的在库 SN。已售商品沿用归档时的政策。" type="info" :closable="false" />
         </div>
         <div class="filter-bar">
           <el-input v-model="educationPolicyQuery.pn" placeholder="按商品编号/PN筛选" clearable style="width:210px" @keyup.enter="loadEducationPolicies" />
@@ -65,7 +65,7 @@
 
       <el-tab-pane v-if="!financeOnly" label="产品运作政策" name="nb-policy">
         <div class="filter-bar">
-          <el-alert title="按PN维护商品结算价及SO、PO、其他政策；可填写生效日期和失效日期，失效日期为空表示长期有效。" type="info" :closable="false" />
+          <el-alert title="失效日期留空表示长期有效。" type="info" :closable="false" />
         </div>
         <div class="filter-bar">
           <el-input v-model="nbPolicyQuery.pn" placeholder="PN" clearable style="width:180px" @keyup.enter="loadNbPolicies" />
@@ -204,7 +204,6 @@
 
     <el-dialog v-model="categoryManagementVisible" title="权益类型管理" width="900px">
       <div class="category-management-header">
-        <span class="category-management-hint">配置权益名称、类型及到账账户；例如教育补贴进入返利池，销售红包进入微信账户。</span>
         <el-button type="primary" @click="openCategoryEditor()">添加权益类型</el-button>
       </div>
       <el-table :data="resourceCategories" border stripe v-loading="categoryLoading" style="margin-top:14px">
@@ -286,7 +285,7 @@
     </el-dialog>
 
     <el-dialog v-model="educationSupplementDialog" title="教育优惠资源补录" width="560px">
-      <el-alert title="补录按权益配置金额提交截图，经店长→张欢→邓红梅全部审批通过后，员工计80%、产品端计20%、供应商全额待下账；提交时不增加毛利。历史已入账的不重复提交。" type="info" :closable="false" style="margin-bottom:14px" />
+      <el-alert title="请按权益金额上传截图，审批通过后入账。员工占 80%，产品端占 20%，供应商全额待下账。已入账的请勿重复提交。" type="info" :closable="false" style="margin-bottom:14px" />
       <el-form label-width="110px">
         <el-form-item label="商品SN">{{ educationSupplementForm.snCode }}</el-form-item>
         <el-form-item label="销售单号" required><el-input v-model="educationSupplementForm.orderNo" placeholder="请输入已归档销售单号" maxlength="64" /></el-form-item>
@@ -303,7 +302,7 @@
     </el-dialog>
 
     <el-dialog v-model="educationImportDialog" title="教育优惠导入任务" width="min(1120px, 96vw)" destroy-on-close @closed="stopEducationPolling">
-      <el-alert title="提交后可关闭窗口，重新打开可查看最近任务或续跑未完成记录。同日重复提交同一文件会返回原任务。" type="info" :closable="false" style="margin-bottom:14px" />
+      <el-alert title="可关闭窗口，稍后继续。同日重复上传同一文件将沿用原任务。" type="info" :closable="false" style="margin-bottom:14px" />
       <input ref="educationFileInput" type="file" accept=".xlsx,.xls" style="display:none" @change="onEducationFileChange" />
       <el-button :disabled="educationImporting" @click="educationFileInput?.click()">选择Excel文件</el-button>
       <span v-if="educationFile" class="file-name">{{ educationFile.name }}</span>
@@ -382,8 +381,7 @@
     <el-dialog v-model="batchDialog" title="表格导入批量调整权益" width="640px">
       <el-alert title="仅调整未销售在库SN的权益，已锁定、已核销和已套回权益会跳过，已归档销售单不受影响。" type="warning" :closable="false" style="margin-bottom:12px" />
       <div class="import-help">
-        <p>每行一条调整规则：只填 PN 调整该 PN 下全部在库 SN；填写 SN 时按 SN 调整，若 PN、SN 同时填写则 SN 优先。开始时间不填表示立即生效，结束时间不填表示永久有效。</p>
-        <p>表头：PN、SN、资源类型、资源金额、状态、开始时间、结束时间、备注。</p>
+        <p>仅填 PN 将调整该 PN 下全部在库 SN，同时填写时以 SN 为准。起止时间留空分别表示立即生效、长期有效。</p>
       </div>
       <el-button @click="downloadBatchTemplate">下载导入模板</el-button>
       <input ref="batchFileInput" type="file" accept=".xlsx,.xls" style="display:none" @change="onBatchFileChange" />

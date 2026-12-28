@@ -13,7 +13,7 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <el-card v-if="tab==='exchanges'" class="redemption-panel">
       <template #header>到店核销</template>
-      <p>补差款在本次核销中正式计入所选资金账户，请勿重复登记。实物礼品核销同步出库；优惠券仍需核对原单门槛和范围。</p>
+      <p>补差款计入所选账户，请勿重复登记。实物核销同步出库，优惠券需核对原单门槛和范围。</p>
       <el-form label-width="120px"><el-form-item label="核销门店"><el-select v-model="redeemForm.store_id" @change="redemptionPreview=null"><el-option v-for="s in redemptionStores" :key="s.store_id" :label="storeLabel(s)" :value="s.store_id" /></el-select></el-form-item>
       <el-form-item label="客户核销码"><el-input v-model="redeemForm.code" @input="redemptionPreview=null" placeholder="客户在我的兑换或我的优惠券中出示的核销码" /></el-form-item>
       <el-form-item><el-button :loading="saving" @click="previewRedemption">查询凭证</el-button></el-form-item>
@@ -64,7 +64,7 @@
     <el-pagination v-model:current-page="page" :total="total" :page-size="20" layout="total, prev, pager, next" @current-change="load" />
     <template v-if="tab==='exchanges'"><h3>门店核销记录</h3><el-table :data="redemptions" border><el-table-column prop="exchange_id" label="兑换ID" /><el-table-column prop="store_id" label="门店" /><el-table-column prop="staff_id" label="员工" /><el-table-column label="核销时间"><template #default="{row}">{{date(row.created_at)}}</template></el-table-column></el-table></template>
     <el-dialog v-model="rewardOpen" title="积分商品" width="600px">
-      <el-form label-width="130px"><el-form-item label="积分归属经销商"><el-select v-model="reward.distributor_id" :disabled="!!reward.id" @change="changeRewardDealer"><el-option v-for="d in options.distributors" :key="d.distributor_id" :label="d.name" :value="d.distributor_id" /></el-select><div class="form-help">兑换扣除此经销商的积分，适用门店可单独选择。</div></el-form-item><el-form-item label="名称"><el-input v-model="reward.name" /></el-form-item>
+      <el-form label-width="130px"><el-form-item label="积分归属经销商"><el-select v-model="reward.distributor_id" :disabled="!!reward.id" @change="changeRewardDealer"><el-option v-for="d in options.distributors" :key="d.distributor_id" :label="d.name" :value="d.distributor_id" /></el-select><div class="form-help">扣除所选经销商的积分。</div></el-form-item><el-form-item label="名称"><el-input v-model="reward.name" /></el-form-item>
         <el-form-item label="类型"><el-radio-group v-model="reward.kind"><el-radio value="service" label="service">服务权益</el-radio><el-radio value="gift" label="gift">实物礼品</el-radio><el-radio value="coupon" label="coupon">优惠券</el-radio></el-radio-group></el-form-item>
         <el-form-item label="图片">
           <el-upload accept="image/jpeg,image/png,image/webp" :auto-upload="false" :show-file-list="false" :disabled="imageUploading" @change="handleRewardImageChange">
@@ -77,14 +77,14 @@
         <el-form-item label="参考价值（元）"><el-input v-model="reward.original_price" /></el-form-item>
         <el-form-item label="兑换方式"><el-radio-group v-model="exchangeMode"><el-radio value="points" label="points">纯积分</el-radio><el-radio value="mixed" label="mixed" :disabled="reward.kind==='coupon'">积分＋现金</el-radio></el-radio-group></el-form-item>
         <el-form-item label="所需积分"><el-input v-model="reward.points" placeholder="例如800" /></el-form-item>
-        <el-form-item v-if="exchangeMode==='mixed'" label="到店支付（元）"><el-input v-model="reward.cash_required" placeholder="例如39" /><div class="form-help">请在门店线下收款，小程序不支持在线支付。</div></el-form-item>
+        <el-form-item v-if="exchangeMode==='mixed'" label="到店支付（元）"><el-input v-model="reward.cash_required" placeholder="例如39" /><div class="form-help">请到店收款，暂不支持线上支付。</div></el-form-item>
         <el-form-item label="小程序展示"><el-tag size="large">{{reward.points || '0'}}积分{{exchangeMode==='mixed'?' + ¥'+(reward.cash_required || '0'):''}}</el-tag><span v-if="exchangeMode==='mixed'">现金到店支付</span></el-form-item>
         <el-form-item label="展示优先级"><el-input-number v-model="reward.sort" :min="-1000000" :max="1000000" /><span>同等可兑条件下，数值越大越靠前</span></el-form-item>
         <el-form-item label="兑换开始"><el-date-picker v-model="reward.valid_start_time" type="datetime" placeholder="不限" /></el-form-item>
         <el-form-item label="兑换结束"><el-date-picker v-model="reward.valid_end_time" type="datetime" placeholder="不限" /></el-form-item>
         <el-form-item label="限本人使用"><el-switch v-model="reward.self_only" /></el-form-item>
         <template v-if="reward.kind==='coupon'"><el-form-item label="券面金额（元）"><el-input v-model="reward.coupon_value" /><span>免费服务券填0，在说明中写明服务内容</span></el-form-item><el-form-item label="使用门槛（元）"><el-input v-model="reward.coupon_min_spend" /></el-form-item><el-form-item label="优惠券范围"><el-input v-model="reward.coupon_scope" placeholder="例如：指定配件；到店由员工核对范围" /></el-form-item></template>
-        <template v-if="reward.kind==='gift'"><el-form-item label="关联ERP商品"><el-select v-model="selectedRewardProductIds" multiple filterable remote :remote-method="searchInventoryProducts" :loading="inventoryProductsLoading" placeholder="搜索并选择多个备选商品" style="width:100%"><el-option v-for="p in inventoryProducts" :key="p.product_id" :value="p.product_id" :label="p.product_code+' '+p.name" /></el-select></el-form-item><el-form-item v-for="p in reward.product_options" :key="p.product_id" :label="p.name || p.product_id"><el-input-number v-model="p.units_per_reward" :min="1" :max="1000" /><span>每份出库数量</span></el-form-item><p>核销时单选其中一个商品，按核销门店库存交付；领券不预占库存。</p></template><el-form-item v-else label="兑换名额"><el-input-number v-model="reward.stock" :min="0" /><span>留空不限</span></el-form-item>
+        <template v-if="reward.kind==='gift'"><el-form-item label="关联ERP商品"><el-select v-model="selectedRewardProductIds" multiple filterable remote :remote-method="searchInventoryProducts" :loading="inventoryProductsLoading" placeholder="搜索并选择多个备选商品" style="width:100%"><el-option v-for="p in inventoryProducts" :key="p.product_id" :value="p.product_id" :label="p.product_code+' '+p.name" /></el-select></el-form-item><el-form-item v-for="p in reward.product_options" :key="p.product_id" :label="p.name || p.product_id"><el-input-number v-model="p.units_per_reward" :min="1" :max="1000" /><span>核销时任选一件，按核销门店库存交付。领券不预占库存。</span></el-form-item><p>核销时单选其中一个商品，按核销门店库存交付；领券不预占库存。</p></template><el-form-item v-else label="兑换名额"><el-input-number v-model="reward.stock" :min="0" /><span>留空不限</span></el-form-item>
         <el-form-item label="每人限兑"><el-input-number v-model="reward.per_member_limit" :min="0" /><span>留空不限</span></el-form-item>
         <el-form-item label="有效天数"><el-input-number v-model="reward.valid_days" :min="1" :max="3650" /></el-form-item>
         <el-form-item label="适用门店"><el-select v-model="reward.store_ids" multiple filterable style="width:100%" placeholder="选择可使用的门店"><el-option-group v-for="g in rewardStoreGroups" :key="g.id" :label="g.name"><el-option v-for="s in g.stores" :key="s.store_id" :label="s.name" :value="s.store_id" /></el-option-group></el-select><div class="form-help"><el-button link type="primary" @click="reward.store_ids=rewardStores.map(s=>s.store_id)">全选可选门店</el-button><el-button link @click="reward.store_ids=[]">清空</el-button><div>{{options.canChooseAllRewardStores?'boss可同时选择成都、重庆等经销商下的门店；只在所选门店使用。':'仅可选择当前积分归属经销商内的授权门店。'}}</div></div></el-form-item>
@@ -92,8 +92,8 @@
       </el-form><template #footer><el-button @click="rewardOpen=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveReward">保存</el-button></template>
     </el-dialog>
     <el-dialog v-model="ruleOpen" title="积分规则" width="680px">
-      <p>手机号批量领取使用领取时有效的规则，已提交未归档订单也可领取。已领取订单保留原规则，不因发布新版本重算。</p><p>金额按优惠后客户负担金额计分，包含抵扣定金，排除政策补贴；积分向下取整。</p>
-      <el-alert title="消费10元获得1积分；10积分可抵1元。全部消费商品使用同一基础比例，活动积分单独赠送。" type="info" :closable="false" />
+      <p>按手机号批量领取时适用当时的规则，已提交未归档订单也可领取。已领取订单不重算。</p><p>金额按优惠后客户负担金额计分，包含抵扣定金，排除政策补贴；积分向下取整。</p>
+      <el-alert title="消费 10 元积 1 分，10 分抵 1 元。活动积分另计。" type="info" :closable="false" />
       <el-table :data="rules"><el-table-column prop="numerator" label="积分" /><el-table-column prop="denominator" label="金额（分）" /><el-table-column label="生效时间"><template #default="{row}">{{date(row.effective_at)}}</template></el-table-column></el-table>
       <template #footer><el-button type="primary" :loading="saving" @click="publishRule">发布新版本</el-button></template>
     </el-dialog>

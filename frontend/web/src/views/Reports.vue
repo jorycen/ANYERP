@@ -25,7 +25,7 @@
               <el-button type="primary" :loading="salesStatementLoading" @click="loadSalesReport">查询</el-button>
               <el-button type="success" :loading="salesStatementExporting" :disabled="salesStatementLoading || !salesStatementRows.length" @click="exportSalesStatement">导出 Excel</el-button>
             </div>
-            <span class="sales-statement-hint">按附件分组展示；选择单月或连续月份，数据来自已归档订单及已确认费用</span>
+            <span class="sales-statement-hint">统计已归档订单和已确认费用</span>
           </div>
           <el-table :data="salesStatementRows" stripe border row-key="storeName" :row-class-name="({ row }) => row.storeName === '合计' ? 'sales-statement-total-row' : ''" v-loading="salesStatementLoading" class="sales-statement-table" empty-text="当前周期暂无已归档销售数据">
             <el-table-column prop="storeId" label="门店编号" width="125" fixed="left" />

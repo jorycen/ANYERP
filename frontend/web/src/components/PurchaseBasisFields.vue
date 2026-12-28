@@ -9,7 +9,7 @@
     <div class="basis-note" v-if="loadError">无法读取采购选项 <el-button link type="primary" @click="load">重试</el-button></div>
     <div class="basis-note" v-else>
       <span v-if="preference">供应商偏好为{{ preference }}，请按本次约定选择。</span>
-      专票13%按含税处理，收据按未税处理。不同凭证请分单。填写最终应付单价，系统不会另加税。
+      不同凭证请分单，单价填最终应付价。
     </div>
   </div>
 </template>

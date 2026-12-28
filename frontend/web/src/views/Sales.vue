@@ -324,7 +324,6 @@
           <el-col :span="8">
             <el-form-item label="教育优惠合计">
               <el-input :model-value="educationSubsidyTotal.toFixed(2)" readonly style="width: 100%" />
-              <div class="field-tip">按商品行勾选的教育优惠权益金额自动汇总</div>
             </el-form-item>
           </el-col>
           <el-col :span="8">
@@ -592,7 +591,7 @@
       <template #footer><el-button :disabled="depositRefundBusy" @click="depositRefundVisible = false">取消</el-button><el-button type="primary" :loading="depositRefundBusy" @click="submitDepositRefund">提交申请</el-button></template>
     </el-dialog>
     <el-dialog v-model="returnDialogVisible" title="销售退单" width="560px" :close-on-click-modal="!returnSubmitting" :close-on-press-escape="!returnSubmitting" :show-close="!returnSubmitting">
-      <el-alert title="已归档订单将进入退单审批流程，审批通过后再执行退货入库。" type="warning" :closable="false" show-icon />
+      <el-alert title="已归档订单须先通过退单审批，才能退货入库。" type="warning" :closable="false" show-icon />
       <el-form :model="returnForm" :disabled="returnSubmitting" label-width="90px" class="return-form">
         <el-form-item label="订单号">
           <span>{{ returnOrder?.order_no || '-' }}</span>

@@ -383,13 +383,6 @@
         </el-descriptions>
 
         <h4 class="mt-20">关联单据流</h4>
-        <el-alert
-          title="可追溯采购、入库及退库单据，正负数表示业务方向。"
-          type="info"
-          :closable="false"
-          show-icon
-          style="margin-bottom: 10px"
-        />
         <el-table :data="currentRequest.document_relations || []" border size="small" row-key="key">
           <el-table-column label="单据类型" width="150">
             <template #default="{ row }">
@@ -595,7 +588,7 @@
     <el-dialog v-model="adjustmentDialogVisible" title="采购申请撤单" width="1000px" @close="resetAdjustmentForm">
       <div v-if="adjustmentRequest" class="adjustment-summary">
         <el-alert
-          title="选择本次撤单的商品和数量。已入库商品请先到入库单管理退库，退回待入库后再撤单；撤单时生成独立负向应付。"
+          title="撤单将生成负向应付。"
           type="warning"
           :closable="false"
           show-icon
@@ -605,7 +598,7 @@
           <el-descriptions-item label="供应商">{{ adjustmentRequest.supplier_name || '-' }}</el-descriptions-item>
           <el-descriptions-item label="付款方式">{{ getPaymentMethodText(adjustmentRequest.payment_method) }}</el-descriptions-item>
         </el-descriptions>
-        <el-alert v-if="adjustmentRequest.has_in_stock_items" title="已入库商品在下表标为待退库，需先在入库单管理退库，再返回此处撤单。" type="warning" :closable="false" style="margin-top: 12px" />
+        <el-alert v-if="adjustmentRequest.has_in_stock_items" title="标记为待退库的商品，请先在入库单管理退库，再撤单。" type="warning" :closable="false" style="margin-top: 12px" />
       </div>
 
       <el-button style="margin-top: 12px" @click="selectAllAdjustmentRows">选择全部可撤商品</el-button>
@@ -771,7 +764,7 @@
           <el-switch v-model="supplierForm.isServiceProvider" />
           <span class="ml-10">{{ supplierForm.isServiceProvider ? '服务商属性用于服务结算规则' : '不作为商品毛利取价依据' }}</span>
         </el-form-item>
-        <el-form-item label="供应商外调费上浮额度">
+        <el-form-item label="供应商外调费上浮额度" label-position="top">
           <el-input-number
             v-model="supplierForm.grossProfitUpliftAmount"
             :min="0"
@@ -794,7 +787,7 @@
             <el-option label="按公司定价" value="COMPANY_PRICE" :disabled="!supplierForm.purchaseCostModeAllowed.includes('COMPANY_PRICE')" />
             <el-option label="按采购价" value="PURCHASE_PRICE" :disabled="!supplierForm.purchaseCostModeAllowed.includes('PURCHASE_PRICE')" />
           </el-select>
-          <div class="purchase-pricing-hint">新建采购申请选择该供应商时自动带入；只勾选一种即可锁定。二手商品仍按采购价处理。</div>
+          <div class="purchase-pricing-hint">只选一种即可锁定采购偏好。二手商品仍按采购价处理。</div>
         </el-form-item>
         <el-form-item label="默认含税/未税">
           <el-select v-model="supplierForm.invoiceType" placeholder="请选择" style="width: 220px">

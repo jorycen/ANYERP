@@ -1,7 +1,7 @@
 <template>
   <section v-if="rows.length" class="zero-lines">
     <strong>逐行核对零元采购</strong>
-    <p>请先核对赠送条件。代管、后续付款或需要分摊成本的商品，请按实际交易办理。</p>
+    <p>代管、后续付款或需要分摊成本的商品不能按赠送处理。</p>
     <div v-for="{ row, index } in rows" :key="row.itemId || index" class="proof-row">
       <b>第 {{ index + 1 }} 行 · {{ row.productName || '待选商品' }} × {{ row.quantity }}</b>
       <template v-if="review || readOnly">

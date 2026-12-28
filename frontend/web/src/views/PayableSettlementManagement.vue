@@ -208,7 +208,7 @@
 
     <el-dialog v-model="draftVisible" title="编辑结算单草稿" width="900px" :close-on-click-modal="false">
       <template v-if="draftForm">
-        <el-alert type="info" :closable="false" title="可调整原明细结算金额、移除明细及更换收款账户。保存后仍是草稿，重新提交从第一级审批开始；原审批记录保留。" />
+        <el-alert type="info" :closable="false" title="保存后仍为草稿。重新提交将从第一级审批开始，保留原审批记录。" />
         <p>结算单：{{ draftForm.settlement_no }}　收款方：{{ draftForm.payee_name || draftForm.supplier_name }}</p>
         <el-alert v-if="draftForm.approval_comment" type="warning" :closable="false" :title="'原审批意见：' + draftForm.approval_comment" />
         <el-form label-width="110px" style="margin-top:16px">

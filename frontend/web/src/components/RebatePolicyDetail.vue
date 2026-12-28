@@ -61,7 +61,7 @@
           </el-table>
         </el-tab-pane>
         <el-tab-pane label="开票及税务处理依据">
-          <el-alert title="20%为经营分配比例。这里记录财务核实的开票和税务依据，金额独立保存，供后续财务对账使用。" type="info" :closable="false" />
+          <el-alert title="20% 为经营分配比例，开票与税务金额按实际凭据填写。" type="info" :closable="false" />
           <el-form label-width="130px" style="margin-top:14px">
             <el-form-item label="开票方式"><el-select v-model="tax.invoiceMode"><el-option v-for="(label, value) in invoiceModes" :key="value" :label="label" :value="value" /></el-select></el-form-item>
             <el-form-item label="处理状态"><el-select v-model="tax.status"><el-option label="待核实" value="pending" /><el-option label="已确认" value="confirmed" /><el-option label="不适用" value="not_applicable" /></el-select></el-form-item>

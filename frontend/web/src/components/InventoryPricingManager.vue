@@ -1,6 +1,6 @@
 <template>
   <el-dialog v-model="visible" title="库存毛利计价方式调整" width="95%" top="4vh" @opened="load">
-    <el-alert title="按具体在库SN调整，支持所有商品类别。只影响选中库存的后续销售，不改变商品默认方式、实际采购价或已归档订单。无SN数量库存暂不在此列表中。" type="info" :closable="false" show-icon />
+    <el-alert title="仅影响所选在库 SN 的后续销售。商品默认方式、采购价和已归档订单不变。" type="info" :closable="false" show-icon />
     <div class="pricing-filters">
       <el-input v-model="filters.keyword" placeholder="商品／PN／SN／批次" clearable style="width:210px" @keyup.enter="search" />
       <el-select v-model="filters.category" placeholder="全部类别" clearable filterable style="width:150px"><el-option v-for="c in categories" :key="c" :label="c" :value="c" /></el-select>

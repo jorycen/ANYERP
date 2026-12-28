@@ -143,7 +143,7 @@
 
         <el-tab-pane v-if="canConfigure" label="流程配置" name="flows">
           <div class="toolbar"><el-button type="primary" @click="newFlow">新增流程</el-button><el-button @click="initializeFlows">补齐系统流程</el-button><span>共 {{ new Set(flows.map(row => row.flow_code)).size }} 类流程</span></div>
-          <el-alert title="编辑并保存后立即作为新申请的审批规则；已发起的审批单继续使用提交时的流程快照。流程列表只显示每类流程的当前配置。" type="info" :closable="false" style="margin-bottom:12px" />
+          <el-alert title="保存后仅对新申请生效，已发起的审批沿用原流程。" type="info" :closable="false" style="margin-bottom:12px" />
           <el-table :data="flows" stripe border>
             <el-table-column prop="name" label="流程名称" min-width="180" />
             <el-table-column prop="flow_code" label="流程编码" width="180" />
@@ -218,7 +218,7 @@
           <template v-else>
             <div v-if="currentInstance.moduleType === 'product_application' && productApplicationEdit" class="detail-section">
               <div class="detail-section-title">商品信息（按新建商品模板核对/修改）</div>
-              <el-alert title="审批通过时将按以下商品信息创建商品。分类必须完整选择到第 4 级。" type="info" :closable="false" />
+              <el-alert title="新商品须选择到第四级分类。" type="info" :closable="false" />
               <el-form :model="productApplicationEdit" label-width="100px" class="product-application-edit-form">
                 <el-row :gutter="12">
                   <el-col :span="12"><el-form-item label="商品分类" required><el-cascader v-model="productApplicationEdit.categoryPath" :options="productApplicationCategoryTree" :props="{ label: 'name', value: 'category_id', children: 'children', emitPath: true }" :show-all-levels="true" filterable style="width:100%" placeholder="请选择 1-4 级分类" @change="onProductApplicationCategoryChange" /></el-form-item></el-col>
@@ -278,7 +278,7 @@
             </div>
             <div v-if="purchaseItemsNeedingCategory.length" class="detail-section">
               <div class="detail-section-title">新建二手商品类别</div>
-              <el-alert title="审批通过后会自动创建商品，请为每个新建商品选择四级类别。" type="info" :closable="false" />
+              <el-alert title="每个新商品均须选择到第四级分类。" type="info" :closable="false" />
               <el-table :data="purchaseItemsNeedingCategory" stripe border size="small" style="margin-top: 10px">
                 <el-table-column prop="product_name" label="商品名称" min-width="220" />
                 <el-table-column prop="pn_code" label="PN" min-width="160" />
@@ -430,7 +430,7 @@
           type="month" value-format="YYYY-MM" placeholder="结束月份" :clearable="false" />
         <span v-if="!attributionAmortizationRange" class="form-help">关闭时按经营归属月一次计入</span>
       </el-form-item>
-      <el-alert title="只影响经营核算，不自动扣减员工绩效。跨经销商分摊保留审计，付款来源不变。" type="info" :closable="false" />
+      <el-alert title="仅影响经营核算，不扣减员工绩效，不改变付款来源。" type="info" :closable="false" />
       <el-select v-model="attributionEditType" style="margin:14px 0"><el-option label="门店承担" value="STORE" /><el-option label="产品端承担" value="PRODUCT_SIDE" /></el-select>
       <template v-if="attributionEditType === 'STORE'">
         <el-button @click="selectAttributionStores([attributionSourceStoreId])">本门店</el-button>

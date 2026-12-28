@@ -26,7 +26,7 @@
       <el-descriptions-item label="付款方式">{{ ({ COMPANY_CREDIT: '公司账期', PERSONAL_ADVANCE: '个人垫付', COMPANY_DIRECT: '公司直接付款' })[modelValue.paymentMethod] || modelValue.paymentMethod || '未设置' }}</el-descriptions-item>
       <el-descriptions-item label="采购凭证">{{ modelValue.invoiceType || '未设置' }}</el-descriptions-item>
     </el-descriptions>
-    <el-alert v-if="!readOnly && !disabled" title="修改随本次审批通过保存；拒绝审批不保存修改。" type="info" :closable="false" />
+    <el-alert v-if="!readOnly && !disabled" title="仅审批通过时保存修改。" type="info" :closable="false" />
     <el-form v-if="!readOnly" :disabled="disabled" label-width="110px" style="margin-top:14px">
       <el-form-item v-if="!modelValue.displaySale" label="付款方式" required><el-select :model-value="modelValue.paymentMethod" @update:model-value="value => change('paymentMethod', value)"><el-option label="公司账期" value="COMPANY_CREDIT" /><el-option label="个人垫付" value="PERSONAL_ADVANCE" /></el-select></el-form-item>
       <el-form-item label="采购凭证" required>

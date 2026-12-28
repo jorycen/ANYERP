@@ -385,7 +385,7 @@
           />
 
           <el-dialog v-model="snPurchaseVisible" title="发起特殊仓SN采购申请" width="620px" @closed="resetSnPurchaseForm">
-            <el-alert title="审批通过后系统将直接把该SN转入目标仓，不再生成待入库单。" type="info" :closable="false" show-icon class="mb-16" />
+            <el-alert title="审批通过后该 SN 直接转入目标仓，无需再次入库。" type="info" :closable="false" show-icon class="mb-16" />
             <el-descriptions :column="2" border class="mb-16">
               <el-descriptions-item label="SN">{{ snPurchaseForm.snCode }}</el-descriptions-item>
               <el-descriptions-item label="当前库位">{{ snPurchaseForm.sourceLocationName }}</el-descriptions-item>
@@ -407,7 +407,7 @@
                   <el-option label="按采购价" value="PURCHASE_PRICE" :disabled="!snPurchaseCostModes.includes('PURCHASE_PRICE')" />
                   <el-option label="按公司定价" value="COMPANY_PRICE" :disabled="!snPurchaseCostModes.includes('COMPANY_PRICE')" />
                 </el-select>
-                <div style="color:#909399;font-size:12px">用于后续销售经营毛利核算，采购价仍按上方填写金额提交。</div>
+                <div style="color:#909399;font-size:12px">仅用于销售毛利核算，不改变采购价。</div>
               </el-form-item>
               <el-form-item v-if="snPurchaseForm.supplierId && (snPurchaseRebateBalance > 0 || Number(snPurchaseForm.rebateDeduction || 0) > 0)" label="返利抵扣">
                 <div style="width:100%">
@@ -1047,7 +1047,7 @@
           </div>
           <el-alert
             v-if="!item.receiveEnabled"
-            title="该商品本次暂缓入库，数量将继续保留在待入库清单中"
+            title="暂缓入库，数量保留在待入库清单中。"
             type="warning"
             :closable="false"
             show-icon
@@ -1070,7 +1070,7 @@
           <el-descriptions-item label="门店">{{ currentInbound.store_name }}</el-descriptions-item>
           <el-descriptions-item label="总数量">{{ currentInbound.total_quantity }}</el-descriptions-item>
         </el-descriptions>
-        <el-alert title="退库后所选商品回到待入库，可再次入库；需要取消采购时，请返回采购申请办理撤单。" type="info" :closable="false" style="margin-top: 12px" />
+        <el-alert title="退库后可重新入库。如需取消采购，请到采购申请撤单。" type="info" :closable="false" style="margin-top: 12px" />
         <el-button style="margin-top: 12px" @click="selectAllReturnItems">选择全部可退商品</el-button>
         <el-table :data="returnItems" border style="margin-top: 12px">
           <el-table-column prop="product_name" label="商品" min-width="180" />
@@ -1305,7 +1305,7 @@
 
     <!-- SN追踪对话框 -->
     <el-dialog v-model="traceCandidateVisible" title="请选择要追踪的SN记录" width="720px">
-      <el-alert title="同一SN编码命中了多条商品/库存记录，请选择具体记录后查看完整轨迹。" type="warning" :closable="false" />
+      <el-alert title="此 SN 对应多条记录，请选择要查看的商品或库存。" type="warning" :closable="false" />
       <el-table :data="traceCandidates" border stripe style="margin-top:12px" @row-click="selectTraceCandidate">
         <el-table-column prop="snCode" label="SN" width="150" />
         <el-table-column prop="productName" label="商品名称" min-width="220" />
@@ -1578,7 +1578,7 @@
 
       <div class="conversion-grid">
         <section class="conversion-panel conversion-panel-source">
-          <div class="conversion-panel-header"><div class="conversion-panel-label"><span class="conversion-panel-icon">−</span><div><h3>{{ conversionForm.conversionType === 'assemble' ? '组件商品（来源商品）' : '被拆商品（来源商品）' }}</h3><p>选择需要转换的原始商品</p></div></div><el-button type="primary" plain size="small" :disabled="!conversionForm.storeId" @click="conversionPicker = 'source'">选择商品</el-button></div>
+          <div class="conversion-panel-header"><div class="conversion-panel-label"><span class="conversion-panel-icon">−</span><div><h3>{{ conversionForm.conversionType === 'assemble' ? '组件商品（来源商品）' : '被拆商品（来源商品）' }}</h3></div></div><el-button type="primary" plain size="small" :disabled="!conversionForm.storeId" @click="conversionPicker = 'source'">选择商品</el-button></div>
           <el-dialog :model-value="conversionPicker === 'source'" @update:model-value="conversionPicker = ''" title="选择来源商品" width="640px" append-to-body>
           <div class="conversion-add-row">
             <el-select
@@ -1630,7 +1630,7 @@
 
         <div class="conversion-flow" aria-hidden="true">➜</div>
         <section class="conversion-panel conversion-panel-target">
-          <div class="conversion-panel-header"><div class="conversion-panel-label"><span class="conversion-panel-icon">+</span><div><h3>{{ conversionForm.conversionType === 'assemble' ? '组装成品（目标商品）' : '拆出商品（目标商品）' }}</h3><p>设置转换后生成的商品</p></div></div><el-button type="primary" plain size="small" @click="conversionPicker = 'target'">选择商品</el-button></div>
+          <div class="conversion-panel-header"><div class="conversion-panel-label"><span class="conversion-panel-icon">+</span><div><h3>{{ conversionForm.conversionType === 'assemble' ? '组装成品（目标商品）' : '拆出商品（目标商品）' }}</h3></div></div><el-button type="primary" plain size="small" @click="conversionPicker = 'target'">选择商品</el-button></div>
           <el-dialog :model-value="conversionPicker === 'target'" @update:model-value="conversionPicker = ''" title="选择目标商品" width="640px" append-to-body>
           <div class="conversion-add-row">
             <el-select
@@ -1692,7 +1692,7 @@
       <div v-if="conversionAutomaticTarget && conversionPreviewError" role="alert" style="color: var(--el-color-danger); margin-top: 8px">{{ conversionPreviewError }} <el-button link type="primary" @click="conversionPreviewRefresh += 1">重新核算</el-button></div>
 
       <template #footer>
-        <div class="conversion-footer"><div class="conversion-notice">ⓘ 完成后自动生成出入库记录，请核对商品、SN、数量与成本。</div><div class="conversion-footer-actions">
+        <div class="conversion-footer"><div class="conversion-notice">请核对商品、SN、数量和成本，确认后生成出入库记录。</div><div class="conversion-footer-actions">
         <el-button @click="conversionDialogVisible = false">取消</el-button>
         <el-button type="primary" :disabled="!conversionCostMatched" :loading="conversionSubmitLoading" @click="submitConversion">确认执行</el-button>
         </div></div>
@@ -2029,7 +2029,7 @@
           <el-descriptions-item v-if="currentBatchApplication.execute_error" label="执行失败原因" :span="3">{{ currentBatchApplication.execute_error }}</el-descriptions-item>
         </el-descriptions>
         <h4 class="mt-20">明细</h4>
-                <el-alert v-if="currentBatchApplication?.operation_type === 'COST_MODE'" title="仅审批通过后调整在库SN计价方式，不修改采购成本及已归档订单。" type="info" :closable="false" />
+                <el-alert v-if="currentBatchApplication?.operation_type === 'COST_MODE'" title="审批后仅调整在库 SN 计价方式，采购成本和已归档订单不变。" type="info" :closable="false" />
         <el-table :data="currentBatchApplication.items || []" stripe border size="small" max-height="420">
           <el-table-column prop="row_no" label="行号" width="70" />
           <el-table-column prop="product_code" label="商品编码" width="110" />

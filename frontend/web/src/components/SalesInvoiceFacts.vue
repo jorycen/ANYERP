@@ -49,7 +49,7 @@
               <el-table-column label="税额" width="124"><template #default="{row}"><el-input v-model.trim="row.tax" :disabled="!row.selected" /></template></el-table-column>
               <el-table-column label="税率（%）" width="110"><template #default="{row}"><el-input v-model.trim="row.rate" :disabled="!row.selected || kind==='red'" /></template></el-table-column>
             </el-table>
-            <el-form-item v-if="kind==='blue'" label="本单蓝票是否全部登记" required>
+            <el-form-item v-if="kind==='blue'" label="蓝票已全部登记？" required>
               <el-radio-group v-model="form.final"><el-radio :value="true">是，已核对完整</el-radio><el-radio :value="false">否，仍有其他票</el-radio></el-radio-group>
             </el-form-item>
           </template>

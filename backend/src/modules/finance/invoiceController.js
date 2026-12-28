@@ -145,6 +145,28 @@ async function exportInvoices(ctx) {
   ], `采购进项发票_${new Date().toISOString().slice(0, 10)}.xlsx`, '采购进项发票');
 }
 
+async function registrationDefaults(rows, totalAmount) {
+  const allocations = rows.map(row => ({ paymentId: row.payment_id, amount: row.remaining_amount }));
+  const defaults = { allocations, totalAmount, invoiceType: '', taxRate: null };
+  const ids = [...new Set(rows.map(row => row.settlement_id))];
+  if (!ids.length || ids.some(id => !id)) return defaults;
+  const settlements = await Settlement.findAll({
+    where: { settlement_id: { [Op.in]: ids }, settlement_type: 'supplier', is_deleted: 0, tax_status: 'TAX_INCLUDED' },
+    attributes: ['settlement_id', 'purchase_basis']
+  });
+  if (settlements.length !== ids.length) return defaults;
+  // Settlement snapshots store percentage points. Invoice APIs use decimal rates.
+  const terms = settlements.map(row => row.purchase_basis);
+  const type = require('./expenseInvoiceType').normalize(terms[0]?.document);
+  if (!['专票', '普票'].includes(type) || terms.some(term =>
+    term?.status !== 'TAX_INCLUDED' || term.document !== terms[0].document)) return defaults;
+  defaults.invoiceType = type;
+  const rate = terms[0].rate;
+  if (!terms.every(term => /^\d{1,3}(?:\.\d{1,2})?$/.test(String(term.rate)) &&
+    Number(term.rate) === Number(rate)) || Number(rate) > 100) return defaults;
+  return { ...defaults, ...invoiceAmounts(totalAmount, Number((Number(rate) / 100).toFixed(4))) };
+}
+
 async function previewInvoice(ctx) {
   const body = ctx.request.body || {};
   if (body.paymentIds !== undefined) {
@@ -153,6 +175,9 @@ async function previewInvoice(ctx) {
     const rows = ids.length ? (await findInvoiceCandidates({status:'open'},ctx.state.user)).filter(row=>ids.includes(String(row.payment_id))) : [];
     if (rows.length !== ids.length) ctx.throw(400, '勾选付款已变化或无权限，请刷新后重新勾选');
     ctx.body = {code:0,data:{selectedCount:rows.length,selectedRemainingAmount:money(rows.reduce((sum,row)=>sum+row.remaining_amount,0))}};
+    if (body.registrationDefaults === true) {
+      ctx.body.data.registration = await registrationDefaults(rows, ctx.body.data.selectedRemainingAmount);
+    }
     return;
   }
   const allocations = Array.isArray(body.allocations) ? body.allocations : [];

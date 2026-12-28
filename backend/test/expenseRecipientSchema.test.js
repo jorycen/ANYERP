@@ -5,6 +5,31 @@ const vm = require('node:vm');
 const source = fs.readFileSync(require.resolve('../src/utils/dbMigration'), 'utf8');
 const helper = source.slice(source.indexOf('async function ensureExpenseRecipientSchema()'), source.indexOf('async function ensureExpenseAccountingSchema()'));
 
+test('外部收款账号表随正常启动补齐，重复执行不改历史，建表失败不可静默通过', async () => {
+  const startup = source.slice(source.indexOf('async function runSchemaMigrations()'), source.indexOf('async function runMigrations()'));
+  assert.match(startup, /await ensurePersonalAdvanceAccountSchema\(\)/);
+  let exists = false, creates = 0, blocked = false;
+  const ensure = vm.runInNewContext(`${helper}; ensurePersonalAdvanceAccountSchema`, {
+    async checkAndCreateTable(name, sql) {
+      assert.equal(name, 'T_PERSONAL_ADVANCE_ACCOUNT');
+      assert.match(sql, /CREATE TABLE IF NOT EXISTS T_PERSONAL_ADVANCE_ACCOUNT/);
+      assert.match(sql, /PRIMARY KEY \(DOCUMENT_TYPE, DOCUMENT_ID\)/);
+      assert.match(sql, /ACCOUNT_NUMBER VARCHAR\(128\) NOT NULL/);
+      if (!exists && !blocked) { exists = true; creates++; }
+    },
+    sequelize: { async query(sql) {
+      assert.equal(sql, 'SELECT DOCUMENT_TYPE, DOCUMENT_ID, ACCOUNT_NUMBER FROM T_PERSONAL_ADVANCE_ACCOUNT LIMIT 0');
+      if (!exists) throw new Error('missing table');
+    } }
+  });
+  await ensure();
+  await ensure();
+  assert.equal(creates, 1);
+  exists = false;
+  blocked = true;
+  await assert.rejects(ensure(), /missing table/);
+});
+
 test('startup installs recipient column without historical accounting repairs', () => {
   const startup = source.slice(source.indexOf('async function runSchemaMigrations()'), source.indexOf('async function ensureSalesCashRebateSchema()'));
   assert.match(startup, /await ensureExpenseRecipientSchema\(\)/);

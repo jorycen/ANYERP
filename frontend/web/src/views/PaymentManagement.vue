@@ -407,7 +407,7 @@
 
     <el-dialog v-model="batchPaymentVisible" title="批量付款（支持部分付款）" width="900px">
       <el-alert
-        title="本次只处理已勾选的结算单；可修改每张单据的付款金额，少于剩余应付时将记为部分付款。"
+        title="仅支付勾选的结算单。付款金额小于剩余应付时记为部分付款。"
         type="info"
         show-icon
         :closable="false"

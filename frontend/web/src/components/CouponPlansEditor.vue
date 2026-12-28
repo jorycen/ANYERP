@@ -1,6 +1,6 @@
 <template>
   <div style="width:100%">
-    <el-alert :closable="false" type="info" title="可新增多个方案，自定义金额和比例。已使用的方案请停用，不要删除或改名。" />
+    <el-alert :closable="false" type="info" title="已用方案请停用，勿删除或改名。" />
     <div v-for="(plan,index) in modelValue" :key="plan.id || index" style="border:1px solid #dcdfe6;padding:12px;margin-top:12px;border-radius:4px">
       <div style="display:flex;gap:12px;margin-bottom:12px"><el-input v-model="plan.name" placeholder="方案名称，例如59抵100" maxlength="30" /><el-switch v-model="plan.status" :active-value="1" :inactive-value="0" /><el-button type="danger" plain @click="remove(index)">删除方案</el-button></div>
       <el-form-item label="券面额"><el-input-number v-model="plan.rule.faceAmount" :min="0" :precision="2" /><span v-if="kind==='mall'">0表示按实际抵扣</span></el-form-item>

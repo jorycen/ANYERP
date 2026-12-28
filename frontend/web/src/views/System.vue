@@ -82,7 +82,7 @@
 
         <el-tab-pane label="菜单管理" name="menus">
           <div class="filter-bar menu-toolbar">
-            <span class="menu-help">拖动菜单可调整顺序和层级，保存后对所有用户生效。</span>
+            <span class="menu-help">拖动调整菜单顺序和层级。保存后对所有用户生效，不改变权限和访问路径。</span>
             <div>
               <el-button @click="reloadMenus" :disabled="menuReorderSaving">重新加载</el-button>
               <el-button type="primary" :disabled="!menuReorderDirty" :loading="menuReorderSaving" @click="saveMenuOrder">
@@ -90,12 +90,6 @@
               </el-button>
             </div>
           </div>
-          <el-alert
-            title="调整层级不改变权限和访问路径。"
-            type="info"
-            :closable="false"
-            class="menu-order-alert"
-          />
           <el-alert v-if="unregisteredMenus.length" type="warning" :closable="false"
             :title="'以下页面尚未注册到后台菜单，暂时无法授权：' + unregisteredMenus.join('、')" />
           <el-tree
@@ -182,7 +176,7 @@
             <strong>资源子内容</strong>
             <div><el-button type="primary" @click="openResourceCategory()">新增子内容</el-button><el-button @click="openSaMgmtDialog">账户管理</el-button></div>
           </div>
-          <el-alert title="资源子内容会用于货型组合，并自动应用到商品资源成本定义等权益下拉框。删除只停止新业务使用，历史记录保留。" type="info" :closable="false" style="margin-bottom:12px" />
+          <el-alert title="资源子内容用于货型组合和权益选择。删除仅影响新业务，历史记录保留。" type="info" :closable="false" style="margin-bottom:12px" />
           <el-table :data="resourceCategoryData" stripe border>
             <el-table-column prop="sort_order" label="排序" width="70" />
             <el-table-column prop="name" label="子内容名称" min-width="150" />
@@ -385,7 +379,7 @@
                   </div>
                 </template>
               </el-tree>
-              <div class="cf-category-help">一级分类配置默认字段，下级分类自动继承；需要差异时，选择下级分类保存本级覆盖。</div>
+              <div class="cf-category-help">下级默认继承上级字段，可单独保存本级设置。</div>
             </div>
             <div style="flex: 1;">
               <div v-if="cfSelectedCatId" style="margin-bottom: 8px;">
@@ -469,7 +463,7 @@
             <el-option label="销售" value="sales" /><el-option label="产品" value="product" />
             <el-option label="运营" value="operations" /><el-option label="后台" value="backend" />
           </el-select>
-          <div class="form-tip">业绩身份仅作基础配置，历史业绩和现有计算暂不变。</div>
+          <div class="form-tip">修改业绩身份不影响历史业绩及当前计算。</div>
         </el-form-item>
         <el-form-item label="直属上级">
           <el-select v-model="userForm.supervisorStaffId" clearable filterable placeholder="可选，审批流程可引用" style="width: 100%">
@@ -693,7 +687,7 @@
           </el-form-item>
           <el-form-item v-if="saForm.accountType === 'SUPPLIER_REBATE' && !editingSaId" label="新增返利金额">
             <el-input-number v-model="saForm.openingAmount" :min="0" :precision="2" :step="1000" style="width:100%" />
-            <div class="form-tip">金额将计入返利账户，并在返利池中生成对应的应收返利明细。</div>
+            <div class="form-tip">金额计入返利账户，同时生成应收返利。</div>
           </el-form-item>
           <el-form-item label="所属经销商" :required="saForm.accountType === 'FUND'">
             <el-select v-model="saForm.distributorId" clearable filterable style="width:100%" placeholder="资金账户必须选择经销商；其他账户可共享">

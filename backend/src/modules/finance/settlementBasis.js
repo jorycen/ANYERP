@@ -7,27 +7,45 @@ function combine(values) {
   if (!values.every(v=>known.has(v))) return 'UNKNOWN';
   return new Set(values).size === 1 ? values[0] : 'MIXED';
 }
+// Only the explicit legacy voucher supplies both the tax basis and the rate.
+function legacySpecial13(r) {
+  return r.purchase_basis_version == null && r.quote_tax_mode == null &&
+    String(r.invoice_type || '').trim() === '专票13%' &&
+    (r.agreed_tax_rate == null || Number(r.agreed_tax_rate) === 13);
+}
+function describe(terms) {
+  const mode = {TAX_INCLUDED:'含税', UNTAXED:'未税'}[terms.mode] || '未记录';
+  return [terms.status === 'TAX_INCLUDED' ? '含税' : '未税', terms.document,
+    terms.rate == null ? '无约定税率' : terms.rate + '%', '报价' + mode];
+}
 function snapshot(payables, requests, parse) {
   const byId = new Map(requests.map(r => [String(r.request_id), r]));
   const lines = payables.map(p => {
     const r = byId.get(String(p.request_id));
-    const label = p.request_no || p.payable_id;
+    const label = r?.request_no || p.request_no || p.payable_id || p.request_id;
     if (!r || !p.request_id || (r.status && r.status !== 'approved') ||
       (r.distributor_id && p.distributor_id && String(p.distributor_id)!==String(r.distributor_id)) ||
       (p.supplier_id && r.supplier_id && String(p.supplier_id) !== String(r.supplier_id)))
       conflict('来源采购单缺失、未生效或供应商不一致，请核实 ' + label);
     const parsed = parse(r.invoice_type);
     if (!known.has(parsed.taxStatus)) conflict('采购单 '+label+' 的约定票种待补，请先核实或移出结算单');
-    const mode = r.quote_tax_mode || null;
+    const mode = legacySpecial13(r) ? 'TAX_INCLUDED' : r.quote_tax_mode || null;
     if (r.purchase_basis_version != null && (Number(r.purchase_basis_version)!==1 || !known.has(mode) ||
       !['专票13%', '收据'].includes(r.invoice_type) ||
       (r.invoice_type==='收据' ? r.agreed_tax_rate!=null : Number(r.agreed_tax_rate)!==13)))
       conflict('采购单 '+label+' 报价或约定税率缺失，请核对原单');
-    return { status:parsed.taxStatus, document:parsed.documentType, rate:parsed.taxRate, mode };
+    return { label, terms: { status:parsed.taxStatus, document:parsed.documentType, rate:parsed.taxRate, mode } };
   });
   if (!lines.length) conflict('缺少结算来源明细');
-  if (new Set(lines.map(x=>JSON.stringify(x))).size!==1) conflict('含税、未税或约定票种和税率不同，请分开结算');
-  return {tax_status:lines[0].status, purchase_basis:lines[0]};
+  const first = lines[0];
+  const fields = ['status','document','rate','mode'];
+  for (const line of lines.slice(1)) {
+    const i = fields.findIndex(k => first.terms[k] !== line.terms[k]);
+    if (i < 0) continue;
+    const reason = ['税务属性','约定票种','约定税率','报价口径'][i];
+    conflict(`${reason}不同，采购单 ${first.label}（${describe(first.terms)[i]}）与 ${line.label}（${describe(line.terms)[i]}），请分开结算`);
+  }
+  return {tax_status:first.terms.status, purchase_basis:first.terms};
 }
 async function validate(settlement, transaction, {items, rebuild=false}={}) {
   if(settlement.settlement_type!=='supplier') return {};
@@ -43,7 +61,11 @@ async function validate(settlement, transaction, {items, rebuild=false}={}) {
   const requests=await M.PurchaseRequest.findAll({where:{request_id:{[Op.in]:[...new Set(payables.map(p=>p.request_id))]}},...options});
   const result=snapshot(payables,requests,require('./payableController').parsePayableInvoice);
   if (!rebuild) {
-    const prev=settlement.purchase_basis;
+    let prev=settlement.purchase_basis;
+    // Existing all-legacy settlements may predate the mode field or the entire snapshot.
+    if (requests.every(legacySpecial13) && prev?.mode == null) {
+      prev = prev ? { ...prev, mode: 'TAX_INCLUDED' } : result.purchase_basis;
+    }
     if (settlement.tax_status!==result.tax_status || (!prev && result.purchase_basis.mode) ||
       (prev && Object.keys(result.purchase_basis).some(k=>prev[k]!==result.purchase_basis[k])))
       conflict('结算票税快照与有效采购来源不一致，请退回草稿重新核实');

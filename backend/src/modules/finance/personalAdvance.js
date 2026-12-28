@@ -1,18 +1,38 @@
 const M = require('../../models');
 const { canAccessDistributor } = require('../../utils/distributorScope');
 const { hasMenu } = require('../../utils/webMenuAccess');
-const scope = require('./expenseProfitDeduction');
+const { QueryTypes } = require('sequelize');
 
 function invalid(message) { throw Object.assign(new Error(message), { status: 400 }); }
 const masked = number => number ? '****' + number.slice(-4) : '';
 const key = (type, id) => ({ document_type: type, document_id: id });
 
 async function employees(store, user, staffId, transaction) {
-  if (!store?.distributor_id || !canAccessDistributor(user, store.distributor_id) ||
-      !(user.accessibleStoreIds || []).some(id => id === '*' || String(id) === String(store.store_id))) return [];
-  const where = scope.staffWhere(store, user);
-  if (staffId) where.staff_id = staffId;
-  return M.Staff.findAll({ where, attributes: ['staff_id', 'name', 'store_id'], order: [['name', 'ASC'], ['staff_id', 'ASC']], raw: true, transaction });
+  const stores = (user.accessibleStoreIds || []).map(String);
+  const allStores = stores.includes('*');
+  if (!store?.store_id || !store.distributor_id || !canAccessDistributor(user, store.distributor_id) ||
+      (!allStores && !stores.includes(String(store.store_id)))) return [];
+
+  // 同经销商内须有共同授权的有效门店。经销商授权为空时才兼容旧员工的单一归属。
+  return M.sequelize.query(`
+    SELECT s.staff_id, s.name FROM T_STAFF s
+    WHERE s.status = 1 AND s.is_deleted = 0 AND s.is_backend_account = 0
+      ${staffId ? 'AND s.staff_id = :staffId' : ''}
+      AND (EXISTS (
+        SELECT 1 FROM T_STAFF_DISTRIBUTOR_PERMISSION d
+        WHERE d.staff_id = s.staff_id AND d.distributor_id = :distributorId
+      ) OR (s.distributor_id = :distributorId AND NOT EXISTS (
+        SELECT 1 FROM T_STAFF_DISTRIBUTOR_PERMISSION d WHERE d.staff_id = s.staff_id
+      )))
+      AND EXISTS (
+        SELECT 1 FROM T_STAFF_STORE_PERMISSION p
+        JOIN T_STORE m ON m.store_id = p.store_id
+        WHERE p.staff_id = s.staff_id AND m.distributor_id = :distributorId
+          AND m.status = 1 AND m.is_deleted = 0
+          ${allStores ? '' : 'AND m.store_id IN (:stores)'}
+      )
+    ORDER BY s.name, s.staff_id
+  `, { replacements: { distributorId: store.distributor_id, stores, staffId }, type: QueryTypes.SELECT, transaction });
 }
 
 async function prepare(input, { store, user, applicant, existing, draft, transaction }) {

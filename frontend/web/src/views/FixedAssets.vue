@@ -173,7 +173,7 @@
           <el-form-item required label="单件原值（元）"><el-input v-model.trim="form.cost" inputmode="decimal" /></el-form-item>
           <el-form-item label="供应商"><el-input v-model.trim="form.supplier" /></el-form-item>
           <el-form-item label="备注"><el-input v-model="form.remark" maxlength="500" /></el-form-item>
-          <el-form-item label="照片、发票或采购凭证" class="wide">
+          <el-form-item label="照片、发票或采购凭证" label-position="top" class="wide">
             <el-upload :show-file-list="false" :http-request="upload" :disabled="uploading || form.files.length >= 6" accept="image/*,application/pdf">
               <el-button :loading="uploading">上传附件</el-button>
             </el-upload>
