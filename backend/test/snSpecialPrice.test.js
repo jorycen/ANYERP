@@ -57,7 +57,16 @@ test('SN特价表由自动迁移创建并纳入正式启用前库存清理', () 
   }
 });
 
-test('销售选择SN时返回当前门店经销商特价和有效售价', async () => {
+test('销售选择SN时返回当前门店经销商特价和有效售价', async t => {
+  // 库位和特殊仓历史已由统一资格查询读取，离线用例不连接生产库。
+  t.mock.method(models.sequelize, 'query', async sql => {
+    if (sql.includes('LEFT JOIN T_LOCATION')) return [{
+      snId: 'SN_ID_1', store_id: 'STORE_1', location_id: 'LOCATION_SALES', type: 'normal_qty', status: 1
+    }];
+    if (/FROM T_(INVENTORY_BATCH_APPLICATION_ITEM|SN_LOG|PURCHASE_REQUEST_ITEM)/.test(sql)) return [];
+    throw Error('未模拟的数据库查询');
+  });
+  t.mock.method(models.SalesCashRebatePolicy, 'findAll', async () => []);
   const originals = {
     snFindAll: models.ProductSn.findAll,
     storeFindOne: models.Store.findOne,
@@ -70,6 +79,7 @@ test('销售选择SN时返回当前门店经销商特价和有效售价', async 
 
   models.ProductSn.findAll = async () => [{
     sn_id: 'SN_ID_1',
+    store_id: 'STORE_1',
     sn_code: 'SN001',
     pn_code: 'PN001',
     inventory_type: 'normal_qty',
@@ -96,6 +106,8 @@ test('销售选择SN时返回当前门店经销商特价和有效售价', async 
   };
 
   try {
+    await assert.rejects(salesController.getProductSns(ctx), { status: 403 });
+    ctx.state.user.accessibleDistributorIds = ['D1'];
     await salesController.getProductSns(ctx);
     assert.equal(ctx.body.data.length, 1);
     assert.equal(ctx.body.data[0].special_price, 6299);

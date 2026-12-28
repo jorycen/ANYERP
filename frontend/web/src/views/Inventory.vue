@@ -255,10 +255,20 @@
               <el-option v-for="store in stores" :key="store.store_id" :label="store.name" :value="store.store_id" />
             </el-select></div>
             <div class="erp-query-field"><span class="erp-query-label">库位</span><el-select
+              v-if="!snInventoryQuery.storeId"
+              v-model="snInventoryQuery.locationType"
+              placeholder="全部库位"
+              clearable
+              style="width: 140px"
+              @change="querySnInventory"
+            >
+              <el-option v-for="type in INVENTORY_TYPES" :key="type.value" :label="type.label" :value="type.value" />
+            </el-select><el-select
+              v-else
               v-model="snInventoryQuery.locationId"
               placeholder="库位"
               clearable
-              :disabled="!snInventoryQuery.storeId"
+              :loading="snInventoryLocationsLoading"
               style="width: 140px"
               @change="querySnInventory"
             >
@@ -279,6 +289,13 @@
               <el-option label="仅看特价SN" value="1" />
               <el-option label="全部SN" value="" />
             </el-select></div>
+            <div class="erp-query-field"><span class="erp-query-label">公司销售红包</span>
+              <el-select v-model="snInventoryQuery.bonusOnly" placeholder="全部" clearable style="width: 140px" @change="querySnInventory">
+                <el-option label="全部" value="" />
+                <el-option label="有销售红包" value="1" />
+                <el-option label="无销售红包" value="0" />
+              </el-select>
+            </div>
             <div class="erp-query-field erp-query-field--range"><span class="erp-query-label">库龄（天）</span><div class="erp-age-range"><el-input-number v-model="snInventoryQuery.minAgeDays" :min="0" :max="9999" controls-position="right" placeholder="最小库龄" style="width: 125px" />
             <span class="age-separator">至</span>
             <el-input-number v-model="snInventoryQuery.maxAgeDays" :min="0" :max="9999" controls-position="right" placeholder="最大库龄" style="width: 125px" /></div></div>
@@ -2187,6 +2204,8 @@ const snInventoryQuery = reactive({
   resourceType: '',
   resourceStatus: '',
   specialOnly: '',
+  bonusOnly: '',
+  locationType: '',
   minAgeDays: undefined,
   maxAgeDays: undefined
 })
@@ -2875,14 +2894,21 @@ const loadSnInventoryResourceOptions = async () => {
   }
 }
 
+const snInventoryLocationsLoading = ref(false)
+let snLocationRequest = 0
 const loadSnInventoryLocations = async () => {
+  const request = ++snLocationRequest
+  const storeId = snInventoryQuery.storeId
   snInventoryLocations.value = []
-  if (!snInventoryQuery.storeId) return
+  snInventoryLocationsLoading.value = Boolean(storeId)
+  if (!storeId) return
   try {
-    const res = await api.getLocationsByStore(snInventoryQuery.storeId)
-    snInventoryLocations.value = Array.isArray(res.data) ? res.data : []
+    const res = await api.getLocationsByStore(storeId)
+    if (request === snLocationRequest) snInventoryLocations.value = Array.isArray(res.data) ? res.data : []
   } catch (err) {
-    ElMessage.error('加载库位失败')
+    if (request === snLocationRequest) ElMessage.error('加载库位失败')
+  } finally {
+    if (request === snLocationRequest) snInventoryLocationsLoading.value = false
   }
 }
 
@@ -3029,34 +3055,38 @@ const loadInboundLocations = async (storeId, { required = false, transfer = fals
   }
 }
 
+const snInventoryParams = () => ({
+  ...snInventoryQuery,
+  locationId: snInventoryQuery.storeId ? snInventoryQuery.locationId : '',
+  locationType: snInventoryQuery.storeId ? '' : snInventoryQuery.locationType,
+  minAgeDays: snInventoryQuery.minAgeDays ?? '',
+  maxAgeDays: snInventoryQuery.maxAgeDays ?? ''
+})
+
+let snListRequest = 0
 const loadSnInventory = async () => {
+  const request = ++snListRequest
   snInventoryLoading.value = true
   try {
-    const params = {
-      ...snInventoryQuery,
-      minAgeDays: snInventoryQuery.minAgeDays ?? '',
-      maxAgeDays: snInventoryQuery.maxAgeDays ?? ''
-    }
-    const res = await api.getSnInventoryList(params)
-    if (res.code === 0) {
-      snInventoryData.value = res.data?.list || []
-      snInventoryTotal.value = res.data?.pagination?.total || res.data?.total || 0
-    }
+    const res = await api.getSnInventoryList(snInventoryParams())
+    if (request !== snListRequest) return
+    if (res.code !== 0) throw new Error(res.message)
+    snInventoryData.value = res.data?.list || []
+    snInventoryTotal.value = res.data?.pagination?.total ?? res.data?.total ?? 0
   } catch (err) {
-    ElMessage.error(err.response?.data?.message || '加载SN库存清单失败')
+    if (request !== snListRequest) return
+    snInventoryData.value = []
+    snInventoryTotal.value = 0
+    ElMessage.error(err.response?.data?.message || err.message || '加载SN库存清单失败')
   } finally {
-    snInventoryLoading.value = false
+    if (request === snListRequest) snInventoryLoading.value = false
   }
 }
 
 const handleExportSnInventory = async () => {
   snInventoryExporting.value = true
   try {
-    await api.exportSnInventoryList({
-      ...snInventoryQuery,
-      minAgeDays: snInventoryQuery.minAgeDays ?? '',
-      maxAgeDays: snInventoryQuery.maxAgeDays ?? ''
-    })
+    await api.exportSnInventoryList(snInventoryParams())
     ElMessage.success('SN库存清单导出成功')
   } catch (err) {
     ElMessage.error(err.response?.data?.message || 'SN库存清单导出失败')
@@ -3336,7 +3366,8 @@ const querySnInventory = () => {
 
 const onSnInventoryStoreChange = async () => {
   snInventoryQuery.locationId = ''
-  await loadSnInventoryLocations()
+  snInventoryQuery.locationType = ''
+  loadSnInventoryLocations()
   querySnInventory()
 }
 
@@ -3351,6 +3382,8 @@ const resetSnInventoryQuery = async () => {
     resourceType: '',
     resourceStatus: '',
     specialOnly: '',
+    bonusOnly: '',
+    locationType: '',
     minAgeDays: undefined,
     maxAgeDays: undefined
   })

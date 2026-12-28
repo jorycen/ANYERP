@@ -636,12 +636,28 @@ async function resolveSnPriceScope(ctx, snId, { requireInStock = false } = {}) {
   return { sn, store, distributorId: store.distributor_id };
 }
 
-/**
- * SN库存清单 - 默认只显示当前在库SN，按授权门店在数据库层筛选与分页。
- */
+const snLocationTypes = new Set(['normal_qty', 'demo_qty', 'display_qty', 'unsellable_qty', 'pending_qty', 'rental_demo_qty']);
+
+function snExportRemark(row, user) {
+  const remark = row.remark || '';
+  const stores = (user.accessibleStoreIds || []).map(String);
+  if (!canManageDistributorPrice(user, row.distributor_id) ||
+      !(stores.includes('*') || stores.includes(String(row.store_id)))) return remark;
+  const special = row.special_price_id && String(row.special_price_remark || '').trim();
+  const bonus = row.bonus_policy_id && String(row.bonus_remark || '').trim();
+  const parts = [remark];
+  if (special && special === bonus) parts.push('特价/红包原因：' + special);
+  else {
+    if (special) parts.push('特价原因：' + special);
+    if (bonus) parts.push('红包原因：' + bonus);
+  }
+  return parts.filter(Boolean).join('；');
+}
+
+// 列表、总数和导出使用相同的库位、政策有效期和授权范围。
 async function getSnInventoryList(ctx) {
   const {
-    keyword = '', storeId = '', locationId = '', status = '', resourceType = '', resourceStatus = '',
+    keyword = '', storeId = '', locationId = '', locationType = '', status = '', resourceType = '', resourceStatus = '',
     bonusOnly = '', specialOnly = '', minAgeDays = '', maxAgeDays = '', productType = '', sortBy = '', page = 1, pageSize = 20
   } = ctx.query;
   const user = ctx.state.user || {};
@@ -672,6 +688,11 @@ async function getSnInventoryList(ctx) {
   } else if (!allowedStoreIds.includes('*')) {
     where.push('sn.STORE_ID IN (:allowedStoreIds)');
     replacements.allowedStoreIds = allowedStoreIds;
+  }
+  if (locationType) {
+    if (!snLocationTypes.has(locationType) || locationId) ctx.throw(400, '请选择库位类型或具体库位');
+    where.push('loc.TYPE = :locationType');
+    replacements.locationType = locationType;
   }
   if (locationId) {
     where.push('sn.LOCATION_ID = :locationId');
@@ -704,6 +725,7 @@ async function getSnInventoryList(ctx) {
   }
   if (String(specialOnly) === '1') where.push('sp.PRICE_ID IS NOT NULL');
   if (String(bonusOnly) === '1') where.push('bp.POLICY_ID IS NOT NULL');
+  else if (String(bonusOnly) === '0') where.push('bp.POLICY_ID IS NULL');
   if (['computer', 'phone', 'tablet', 'desktop', 'accessory', 'option', 'used'].includes(String(productType))) {
     where.push(`${inventoryProductTypeSql()} = :productType`);
     replacements.productType = String(productType);
@@ -770,7 +792,7 @@ async function getSnInventoryList(ctx) {
        COALESCE(pp.STANDARD_PRICE, 0) AS unified_sale_price,
        COALESCE(pp.RETAIL_PRICE, 0) AS retail_price,
        COALESCE(pp.MIN_SALE_PRICE, 0) AS min_sale_price,
-       bp.POLICY_ID AS bonus_policy_id, bp.AMOUNT AS bonus_amount, bp.EFFECTIVE_END AS bonus_end,
+       bp.POLICY_ID AS bonus_policy_id, bp.AMOUNT AS bonus_amount, bp.EFFECTIVE_END AS bonus_end,${exportMode ? ' bp.REMARK AS bonus_remark,' : ''}
        sp.PRICE_ID AS special_price_id,
        sp.SPECIAL_PRICE AS special_price,
        sp.REMARK AS special_price_remark,
@@ -853,16 +875,17 @@ async function getSnInventoryList(ctx) {
       资源情况: (row.resource_statuses || []).map(resource => `${resource.resource_name}: ${resource.status_name}`).join('\n'),
       统一售价: Number(row.unified_sale_price || 0),
       SN特价: row.is_special_price ? Number(row.special_price || 0) : '',
+      公司销售红包: row.bonus_policy_id && row.bonus_amount != null ? Number(row.bonus_amount) : '',
       当前适用售价: Number(row.effective_sale_price || 0),
       库龄: row.stock_age_days == null ? '' : row.stock_age_days,
-       入库时间: row.original_inbound_time || row.inbound_time || '',
-      备注: row.remark || ''
+      入库时间: row.original_inbound_time || row.inbound_time || '',
+      备注: snExportRemark(row, user)
     }));
     sendExcel(ctx, data, [
       'SN', 'PN', '商品名称', '计价方式', '所在门店', '库位', '状态', '状态变更时间', '资源情况',
       ...(canViewPurchaseCost ? ['采购成本', '采购供应商'] : []),
-      '统一售价', 'SN特价', '当前适用售价', '库龄', '入库时间', '备注'
-    ], `SN库存清单_${new Date().toISOString().slice(0, 10)}.xlsx`, 'SN库存清单');
+      '统一售价', 'SN特价', '公司销售红包', '当前适用售价', '库龄', '入库时间', '备注'
+    ], `SN库存清单_${new Date().toISOString().slice(0, 10)}.xlsx`, 'SN库存清单', { columnWidths: { 商品名称: 42, 备注: 64 }, autoFilter: true });
     return;
   }
 

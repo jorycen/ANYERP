@@ -1,6 +1,7 @@
 @echo off
-setlocal
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\upload-github.ps1"
+setlocal DisableDelayedExpansion
+chcp 65001 >nul
+node "%~dp0scripts\upload-github.cjs" %*
 set "uploadResult=%errorlevel%"
-pause
+if "%~1"=="" pause
 exit /b %uploadResult%
