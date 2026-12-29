@@ -11,7 +11,7 @@
       :icon-map="iconMap"
     />
   </el-sub-menu>
-  <el-menu-item v-else :index="menu.path || menu.menuCode">
+  <el-menu-item v-else :index="menu.path || menu.menuCode" :route="menu.target || menu.path || undefined">
     <el-icon v-if="menu.icon"><component :is="iconMap[menu.icon]" /></el-icon>
     <span>{{ menu.name }}</span>
   </el-menu-item>

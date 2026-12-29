@@ -124,7 +124,8 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
 import SidebarMenuItem from '../components/SidebarMenuItem.vue'
-import { isSalesQueryOnly } from '../utils/user'
+import { isSalesQueryOnly, getRoleCodes } from '../utils/user'
+import { presentMenus } from '../utils/menuPresentation.mjs'
 import {
   House, Sell, Box, ShoppingCart, Money, Goods,
   Shop, DataAnalysis, Setting, User, Checked, Fold, Expand, ArrowDown
@@ -166,9 +167,13 @@ const iconMap = {
   House, Sell, Box, ShoppingCart, Money, Goods, Shop, DataAnalysis, Setting, User, Checked
 }
 
-const activeMenu = computed(() => route.path)
+const activeMenu = computed(() => {
+  if (route.path === '/finance/prepaid' && menuTree.value.some(menu =>
+    menu.children?.some(child => child.path === '/finance/freight'))) return '/finance/freight'
+  return route.path
+})
 const routeMatchesMenu = (menu) => {
-  if (menu.path && (route.path === menu.path || route.path.startsWith(`${menu.path}/`))) return true
+  if (menu.path && (activeMenu.value === menu.path || activeMenu.value.startsWith(`${menu.path}/`))) return true
   return (menu.children || []).some(routeMatchesMenu)
 }
 
@@ -208,7 +213,10 @@ const pageTitles = {
   '/finance/daily': '日结单',
   '/finance/subsidy-receivable': '国补应收单',
   '/finance/rebate-settlement': '待下账返利池',
-  '/finance/expense': '费用/报销管理',
+  '/finance/expense': '费用与报销',
+  '/finance/prepaid': '快递预付账户',
+  '/finance/product-settlement': '产品端毛利',
+  '/finance/profit-statement': '公司利润分析',
   '/finance/payable': '应付管理',
   '/finance/purchase-invoice': '发票管理',
   '/finance/payment': '付款管理',
@@ -283,9 +291,8 @@ async function refreshUserMenus() {
   }
   userName.value = isSalesQueryOnly(userInfo) ? String(userInfo.name || '用户').replace(/[（(]商场查询[）)]/g, '') : (userInfo.name || '管理员')
   roleName.value = isSalesQueryOnly(userInfo) ? '门店查询' : (userInfo.roleName || '')
-  menuTree.value = isSalesQueryOnly(userInfo)
-    ? getManagerMirrorMenus()
-    : buildMenuTree(menus)
+  const visibleMenus = isSalesQueryOnly(userInfo) ? getManagerMirrorMenus() : buildMenuTree(menus)
+  menuTree.value = presentMenus(visibleMenus, getRoleCodes())
 }
 
 onMounted(() => {

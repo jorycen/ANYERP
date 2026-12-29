@@ -1233,13 +1233,14 @@ async function getExpenseList(ctx) {
     where.accounting_month = resolveExpenseAccountingMonth(accountingMonth, accountingMonth + '-01');
   }
 
+  const newestFirst = myPayments || ctx.query.expenseOnly === '1';
   const expenseQuery = {
     where,
     include: [
       { model: Store },
       { model: SettlementAccount, as: 'SettlementAccount', attributes: ['account_id', 'account_name', 'bank_name', 'account_number'] }
     ],
-    order: buildPendingFirstOrder(sequelize, {
+    order: newestFirst ? [['create_time', 'DESC'], ['expense_id', 'DESC']] : buildPendingFirstOrder(sequelize, {
       statusColumn: 'Expense.status',
       pendingStatuses: ['draft', 'pending_approval', 'pending_payment', 'pending', 'processing'],
       dateColumns: ['Expense.create_time'],
@@ -1258,7 +1259,7 @@ async function getExpenseList(ctx) {
       )
     ) THEN 1 ELSE 0 END`);
     expenseQuery.attributes = { include: [[editable, 'can_edit_reimbursement']] };
-    expenseQuery.order.unshift([editable, 'DESC']);
+    if (!newestFirst) expenseQuery.order.unshift([editable, 'DESC']);
   }
   const result = exportMode
     ? { count: 0, rows: await Expense.findAll(expenseQuery) }

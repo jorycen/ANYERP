@@ -3,7 +3,7 @@
     <el-card>
       <template #header><span>运费管理</span></template>
       <el-tabs v-model="activeTab">
-        <el-tab-pane label="运费记录" name="records">
+        <el-tab-pane label="运费明细" name="records">
           <div class="filter-row">
             <el-date-picker v-model="filters.dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" />
             <el-select v-model="filters.storeId" clearable filterable placeholder="全部门店" style="width: 180px"><el-option v-for="store in stores" :key="store.store_id" :label="store.name" :value="store.store_id" /></el-select>
@@ -41,7 +41,7 @@
           </el-table>
           <div class="pager"><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total" :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next" @current-change="loadRecords" @size-change="loadRecords" /></div>
         </el-tab-pane>
-        <el-tab-pane label="预付账户与对账" name="prepaid" lazy><PrepaidFreightPanel :platforms="platforms" /></el-tab-pane>
+        <el-tab-pane label="快递预付账户" name="prepaid" lazy><PrepaidFreightPanel :platforms="platforms" /></el-tab-pane>
         <el-tab-pane label="运费归属单位" name="units" lazy>
           <div class="platform-toolbar"><el-button @click="openUnit()">新增归属单位</el-button></div>
           <el-table :data="attributionUnits" border>

@@ -2,12 +2,6 @@
   <div class="finance-page">
     <ExpenseInvoiceDialog ref="expenseInvoiceDialog" />
     <el-card>
-      <template #header>
-        <span>财务管理</span>
-        <el-button link type="primary" @click="router.push('/finance/prepaid')">预付费用管理</el-button>
-        <el-button v-if="!['expense', 'payment'].includes(activeTab)" link type="primary" @click="router.push('/finance/profit-statement')">财务月结与差异</el-button>
-      </template>
-
       <el-tabs v-model="activeTab" class="module-tabs">
         <el-tab-pane label="日结单" name="daily">
           <div class="filter-bar">
@@ -381,11 +375,12 @@
           <RebateSettlement @changed="handleRebateSettlementChanged" />
         </el-tab-pane>
 
-        <el-tab-pane label="费用/报销管理" name="expense">
-          <div class="filter-bar">
-            <el-button :type="expenseView === 'reimbursement-query' ? 'primary' : 'default'" @click="setExpenseView('reimbursement-query')">我的报销</el-button>
-            <el-button :type="!expenseView ? 'primary' : 'default'" @click="setExpenseView('')">费用管理</el-button>
-          </div>
+        <el-tab-pane label="费用与报销" name="expense">
+          <el-tabs :model-value="expenseView ? 'reimbursement-query' : 'expense'"
+            @tab-change="name => setExpenseView(name === 'expense' ? '' : name)">
+            <el-tab-pane label="我的报销" name="reimbursement-query" />
+            <el-tab-pane label="费用管理" name="expense" />
+          </el-tabs>
           <div class="filter-bar">
             <el-select v-model="expenseQuery.distributorId" clearable filterable placeholder="经销商" style="width:180px"><el-option v-for="item in distributorOptions" :key="item.distributor_id" :label="item.name" :value="item.distributor_id" /></el-select>
             <el-input v-if="!expenseView" v-model="expenseQuery.creator" clearable placeholder="制单人" style="width:140px" />

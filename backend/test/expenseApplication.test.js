@@ -289,3 +289,22 @@ test('外部个人快照仅保存尾号，冻结付款账号保留前导零', as
   assert.equal(snapshot.accountNumber, '****7890');
   assert.equal((await advance.prepare({ mode: 'EMPLOYEE', accountNumber: result.number }, { applicant: '申请员工' })).number, undefined);
 });
+
+test('费用管理、我的报销均先按创建时间倒序再分页，导出顺序一致', async t => {
+  t.mock.method(M.Store, 'findAll', async () => [{store_id:'S1'}]);
+  const calls = [];
+  t.mock.method(M.Expense, 'findAndCountAll', async args => { calls.push(args); return { rows: [], count: 0 }; });
+  t.mock.method(M.Expense, 'findAll', async args => { calls.push(args); return []; });
+  for (const query of [{scope:'my',myPayments:'1'}, {expenseOnly:'1'}]) {
+    for (const exportMode of [false, true]) {
+      const request = ctx();
+      request.query = { ...query, page:2, pageSize:20 };
+      request.state.exportMode = exportMode;
+      await C.getExpenseList(request);
+      const args = calls.at(-1);
+      assert.deepEqual(args.order, [['create_time','DESC'],['expense_id','DESC']]);
+      assert.equal(args.where.is_deleted, 0);
+      assert.equal(args.offset, exportMode ? undefined : 20);
+    }
+  }
+});
