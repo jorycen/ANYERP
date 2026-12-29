@@ -97,6 +97,34 @@ async function fixture(t, { sn = true, partial = false, missingLocation = false,
   return { ctx, request, serial, balance, order, state, tx, approval, tasks, get inbound() { return inbound; }, inboundItems };
 }
 
+test('仅退款审批不产生入库、资源退回和商品冲销',async t=>{
+  const f=await fixture(t);
+  const costPlan={mode:'refund_only',amount:120,lines:[]};
+  Object.assign(f.request,{return_type:'refund_only',refund_amount:120,resource_return_actions:
+    JSON.stringify({refundPolicy:{version:'RETURN_REFUND_V2',costPlan,customerRefundAmount:120}})});
+  await sales.reviewSalesReturn(f.ctx);
+  assert.equal(f.request.status,'completed');
+  assert.equal(f.order.order_status,'已归档');
+  assert.equal(f.inbound,null);
+  assert.equal(f.serial.status,'sold');
+  assert.equal(f.balance.normal_qty,0);
+  assert.deepEqual(effects.map(row=>row.name),['createSalesReturnGrossProfitLedger','createSalesReturnSettlement']);
+  await assert.rejects(sales.reviewSalesReturn(f.ctx),/无需审批/);
+});
+test('折损后的成本写入新SN周期，保留原提货价格',async t=>{
+  const f=await fixture(t);
+  const costPlan={mode:'goods',amount:5500,lines:[{itemId:'OI',quantity:1,batches:[{quantity:1,unitCost:4500}]}]};
+  f.request.resource_return_actions=JSON.stringify({refundPolicy:{version:'RETURN_REFUND_V2',costPlan}});
+  t.mock.method(models.OrderItem,'findByPk',async()=>({order_id:'O',product_id:'P',original_inventory_cost:5000}));
+  t.mock.method(models.InventoryFoundationRef,'findByPk',async()=>null);
+  t.mock.method(models.OrderGrossProfit,'findOne',async()=>null);
+  t.mock.method(models.ProductSn,'findByPk',async()=>f.serial);
+  await sales.reviewSalesReturn(f.ctx);
+  assert.equal(f.serial.inbound_price,4500);
+  assert.equal(f.serial.original_pickup_price,740);
+  assert.equal(f.inbound.total_amount,4500);
+  assert.equal(f.state.logs.filter(l=>l.action==='stock_cycle_reentry').length,1);
+});
 test('final approval completes original SN inbound and accounting exactly once', async t => {
   const f = await fixture(t);
   await sales.reviewSalesReturn(f.ctx);

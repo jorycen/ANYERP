@@ -1012,7 +1012,7 @@ const detailFieldLabels = {
   amount: '金额', total_amount: '申请金额', actual_total: '实际金额', current_actual_total: '当前实际金额',
   refund_amount: '退款金额', change_amount: '套回金额', signed_amount: '调整金额', base_gross_profit: '调整前毛利', negative_profit_bearer_label: '负毛利承担',
   original_customer_receipt: '原客户付款', refund_fee_amount: '手续费', refund_profit_difference: '退款差额毛利',
-  refund_destination: '退款去向', original_receipts: '原收款方式及金额',
+  return_mode_label: '退单类型', refund_destination: '退款去向', original_receipts: '原收款方式及金额',
   gross_profit_amount: '毛利金额', adjustment_type: '调整方向', status: '业务状态', approval_status: '审批状态',
   approval_stage: '审批阶段', review_comment: '审批意见', reviewer_name: '审批人', review_time: '审批时间',
   attachment_url: '附件地址', source_type: '来源类型', source_no: '来源单号'
@@ -1032,7 +1032,7 @@ const detailArrayColumnLabels = {
 Object.assign(detailArrayColumnLabels, { target_type: '\u5f52\u5c5e\u7c7b\u578b', target_name: '\u5f52\u5c5e\u5bf9\u8c61', url: '\u9644\u4ef6' })
 Object.assign(detailArrayColumnLabels,{expenseType:'报销类型',remark:'明细说明',attributionSummary:'明细归属'})
 const detailAllowedKeys = new Set([
-  'refund_destination', 'original_receipts',
+  'return_mode_label', 'refund_destination', 'original_receipts',
   'original_customer_receipt', 'refund_fee_amount', 'refund_profit_difference',
   'resource_name', 'demand_type', 'quantity', 'expected_date',
   'sales_order_no', 'sale_price', 'original_pickup_price', 'original_pickup_price_display', 'pickup_price_at_sale_display', 'settlement_price_at_sale_display', 'settlement_price_at_sale', 'po_policy_at_sale', 'so_policy_at_sale', 'other_policy_at_sale', 'policy_remark', 'policy_name', 'policy_content', 'sn',

@@ -84,14 +84,19 @@ async function saveInventory(key, productId, storeId, field, locationId, transac
 async function returnReceipt(inbound, item, transaction) {
   const request = await M.SalesReturnRequest.findOne({ where: { return_no: inbound.source_no }, transaction });
   if (!request) return consensus(item.product_id, [], 'sales_return_missing');
+  const plan = require('../sales/refundPolicy').fromRequest(request)?.costPlan;
+  function unresolved(reason) {
+    if (plan) throw Object.assign(Error('无法确认退回商品的原始库存批次，请核实原单'),{status:409});
+    return consensus(item.product_id, [], reason);
+  }
   const returns = await M.SalesReturnRequestItem.findAll({ where: { return_id: request.return_id, product_id: item.product_id }, transaction });
   const matching = returns.filter(r => !item.sn_code || String(r.sn_code || '').trim().toLowerCase() === String(item.sn_code).trim().toLowerCase());
   const receipts = [];
   let frozen;
   for (const row of matching) {
-    if (!row.order_item_id) return consensus(item.product_id, [], 'sales_return_item_missing');
+    if (!row.order_item_id) return unresolved('sales_return_item_missing');
     const original = await M.OrderItem.findByPk(row.order_item_id, { transaction });
-    if (!original || original.order_id !== request.order_id || original.product_id !== item.product_id) return consensus(item.product_id, [], 'sales_return_identity_conflict');
+    if (!original || original.order_id !== request.order_id || original.product_id !== item.product_id) return unresolved('sales_return_identity_conflict');
     if (!item.sn_code && frozen===undefined) {
       const archived = await M.OrderGrossProfit.findOne({where:{order_id:request.order_id,snapshot_status:'final'},transaction});
       frozen = archived?.product_pricing_details || [];
@@ -104,7 +109,7 @@ async function returnReceipt(inbound, item, transaction) {
       const uniform = layers?.every(l=>l.unitCost===layers[0].unitCost && l.invoiceType===layers[0].invoiceType &&
         l.origin===layers[0].origin && l.basisId===layers[0].basisId && l.deductibleUnitCost===layers[0].deductibleUnitCost);
       if (saved.purchaseTaxBasis.status!=='confirmed' || !layers?.length || qty > Number(saved.quantity) ||
-        (qty!==Number(saved.quantity) && !uniform)) return consensus(item.product_id,[],'sales_return_batch_ambiguous');
+        (qty!==Number(saved.quantity) && !uniform)) return unresolved('sales_return_batch_ambiguous');
       const selected = takeLayers(layers,qty);
       const exact = require('../sales/stockEvidence').summarize(selected,qty);
       receipts.push({quantity:qty,costLayers:selected,purchaseCost:exact ? exact.purchaseAmount/qty : null,
@@ -139,6 +144,16 @@ async function returnReceipt(inbound, item, transaction) {
       status: receipt.invoiceType ? 'confirmed' : 'pending' });
   }
   const result = consensus(item.product_id, receipts, `sales_return:${request.return_id}`);
+  if (plan) {
+    const unitCost = Number(item.unit_price);
+    const matchingBatch = matching.some(r=>plan.lines.some(line=>line.itemId===String(r.order_item_id) &&
+      line.batches.some(b=>b.quantity===Number(item.quantity) && b.unitCost===unitCost)));
+    if (!matchingBatch) throw Object.assign(Error('入库数量或成本与退单快照不一致'),{status:409});
+    const deductibleUnitCost = result.invoiceType==='混合票税' && result.deductibleUnitCost!=null
+      ? Math.min(unitCost,result.deductibleUnitCost) : undefined;
+    return {...result, adjustedReturn:true, unitCost, zeroCostConfirmed:unitCost===0, costEstimated:false, deductibleUnitCost,
+      costLayers:[{quantity:Number(item.quantity),unitCost,invoiceType:result.invoiceType,deductibleUnitCost,estimated:false}]};
+  }
   if (receipts.length && receipts.every(row => row.quantity > 0) &&
     receipts.reduce((sum, row) => sum + row.quantity, 0) === Number(item.quantity)) {
     result.costLayers = receipts.flatMap(row => row.costLayers || ({

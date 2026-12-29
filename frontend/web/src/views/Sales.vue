@@ -591,38 +591,42 @@
       <template #footer><el-button :disabled="depositRefundBusy" @click="depositRefundVisible = false">取消</el-button><el-button type="primary" :loading="depositRefundBusy" @click="submitDepositRefund">提交申请</el-button></template>
     </el-dialog>
     <el-dialog v-model="returnDialogVisible" title="销售退单" width="1100px" :close-on-click-modal="!returnSubmitting" :close-on-press-escape="!returnSubmitting" :show-close="!returnSubmitting">
-      <el-alert title="已归档订单须先通过退单审批，才能退货入库。" type="warning" :closable="false" show-icon />
+
       <el-form :model="returnForm" :disabled="returnSubmitting" label-width="90px" class="return-form">
         <el-form-item label="订单号">
           <span>{{ returnOrder?.order_no || '-' }}</span>
         </el-form-item>
+        <el-form-item label="退货商品">
+          <div style="width:100%">
+            <div v-for="item in returnLines" :key="item.item_id" style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+              <el-checkbox v-model="item.selected" style="height:auto;white-space:normal;flex:1;min-width:0">
+                {{item.product_name}} {{item.sn_code || item.pn_code}}
+              </el-checkbox>
+              <el-input-number v-if="item.selected" v-model="item.qty" :min="1" :max="Number(item.quantity)" :precision="0" style="width:112px"/>
+            </div>
+            <el-tag>{{ returnSelection.length ? '退货退款' : '仅退款' }}</el-tag>
+          </div>
+        </el-form-item>
         <el-form-item label="退单原因" required>
           <el-input v-model="returnForm.reason" type="textarea" :rows="4" maxlength="500" show-word-limit placeholder="请输入退单原因" />
         </el-form-item>
-        <el-form-item label="退款处理">
-          <el-radio-group v-model="returnForm.refundHandling">
-            <el-radio label="actual_refund">实际退款</el-radio>
-            <el-radio label="no_refund">无需退款</el-radio>
-            <el-radio label="pending">待处理</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <template v-if="returnForm.refundHandling !== 'no_refund'">
+        <template v-if="returnDialogVisible">
           <el-form-item label="退款方式">
             <el-radio-group v-model="returnForm.refundMethod">
               <el-radio label="original">原路退回</el-radio>
               <el-radio label="specified">指定账户</el-radio>
             </el-radio-group>
           </el-form-item>
-          <el-form-item v-if="returnForm.refundMethod === 'specified'" label="客户收到金额" required>
-            <el-input v-model="returnForm.refundAmount" placeholder="填写客户实际收到的退款金额" />
+          <el-form-item label="退款金额" required>
+            <el-input v-model="returnForm.refundAmount" :placeholder="returnQuote ? String(returnQuote.customerRefundAmount) : '请输入客户实际收到的金额'" />
           </el-form-item>
-          <el-button v-if="returnForm.refundMethod" :loading="returnQuoteLoading" @click="loadReturnQuote">核对退款金额</el-button>
+
           <el-alert v-if="returnQuoteError" :title="returnQuoteError" type="error" :closable="false" />
           <el-descriptions v-if="returnQuote" :column="1" border style="margin:12px 0">
-            <el-descriptions-item label="原客户付款">¥{{ returnQuote.receiptAmount }}</el-descriptions-item>
+            <el-descriptions-item label="剩余可退">¥{{ returnQuote.remainingRefund }}</el-descriptions-item>
             <el-descriptions-item label="客户收到退款">¥{{ returnQuote.customerRefundAmount }}</el-descriptions-item>
             <el-descriptions-item label="手续费">¥{{ returnQuote.feeAmount }}</el-descriptions-item>
-            <el-descriptions-item label="退款差额毛利">¥{{ returnQuote.profitDifference }}</el-descriptions-item>
+
           </el-descriptions>
           <el-form-item v-if="returnForm.refundMethod" :label="returnForm.refundMethod === 'original' ? '原支付截图' : '收款截图'">
             <el-upload v-model:file-list="returnRefundFiles" :auto-upload="false" :disabled="returnSubmitting" accept="image/*" :limit="1">
@@ -812,19 +816,26 @@ const returnSubmitting = ref(false)
 const returnOrder = ref(null)
 const returnForm = reactive({ reason: '', refundHandling: 'pending', refundRemark: '', refundMethod: '', refundBankInfo: '', refundAmount: '' })
 const returnQuote = ref(null), returnQuoteError = ref(''), returnQuoteLoading = ref(false)
-let returnQuoteSequence = 0
-watch(() => [returnForm.refundMethod, returnForm.refundAmount, returnForm.refundHandling], () => {
+const returnLines = ref([])
+const returnSelection = computed(() => returnLines.value.filter(i=>i.selected).map(i=>({itemId:i.item_id,quantity:i.qty})))
+const returnSource = () => ({items:returnSelection.value,returnMode:returnSelection.value.length ? 'goods' : 'refund_only'})
+let returnQuoteSequence = 0, returnTimer
+watch(returnSelection, () => { returnForm.refundAmount = '' }, {flush:'sync'})
+watch(() => [returnForm.refundMethod, returnForm.refundAmount, returnSelection.value, returnDialogVisible.value], () => {
+  clearTimeout(returnTimer)
+  if (returnDialogVisible.value && (returnSelection.value.length || returnForm.refundAmount)) returnTimer=setTimeout(loadReturnQuote,350)
   returnQuoteSequence++; returnQuote.value = null; returnQuoteError.value = ''; returnQuoteLoading.value = false
 })
 async function loadReturnQuote() {
   const sequence = ++returnQuoteSequence
   returnQuote.value = null; returnQuoteError.value = ''; returnQuoteLoading.value = true
   try {
-    const result = await api.previewReturnRefund({ orderId: returnOrder.value?.order_id,
+    const result = await api.previewReturnRefund({ ...returnSource(), orderId: returnOrder.value?.order_id,
       refundMethod: returnForm.refundMethod, refundChoice: returnForm.refundHandling === 'no_refund' ? 'no' : 'yes',
-      refundAmount: returnForm.refundMethod === 'specified' ? returnForm.refundAmount : undefined })
+      refundAmount: returnForm.refundAmount || undefined })
     if (result.code !== 0) throw Error(result.message || '退款测算失败')
     if (sequence !== returnQuoteSequence) return null
+    if (result.data.returnMode !== returnSource().returnMode) throw Error('请先更新退单服务')
     returnQuote.value = result.data
     return result.data
   } catch (error) {
@@ -1474,12 +1485,17 @@ const handleVoid = async (row) => {
   }
 }
 
-const handleReturn = (row) => {
+const handleReturn = async (row) => {
+  const res = await api.getSalesDetail(row.order_id)
+  const detail = res.data?.data || res.data || {}
+  const lines = detail.OrderItems || detail.items || detail.order_items
+  if (!lines?.length) return ElMessage.error('无法获取原单商品')
+  returnLines.value = lines.map(i=>({...i,selected:false,qty:Number(i.quantity)}))
   returnOrder.value = row
   returnForm.reason = ''
-  returnForm.refundHandling = 'pending'
+  returnForm.refundHandling = 'actual_refund'
   returnForm.refundRemark = ''
-  returnForm.refundMethod = ''
+  returnForm.refundMethod = 'original'
   returnForm.refundBankInfo = ''
   returnForm.refundAmount = ''
   returnQuote.value = null; returnQuoteError.value = ''; returnQuoteLoading.value = false
@@ -1497,7 +1513,8 @@ const submitReturn = async () => {
   try {
     const refundChoice = returnForm.refundHandling === 'no_refund' ? 'no' : 'yes'
     const refundMethod = refundChoice === 'yes' ? returnForm.refundMethod : ''
-    if (refundChoice === 'yes' && !(await loadReturnQuote())) return
+    clearTimeout(returnTimer)
+    if (!(await loadReturnQuote())) return
     const refundProofUrls = []
     const proofFile = refundMethod ? returnRefundFiles.value[0] : null
     if (proofFile?.raw) {
@@ -1510,12 +1527,13 @@ const submitReturn = async () => {
       refundProofUrls.push(proofFile.refundProofUrl)
     }
     const res = await api.submitSalesReturnRequest({
+      ...returnSource(),
       orderId,
       reason,
       refundHandling: returnForm.refundHandling || 'pending',
       refundChoice,
       refundMethod,
-      refundAmount: refundMethod === 'specified' ? returnForm.refundAmount : undefined,
+      refundAmount: returnQuote.value.customerRefundAmount,
       refundProofUrls,
       refundBankInfo: refundMethod === 'specified' ? returnForm.refundBankInfo.trim() : '',
       refundRemark: String(returnForm.refundRemark || '').trim()

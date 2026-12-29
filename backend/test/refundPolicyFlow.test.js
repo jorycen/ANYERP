@@ -23,6 +23,40 @@ function fixture(t) {
     state: { user: { roles: ['boss'], staffId: 1, name: '审批人', accessibleDistributorIds: ['D1'] } },
     throw(status, message) { throw Object.assign(Error(message), { status }); } }; } };
 }
+for (const only of [true,false]) test(only?'仅退款不创建商品行，销售和毛利等额冲减':'退货按冻结成本默认退款，少退款转入重售成本且不另计毛利',async t=>{
+  const f=fixture(t), lines=[], ledger=[];
+  f.order.OrderItems[0].original_inventory_cost=800;
+  let saved;
+  t.mock.method(M.SalesReturnRequest,'create',async r=>{saved=r;return r;});
+  t.mock.method(M.SalesReturnRequestItem,'create',async r=>lines.push(r));
+  const input={returnMode:only?'refund_only':'goods',items:only?[]:[{itemId:1,quantity:1}],
+    refundMethod:'original',refundProofUrls:['proof'],refundAmount:only?100:undefined};
+  const preview=f.ctx(input);
+  await sales.previewReturnRefund(preview);
+  assert.equal(preview.body.data.customerRefundAmount,only?100:800);
+  await sales.requestSalesReturn(f.ctx({...input,refundAmount:only?100:900}));
+  const frozen=policy.fromRequest(saved);
+  assert.equal(lines.length,only?0:1);
+  assert.equal(frozen.profitDifference,0);
+  if (!only) assert.equal(frozen.costPlan.lines[0].inboundCost,700);
+  t.mock.method(M.SalesReturnGrossProfitLedger,'findAll',async()=>[]);
+  t.mock.method(M.SalesReturnGrossProfitLedger,'create',async row=>ledger.push(row));
+  t.mock.method(M.SalesReturnRequestItem,'findAll',async()=>lines);
+  t.mock.method(M.OrderGrossProfit,'findOne',async()=>({gross_profit_amount:200}));
+  t.mock.method(require('../src/modules/sales/negativeProfitTransfer'),'reverseReturn',async()=>{assert.equal(only,false);});
+  await require('../src/modules/sales/grossProfit').createSalesReturnGrossProfitLedger({returnRequest:saved,transaction:f.transaction});
+  assert.equal(ledger[0].gross_profit_amount,only?-100:-200);
+  assert.equal(ledger[0].returned_sales_amount,only?-100:-900);
+  let settlement;
+  t.mock.method(M.SalesReturnSettlement,'findOne',async()=>null);
+  t.mock.method(M.SalesReturnSettlement,'create',async r=>settlement=r);
+  t.mock.method(M.SalesReturnSettlementItem,'create',async r=>assert.equal(r.customer_received_amount,-900));
+  t.mock.method(M.DailyStatement,'findOrCreate',async()=>[{statement_id:'D',async update(){}}]);
+  t.mock.method(require('../src/modules/customerOps/service'),'reverseReturn',async()=>{assert.equal(only,false);});
+  await settlementService.createSalesReturnSettlement({order:f.order,returnRequest:saved,requestItems:lines,transaction:f.transaction});
+  assert.equal(settlement.customer_refund_amount,only?100:900);
+  assert.equal(settlement.user_receivable_amount,only?-100:-900);
+});
 test('同一后台报价与申请金额一致，并冻结输入金额及原渠道费率，忽略客户端伪造差额', async t => {
   const f = fixture(t); let saved;
   t.mock.method(M.SalesReturnRequest, 'create', async row => { saved = row; return row; });

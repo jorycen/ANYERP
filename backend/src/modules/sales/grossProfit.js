@@ -819,7 +819,7 @@ async function createSalesReturnGrossProfitLedger({ returnRequest, transaction =
   });
   if (existing.length > 0) {
     const sourceOrder = await Order.findByPk(returnRequest.order_id, { transaction, lock: transaction?.LOCK?.UPDATE });
-    if (sourceOrder) await require('./negativeProfitTransfer').reverseReturn(sourceOrder, returnRequest, transaction);
+    if (sourceOrder && returnRequest.return_type !== 'refund_only') await require('./negativeProfitTransfer').reverseReturn(sourceOrder, returnRequest, transaction);
     return existing;
   }
 
@@ -830,7 +830,9 @@ async function createSalesReturnGrossProfitLedger({ returnRequest, transaction =
     transaction,
     lock: transaction?.LOCK?.UPDATE
   });
-  if (!returnItems.length) return [];
+  const plan = require('./refundPolicy').fromRequest(returnRequest)?.costPlan;
+  const refundOnly = plan?.mode === 'refund_only';
+  if (!returnItems.length && !refundOnly) return [];
 
   let snapshot = await OrderGrossProfit.findOne({ where: { order_id: order.order_id }, transaction });
   if (!snapshot) {
@@ -853,8 +855,23 @@ async function createSalesReturnGrossProfitLedger({ returnRequest, transaction =
   const reversedGrossProfit = returnedSalesAmount === 0 ? 0 : roundMoney(orderTotalAmount > 0
     ? snapshotGrossProfit * returnedSalesAmount / orderTotalAmount
     : returnItems.reduce((sum, item) => sum + toNumber(item.subtotal), 0));
-  const negativeSalesAmount = -returnedSalesAmount;
-  const negativeGrossProfit = -reversedGrossProfit;
+  const negativeSalesAmount = plan ? -plan.amount : -returnedSalesAmount;
+  let negativeGrossProfit = -reversedGrossProfit;
+  if (refundOnly) negativeGrossProfit = -plan.amount;
+  else if (plan) {
+    // Reverse the selected lines' own archived pricing, allocating only order-wide charges by sales.
+    const pricing = typeof snapshot.product_pricing_details === 'string'
+      ? JSON.parse(snapshot.product_pricing_details) : snapshot.product_pricing_details;
+    const gross = plan.orderGross;
+    const selected = plan.lines.map(l=>pricing?.find(p=>String(p.itemId)===l.itemId));
+    const portion = n => roundMoney(roundMoney(n*(plan.priorGross+returnedSalesAmount)/gross) - roundMoney(n*plan.priorGross/gross));
+    if (gross>0 && selected.every(p=>p?.pricingAmount!=null && Number(p.quantity)>0)) {
+      const total = pricing.reduce((sum,p)=>sum+Number(p.pricingAmount),0);
+      const reversed = selected.reduce((sum,p,k)=>sum+Number(p.pricingAmount)*plan.lines[k].quantity/Number(p.quantity),0);
+      negativeGrossProfit = roundMoney(reversed - portion(snapshotGrossProfit+total));
+    } else if (gross>0) negativeGrossProfit = -portion(snapshotGrossProfit);
+    negativeGrossProfit = roundMoney(negativeGrossProfit + plan.priorConcession);
+  }
   const participants = normalizeGrossProfitParticipants(order);
   if (!participants.length) return [];
   const originalShares = allocateProfit(participants, snapshotGrossProfit);
@@ -899,7 +916,7 @@ async function createSalesReturnGrossProfitLedger({ returnRequest, transaction =
       create_time: new Date()
     }, { transaction }));
   }
-  await require('./negativeProfitTransfer').reverseReturn(order, returnRequest, transaction);
+  if (!refundOnly) await require('./negativeProfitTransfer').reverseReturn(order, returnRequest, transaction);
   return rows;
 }
 

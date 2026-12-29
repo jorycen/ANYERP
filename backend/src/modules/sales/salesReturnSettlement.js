@@ -218,7 +218,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     lock: transaction?.LOCK?.UPDATE
   });
   if (existing) {
-    await require('../customerOps/service').reverseReturn(order, returnRequest, transaction);
+    if (returnRequest.return_type !== 'refund_only') await require('../customerOps/service').reverseReturn(order, returnRequest, transaction);
     return existing;
   }
 
@@ -250,6 +250,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
   // remain frozen unless explicitly repaired after checking their payment state.
   const refundPolicy = require('./refundPolicy').fromRequest(returnRequest);
   const customerRefundAmount = returnRequest.refund_choice === 'no' ? 0 : refundPolicy ? refundPolicy.customerRefundAmount : calculatedRefund;
+  const plan = refundPolicy?.costPlan;
   const settlementId = generateUUID();
   // An invoice request is not proof of issuance. Do not manufacture a red amount from receipts.
   const evidence = require('./invoiceEvidence');
@@ -269,7 +270,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     order_id: order.order_id,
     order_no: order.order_no,
     store_id: order.store_id,
-    user_receivable_amount: -returnedReceivable,
+    user_receivable_amount: plan ? -money(customerRefundAmount + policyAmount + educationAmount) : -returnedReceivable,
     customer_received_amount: -customerRefundAmount,
     policy_subsidy_receivable_amount: -policyAmount,
     education_subsidy_amount: -educationAmount,
@@ -289,7 +290,8 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
       ...(refundPolicy ? { refundPolicy } : {}),
       dailyCustomerReceiptAmount: dailyReceipts.customerReceiptAmount,
       couponRefundPolicy: dailyReceipts.hasCoupon ? 'platform_original_refund_no_store_cash' : null,
-      amountSource: refundPolicy ? 'original_customer_payments_v2' : dailyReceipts.hasCoupon ? 'other_receipts_excluding_coupon' : dailyReceipts.customerReceiptAmount > 0 ? 'daily_statement_actual_receipt' : 'order_actual_payment_fallback'
+      returnMode: plan?.mode,
+      amountSource: plan ? 'adjusted_return_cost' : refundPolicy ? 'original_customer_payments_v2' : dailyReceipts.hasCoupon ? 'other_receipts_excluding_coupon' : dailyReceipts.customerReceiptAmount > 0 ? 'daily_statement_actual_receipt' : 'order_actual_payment_fallback'
     }),
     create_user: user?.name || user?.staffId || 'system',
     create_time: new Date(),
@@ -316,7 +318,9 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     const isLastEligible = index === lastEligibleItemIndex;
     const itemPolicy = !eligible ? 0 : (isLastEligible ? money(policyAmount - allocatedPolicy) : money(policyAmount * eligibleRatio));
     const itemEducation = !eligible ? 0 : (isLastEligible ? money(educationAmount - allocatedEducation) : money(educationAmount * eligibleRatio));
-    const itemCustomer = isLast ? money(customerRefundAmount - allocatedCustomer) : money(customerRefundAmount * Math.max(0, itemUser - itemPolicy - itemEducation) / Math.max(returnedReceivable - policyAmount - educationAmount, 0.01));
+    const planned = plan?.lines.find(l=>l.itemId===String(item.order_item_id));
+    if (plan && !planned) throw new Error('退单商品缺少退款分摊记录');
+    const itemCustomer = planned ? planned.refund : isLast ? money(customerRefundAmount - allocatedCustomer) : money(customerRefundAmount * Math.max(0, itemUser - itemPolicy - itemEducation) / Math.max(returnedReceivable - policyAmount - educationAmount, 0.01));
     allocatedUser = money(allocatedUser + itemUser);
     allocatedCustomer = money(allocatedCustomer + itemCustomer);
     allocatedPolicy = money(allocatedPolicy + itemPolicy);
@@ -330,7 +334,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
       product_name: item.product_name,
       // 申请/入库流程使用正数数量；退货结算单是会计方向的负向销售单，数量同步保存为负数。
       quantity: -Math.abs(Number(item.quantity || 0)),
-      user_receivable_amount: -itemUser,
+      user_receivable_amount: plan ? -money(itemCustomer + itemPolicy + itemEducation) : -itemUser,
       customer_received_amount: -Math.max(0, itemCustomer),
       policy_subsidy_receivable_amount: -Math.max(0, itemPolicy),
       education_subsidy_amount: -Math.max(0, itemEducation),
@@ -338,7 +342,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     }, { transaction });
   }
 
-  if (dailyReceipts.hasCoupon) {
+  if (dailyReceipts.hasCoupon && plan?.mode !== 'refund_only') {
     const payments = await OrderPayment.findAll({ where: { order_id: order.order_id }, transaction, raw: true });
     const previous = await SalesReturnSettlement.findAll({ where: { order_id: order.order_id, return_id: { [Op.ne]: returnRequest.return_id } }, transaction, raw: true });
     const priorGross = previous.reduce((sum, row) => {
@@ -383,7 +387,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
   }
   await refreshDailyStatementTotals(await getOrCreateDailyStatement(order.store_id, transaction), transaction);
   await require('./refundPolicy').postDifference({ order, returnRequest, policy: refundPolicy, user, transaction });
-  await require('../customerOps/service').reverseReturn(order, returnRequest, transaction);
+  if (plan?.mode !== 'refund_only') await require('../customerOps/service').reverseReturn(order, returnRequest, transaction);
   return settlement;
 }
 

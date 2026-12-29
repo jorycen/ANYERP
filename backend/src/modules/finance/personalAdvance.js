@@ -13,23 +13,36 @@ async function employees(store, user, staffId, transaction) {
   if (!store?.store_id || !store.distributor_id || !canAccessDistributor(user, store.distributor_id) ||
       (!allStores && !stores.includes(String(store.store_id)))) return [];
 
-  // 同经销商内须有共同授权的有效门店。经销商授权为空时才兼容旧员工的单一归属。
+  // BOSS 自动覆盖所有门店，普通员工在同经销商内须有共同授权的有效门店。经销商授权为空时才兼容旧员工的单一归属。
   return M.sequelize.query(`
     SELECT s.staff_id, s.name FROM T_STAFF s
     WHERE s.status = 1 AND s.is_deleted = 0 AND s.is_backend_account = 0
       ${staffId ? 'AND s.staff_id = :staffId' : ''}
-      AND (EXISTS (
-        SELECT 1 FROM T_STAFF_DISTRIBUTOR_PERMISSION d
-        WHERE d.staff_id = s.staff_id AND d.distributor_id = :distributorId
-      ) OR (s.distributor_id = :distributorId AND NOT EXISTS (
-        SELECT 1 FROM T_STAFF_DISTRIBUTOR_PERMISSION d WHERE d.staff_id = s.staff_id
-      )))
-      AND EXISTS (
-        SELECT 1 FROM T_STAFF_STORE_PERMISSION p
-        JOIN T_STORE m ON m.store_id = p.store_id
-        WHERE p.staff_id = s.staff_id AND m.distributor_id = :distributorId
-          AND m.status = 1 AND m.is_deleted = 0
-          ${allStores ? '' : 'AND m.store_id IN (:stores)'}
+      AND (
+        -- 与登录鉴权一致，优先启用的关联角色，无有效角色时回退员工主角色。
+        EXISTS (
+          SELECT 1 FROM T_STAFF_ROLE sr JOIN T_ROLE r ON r.role_id = sr.role_id
+          WHERE sr.staff_id = s.staff_id AND r.status = 1 AND LOWER(TRIM(r.role_code)) = 'boss'
+        )
+        OR (LOWER(TRIM(s.role_code)) = 'boss' AND NOT EXISTS (
+          SELECT 1 FROM T_STAFF_ROLE sr JOIN T_ROLE r ON r.role_id = sr.role_id
+          WHERE sr.staff_id = s.staff_id AND r.status = 1 AND TRIM(r.role_code) <> ''
+        ))
+        OR (
+          (EXISTS (
+            SELECT 1 FROM T_STAFF_DISTRIBUTOR_PERMISSION d
+            WHERE d.staff_id = s.staff_id AND d.distributor_id = :distributorId
+          ) OR (s.distributor_id = :distributorId AND NOT EXISTS (
+            SELECT 1 FROM T_STAFF_DISTRIBUTOR_PERMISSION d WHERE d.staff_id = s.staff_id
+          )))
+          AND EXISTS (
+            SELECT 1 FROM T_STAFF_STORE_PERMISSION p
+            JOIN T_STORE m ON m.store_id = p.store_id
+            WHERE p.staff_id = s.staff_id AND m.distributor_id = :distributorId
+              AND m.status = 1 AND m.is_deleted = 0
+              ${allStores ? '' : 'AND m.store_id IN (:stores)'}
+          )
+        )
       )
     ORDER BY s.name, s.staff_id
   `, { replacements: { distributorId: store.distributor_id, stores, staffId }, type: QueryTypes.SELECT, transaction });

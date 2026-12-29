@@ -4288,7 +4288,9 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
             item.pnCode || item.pn_code || dbItem.pn_code || salesReturnSn.pn_code || '',
             t
           );
+          const returnBasis = await require('./foundationMovement').returnReceipt(inbound, dbItem, t);
           await salesReturnSn.update({
+            ...(returnBasis.adjustedReturn ? {inbound_price:returnBasis.unitCost,gross_profit_use_standard_price:0} : {}),
             product_name: dbItem.product_name || salesReturnSn.product_name || product.name,
             pn_code: salesReturnPnCode,
             status: 'in_stock',
@@ -4297,7 +4299,7 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
             location_id: locationId,
             inbound_time: new Date(),
             remark: item.remark || salesReturnSn.remark || ''
-          }, { transaction: t, foundationReceipt: await require('./foundationMovement').returnReceipt(inbound, dbItem, t) });
+          }, { transaction: t, foundationReceipt: returnBasis, deferFoundationToReentry: Boolean(returnBasis.adjustedReturn) });
           await dbItem.update({
             sn_id: salesReturnSn.sn_id,
             sn_code: salesReturnSn.sn_code,
@@ -4314,11 +4316,13 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
             product_id: salesReturnSn.product_id,
             product_name: salesReturnSn.product_name || product.name,
             store_id: inbound.store_id,
-            action: 'inbound',
-            remark: `销售退库重新入库：${inbound.source_no || inbound.inbound_no}`,
+            action: returnBasis.adjustedReturn ? 'stock_cycle_reentry' : 'inbound',
+            remark: returnBasis.adjustedReturn ? JSON.stringify({
+              document:inbound.inbound_no, returnNo:inbound.source_no, fromStatus:'return_pending', toType:inventoryType, locationId
+            }) : `销售退库重新入库：${inbound.source_no || inbound.inbound_no}`,
             create_user: inboundInitiator,
             create_time: new Date()
-          }, { transaction: t });
+          }, { transaction: t, foundationReceipt: returnBasis });
         } else if (transferSn) {
           if (!['transferring', 'in_stock'].includes(transferSn.status)) {
             fail(400, `调拨SN ${transferSn.sn_code} 在当前状态 ${transferSn.status} 下不能接收入库`);
@@ -4498,7 +4502,8 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
         if (receivedSn) await require('./foundationIntake').captureSn(receivedSn, { transaction: t, foundationReceipt });
       }
       await updateInventory(item.productId, inbound.store_id, inventoryType, quantity, t, locationId, foundationReceipt);
-      await ensureDefaultProductPricing(product, dbItem.unit_price, user, t);
+      // A customer-specific deduction belongs only to this re-entry, never to the product master.
+      if (!foundationReceipt?.adjustedReturn) await ensureDefaultProductPricing(product, dbItem.unit_price, user, t);
 
       await require('../purchase/zeroCost').recordReceipt(inbound, dbItem, dbItem.sn_id ? { sn_id: dbItem.sn_id } : null, user, t);
       if (inventoryType === 'normal_qty' && dbItem.product_type) {

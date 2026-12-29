@@ -12,6 +12,8 @@ function setup(t) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec(`
+    CREATE TABLE T_ROLE(role_id,role_code,status);
+    CREATE TABLE T_STAFF_ROLE(staff_id,role_id);
     CREATE TABLE T_STORE(store_id,distributor_id,status,is_deleted);
     INSERT INTO T_STORE VALUES ('A','D',1,0),('B','D',1,0),('C','D',1,0),
       ('X','E',1,0),('Y','D',0,0),('Z','D',1,1);
@@ -56,4 +58,26 @@ test('提交按同一范围重新校验，授权撤销后拒绝，不能伪造�
   assert.equal((await submit(2)).snapshot.payeeName, 'Admin2');
   db.exec('DELETE FROM T_STAFF_STORE_PERMISSION WHERE staff_id=1');
   for (const id of [1,4,5,6,7,8,9,10]) await assert.rejects(submit(id), {status:400});
+});
+
+test('BOSS 不依赖手工门店授权，新增门店可选且提交重新核对角色', async t => {
+  const db = setup(t);
+  db.exec(`
+    INSERT INTO T_STORE VALUES ('New','NewDist',1,0);
+    INSERT INTO T_ROLE VALUES (1,'boss',1),(2,'staff',1),(3,'boss',0);
+    INSERT INTO T_STAFF VALUES (11,'BossA','D',NULL,'staff',1,0,0),
+      (12,'BossB','D',NULL,'boss',1,0,0),(13,'OldRole','D',NULL,'boss',1,0,0),
+      (14,'InactiveRole','D',NULL,'staff',1,0,0),(15,'LegacyBoss','D',NULL,'BOSS',1,0,0);
+    INSERT INTO T_STAFF_ROLE VALUES (11,1),(11,2),(12,1),(13,2),(14,3),(4,1),(5,1),(6,1);
+    INSERT INTO T_STAFF_STORE_PERMISSION VALUES (12,'A');
+  `);
+  const target = { store_id:'New', distributor_id:'NewDist' };
+  const operator = { ...user, accessibleStoreIds:['New'], accessibleDistributorIds:['NewDist'] };
+  assert.deepEqual(await advance.employees(target, user), []);
+  assert.deepEqual((await advance.employees(target, operator)).map(r => r.staff_id), [11,12,15]);
+  const save = (id, draft) => advance.prepare({mode:'EMPLOYEE', staffId:id}, {store:target,user:operator,draft});
+  assert.equal((await save(11,true)).snapshot.payeeName,'BossA');
+  assert.equal((await save(12,false)).snapshot.payeeName,'BossB');
+  db.exec('DELETE FROM T_STAFF_ROLE WHERE staff_id=11 AND role_id=1');
+  await assert.rejects(save(11,false), {status:400});
 });

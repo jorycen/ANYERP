@@ -46,15 +46,28 @@ function fromRequest(request) {
 function displayRequest(record) {
   const row = record.toJSON ? record.toJSON() : record;
   const policy = fromRequest(row);
+  if (policy?.costPlan) row.return_mode_label = policy.costPlan.mode==='refund_only' ? '仅退款' : '退货退款';
   return { ...row, ...(policy ? { original_customer_receipt: policy.receiptAmount,
     refund_fee_amount: policy.feeAmount, refund_profit_difference: policy.profitDifference } : {}) };
 }
-async function quote({ order, ratio = 1, priorRatio = 0, method, choice, requestedAmount, transaction }) {
+async function quote({ order, ratio = 1, priorRatio = 0, method, choice, requestedAmount, transaction, dynamic }) {
   const M = require('../../models');
   const payments = await M.OrderPayment.findAll({ where: { order_id: order.order_id }, transaction, raw: true });
   const snapshot = await M.OrderGrossProfit.findOne({ where: { order_id: order.order_id }, transaction });
-  return calculate({ payments, feeDetails: snapshot?.payment_fee_details, fallbackReceipt: order.actual_payment,
-    ratio, priorRatio, method, choice, requestedAmount });
+  const inputs = { payments, feeDetails: snapshot?.payment_fee_details, fallbackReceipt: order.actual_payment };
+  if (!dynamic) return calculate({ ...inputs, ratio, priorRatio, method, choice, requestedAmount });
+  const { plan, cents } = require('./returnCost');
+  const original = calculate({ ...inputs, choice:'no' }).receiptAmount;
+  const receipt = calculate({ ...inputs, ratio, priorRatio, choice:'no' }).receiptAmount;
+  const costPlan = plan({ ...dynamic, original:cents(original), receipt:cents(receipt),
+    pricing:parse(snapshot?.product_pricing_details || []), requested:requestedAmount, choice, ratio, priorRatio });
+  const only = dynamic.mode === 'refund_only';
+  const charge = costPlan.amount > 0 && method === 'specified';
+  if (costPlan.amount && !['original','specified'].includes(method)) fail('请选择退款方式');
+  const result = calculate({ ...inputs, ratio:only ? costPlan.amount / original : ratio, priorRatio:only ? 0 : priorRatio,
+    method, choice:charge ? 'yes':'no', requestedAmount:costPlan.amount });
+  return { ...result, method:costPlan.amount ? method : '', customerRefundAmount:costPlan.amount,
+    profitDifference: result.feeAmount ? -result.feeAmount : 0, costPlan };
 }
 async function postDifference({ order, returnRequest, policy, user, transaction }) {
   if (!policy || policy.profitDifference === 0) return null;

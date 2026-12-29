@@ -406,6 +406,7 @@ function normalizeSalesReturnListRow(returnRequest) {
     red_invoice_status: settlement.red_invoice_status,
     red_invoice_label: settlement.settlement_id ? require('./invoiceEvidence').label(settlement.red_invoice_status) : '退货尚未结算',
     return_id: data.return_id,
+    return_type: data.return_type,
     source_order_id: sourceOrder.order_id || data.order_id,
     source_order_no: sourceOrder.order_no || data.order_no,
     order_id: data.return_id,
@@ -1433,17 +1434,19 @@ function buildSalesReturnSettlementExportRows(settlements, options = {}) {
   const returnOrderById = options.returnOrderById instanceof Map ? options.returnOrderById : new Map();
   return (settlements || []).flatMap(settlement => {
     const data = settlement.toJSON ? settlement.toJSON() : settlement;
+    const snapshot = typeof data.snapshot_json === 'string' ? parseExportJson(data.snapshot_json,{}) : data.snapshot_json;
+    const mode = snapshot?.returnMode;
     const sourceOrder = returnOrderById.get(String(data.order_id || '')) || {};
     const sourceSubmitter = sourceOrder.submit_user || sourceOrder.create_user || '';
     const items = Array.isArray(data.items) && data.items.length ? data.items : [{}];
     return items.map((item, lineIndex) => {
       const derivedAmounts = deriveReturnSettlementAmounts(data, item, returnOrderById);
-      const userReceivable = firstNonZeroExportNumber(
+      const userReceivable = mode ? Number(item.user_receivable_amount ?? data.user_receivable_amount) : firstNonZeroExportNumber(
         item.user_receivable_amount,
         data.user_receivable_amount,
         derivedAmounts.userReceivable
       );
-      const customerReceived = firstNonZeroExportNumber(
+      const customerReceived = mode ? Number(item.customer_received_amount ?? data.customer_received_amount) : firstNonZeroExportNumber(
         item.customer_received_amount,
         data.customer_received_amount,
         derivedAmounts.customerReceived
@@ -1482,7 +1485,7 @@ function buildSalesReturnSettlementExportRows(settlements, options = {}) {
           lineIndex === 0 && ['partial','completed'].includes(data.red_invoice_status) &&
           data.redInvoice?.status===data.red_invoice_status && data.redInvoice.invoice_no && data.redInvoice.amount!=null
             ? -Math.abs(Number(data.redInvoice.amount)) : '',
-        商品名称: item.product_name || '销售退单负向结算',
+        商品名称: mode === 'refund_only' ? '仅退款' : item.product_name || '销售退单负向结算',
         商品分类: options.categoryByProductId?.get(String(item.product_id ||
           (sourceOrder.OrderItems || []).find(source => String(source.item_id) === String(item.order_item_id))?.product_id || '')) || '',
         商品编码: resolveExportManufacturerCode(item, manufacturerCodeById),
@@ -1492,7 +1495,7 @@ function buildSalesReturnSettlementExportRows(settlements, options = {}) {
         商品应收金额: userReceivable,
         商品收款金额: customerReceived,
         补录教育优惠: educationSubsidy,
-        退货商品: `${item.product_name || '销售退货'}${quantity ? ` x-${Math.abs(quantity)}` : ''}`,
+        退货商品: mode === 'refund_only' ? '' : `${item.product_name || '销售退货'}${quantity ? ` x-${Math.abs(quantity)}` : ''}`,
         备注: `销售退货单 ${data.return_no || ''}，原销售订单 ${data.order_no || ''}`,
         创建日期: data.create_time || '',
         订单状态: '销售退单负向结算',
@@ -4869,6 +4872,7 @@ async function previewReturnRefund(ctx) {
   const orderItems = await OrderItem.findAll({ where: { order_id: order.order_id } });
   const completed = await SalesReturnRequest.findAll({ where: { order_id: order.order_id, status: 'completed' }, include: [{ model: SalesReturnRequestItem, as: 'items' }] });
   const priorItems = completed.flatMap(r => r.items || []);
+  const returnMode = require('./returnCost').mode(body);
   const selected = Array.isArray(body.items) ? body.items : orderItems.map(i => ({ itemId: i.item_id, quantity: i.quantity }));
   const seen = new Set();
   const requestItems = selected.map(i => {
@@ -4885,8 +4889,10 @@ async function previewReturnRefund(ctx) {
   const refund = await require('./refundPolicy').quote({ order,
     ratio: amounts.orderGross > 0 ? amounts.returnGross / amounts.orderGross : 0,
     priorRatio: amounts.orderGross > 0 ? priorGross / amounts.orderGross : 0,
+    dynamic: returnMode && {mode:returnMode, orderGross:amounts.orderGross, prior:completed, rows:requestItems.map(i=>({sourceItem:i,quantity:i.quantity}))},
     method: body.refundMethod || 'original', choice: body.refundChoice || 'yes', requestedAmount: body.refundAmount });
-  ctx.body = { code: 0, data: { ...refund, grossAmount: amounts.returnGross, policySubsidyAmount: amounts.policyAmount, nationalSubsidyAmount: amounts.policyAmount } };
+  const { costPlan, ...publicRefund } = refund;
+  ctx.body = { code: 0, data: { ...publicRefund, ...(costPlan ? {returnMode, remainingRefund:costPlan.remaining} : {}), grossAmount: amounts.returnGross, policySubsidyAmount: amounts.policyAmount, nationalSubsidyAmount: amounts.policyAmount } };
 }
 
 async function requestSalesReturn(ctx) {
@@ -4949,12 +4955,13 @@ async function requestSalesReturn(ctx) {
     const recovery = await require('../../models').NonPurchaseReceipt.findOne({
       where: { order_id: order.order_id, status: { [Op.in]: ['pending', 'approved', 'received'] } }, transaction
     });
-    if (recovery) ctx.throw(409, '该订单存在拆机回收，请先取消未入库回收；已入库回收需核实配件和毛利后处理，不能直接退回完整原商品');
+    const returnMode = require('./returnCost').mode(ctx.request.body);
+    if (recovery && returnMode !== 'refund_only') ctx.throw(409, '该订单存在拆机回收，请先取消未入库回收；已入库回收需核实配件和毛利后处理，不能直接退回完整原商品');
 
     const orderItems = order.OrderItems || [];
     if (orderItems.length === 0) ctx.throw(400, '订单没有商品明细，无法提交退单申请');
     const requested = Array.isArray(requestedItems) ? requestedItems : [];
-    const hasExplicitItems = requested.length > 0;
+    const hasExplicitItems = Boolean(returnMode) || requested.length > 0;
     const completedReturns = await SalesReturnRequest.findAll({
       where: { order_id: order.order_id, status: 'completed' },
       include: [{ model: SalesReturnRequestItem, as: 'items' }],
@@ -4969,13 +4976,14 @@ async function requestSalesReturn(ctx) {
     });
     const requestedById = new Map(requested.map(item => [String(item.itemId || item.item_id || item.orderItemId || item.order_item_id || item.id || ''), item]));
     const selectedItems = orderItems.map(sourceItem => {
-      const item = requestedById.get(String(sourceItem.item_id)) || requested.find(candidate => {
+      const item = requestedById.get(String(sourceItem.item_id)) || (!returnMode && requested.find(candidate => {
         const candidateSn = String(candidate.snCode || candidate.sn_code || '');
         const candidatePn = String(candidate.pnCode || candidate.pn_code || '');
         return (candidateSn || candidatePn) &&
           candidateSn === String(sourceItem.sn_code || '') &&
           candidatePn === String(sourceItem.pn_code || '');
-      });
+      }));
+      if (returnMode && item && Number(item.quantity)>Number(sourceItem.quantity)) ctx.throw(400,'退单数量超过原单');
       const requestedQuantity = hasExplicitItems
         ? pickReturnItemQuantity(item, sourceItem, 0)
         : pickReturnItemQuantity(item, sourceItem);
@@ -4995,7 +5003,8 @@ async function requestSalesReturn(ctx) {
       selectedSnKeys.add(key);
       return true;
     });
-    if (uniqueSelectedItems.length === 0) ctx.throw(400, '退单商品明细不能为空');
+    if (returnMode && uniqueSelectedItems.length!==requested.length) ctx.throw(400,'请核实商品与原单的对应关系');
+    if (uniqueSelectedItems.length === 0 && returnMode !== 'refund_only') ctx.throw(400, '退单商品明细不能为空');
 
     const orderGross = orderItems.reduce((sum, item) => sum + money(Number(item.sale_price || 0) * Number(item.quantity || 0)), 0);
     const selectedGross = uniqueSelectedItems.reduce((sum, row) => sum + money(Number(row.sourceItem.sale_price || 0) * Number(row.quantity || 0)), 0);
@@ -5003,6 +5012,7 @@ async function requestSalesReturn(ctx) {
     const refundPolicy = await require('./refundPolicy').quote({ order,
       ratio: orderGross > 0 ? Math.min(1, selectedGross / orderGross) : 0,
       priorRatio: orderGross > 0 ? completedReturns.reduce((sum, r) => sum + (r.items || []).reduce((n, i) => n + Number(i.unit_price || 0) * Number(i.quantity || 0), 0), 0) / orderGross : 0,
+      dynamic: returnMode && {mode:returnMode,orderGross,prior:completedReturns,rows:uniqueSelectedItems},
       method: refundMethodValue, choice: refundChoiceValue,
       requestedAmount: requestedRefundAmount ?? requestedRefundAmountSnake, transaction });
     const refundAmount = refundPolicy.customerRefundAmount;
@@ -5023,7 +5033,7 @@ async function requestSalesReturn(ctx) {
 
     const selectedQuantity = uniqueSelectedItems.reduce((sum, row) => sum + row.quantity, 0);
     const orderQuantity = orderItems.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-    const returnType = selectedQuantity < orderQuantity ? 'partial' : 'full';
+    const returnType = returnMode === 'refund_only' ? 'refund_only' : selectedQuantity < orderQuantity ? 'partial' : 'full';
     const requestedPolicySubsidyRefund = Number(
       policySubsidyRefundAmountInput !== undefined
         ? policySubsidyRefundAmountInput
@@ -5043,8 +5053,8 @@ async function requestSalesReturn(ctx) {
       policy_subsidy_refund_amount: effectiveReturnGovSubsidy && Number.isFinite(requestedPolicySubsidyRefund)
         ? Math.max(0, money(requestedPolicySubsidyRefund))
         : 0,
-      refund_choice: refundChoiceValue,
-      refund_method: refundChoiceValue === 'yes' ? refundMethodValue : '',
+      refund_choice: returnMode && !refundAmount ? 'no' : refundChoiceValue,
+      refund_method: returnMode ? refundPolicy.method : refundChoiceValue === 'yes' ? refundMethodValue : '',
       refund_proof_urls: JSON.stringify(Array.isArray(refundProofValues) ? refundProofValues : []),
       refund_bank_info: refundBankInfoValue,
       resource_return_actions: JSON.stringify({
@@ -5139,7 +5149,10 @@ async function createSalesReturnInbound({ request, user, transaction, ctx }) {
 
     const quantity = Math.max(1, Number(item.quantity || 1));
     const orderItem = orderItemMap.get(String(item.order_item_id || ''));
-    const unitPrice = money(orderItem?.original_inventory_cost || item.unit_price || 0);
+    const plan = require('./refundPolicy').fromRequest(request)?.costPlan;
+    const line = plan?.lines.find(l=>l.itemId===String(item.order_item_id));
+    if (plan && (!line || line.quantity !== quantity)) ctx.throw(409,'退单商品和成本快照不一致');
+    const batches = line?.batches || [{quantity,unitCost:money(orderItem?.original_inventory_cost || item.unit_price || 0)}];
     let snId = null;
     const snCode = String(item.sn_code || '').trim();
     const physicalSnKey = orderSnIdentity(orderItem || item);
@@ -5185,19 +5198,19 @@ async function createSalesReturnInbound({ request, user, transaction, ctx }) {
       }
     }
 
-    inboundItems.push({
+    for (const batch of batches) inboundItems.push({
       product_id: item.product_id,
       product_name: item.product_name || product.name,
       pn_code: item.pn_code || '',
       sn_id: snId,
       sn_code: snCode,
-      unit_price: unitPrice,
-      quantity,
+      unit_price: batch.unitCost,
+      quantity: batch.quantity,
       remark: `销售退单：${request.return_no}`,
       inventory_type: 'normal_qty'
     });
     totalQuantity += quantity;
-    totalAmount += unitPrice * quantity;
+    totalAmount += batches.reduce((sum,b)=>sum+b.unitCost*b.quantity,0);
   }
 
   const inbound = await Inbound.create({
@@ -5267,7 +5280,20 @@ async function reviewSalesReturn(ctx) {
     await require('./snSalesBonus').syncReturns(request.order_id, transaction);
     let inbound = null;
     let resourceRestore = { restored: 0, restoredNationalSubsidy: 0, policySubsidyRefundAmount: 0 };
-    if (nextStatus === 'approved') {
+    if (nextStatus === 'approved' && request.return_type === 'refund_only') {
+      const plan = require('./refundPolicy').fromRequest(request)?.costPlan;
+      if (plan?.mode !== 'refund_only' || !(plan.amount>0) || plan.amount!==Number(request.refund_amount) || plan.lines.length)
+        ctx.throw(409,'仅退款申请快照异常');
+      const order = await Order.findByPk(request.order_id,{transaction,lock:transaction.LOCK.UPDATE});
+      if (order?.order_status!=='return_pending') ctx.throw(409,'原单退单状态已变化');
+      await request.update({status:'completed',approval_stage:'completed',update_time:now},{transaction});
+      await order.update({order_status:'已归档',update_time:now},{transaction});
+      await require('./grossProfit').createSalesReturnGrossProfitLedger({returnRequest:request,createdBy:user.name,transaction});
+      await require('./salesReturnSettlement').createSalesReturnSettlement({returnRequest:request,order,requestItems:[],user,transaction});
+      await recordBusinessAction({businessType:'sales_return',businessId:request.return_id,businessNo:request.return_no,
+        action:'approve_refund_only',fromStatus:'pending',toStatus:'completed',user,comment,transaction});
+      nextStatus = nextStage = 'completed';
+    } else if (nextStatus === 'approved') {
       inbound = await createSalesReturnInbound({ request, user, transaction, ctx });
       const returnItems = await SalesReturnRequestItem.findAll({
         where: { return_id: request.return_id },
