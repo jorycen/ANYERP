@@ -1110,11 +1110,11 @@
     </el-dialog>
 
     <!-- 添加支出对话框-->
-    <el-dialog v-model="expenseDialogVisible" :class="{ 'claim-window': personalExpense }" :fullscreen="personalExpense" destroy-on-close :title="expenseAttributionOnly ? '调整费用归属' : (['withdrawn', 'rejected'].includes(expenseForm.status) ? '编辑并重新提交费用单' : (expenseForm.expenseId ? '编辑费用单草稿' : (personalExpense ? '新增报销' : '新建费用单')))" width="min(760px, 94vw)" @close="handleDialogClose">
+    <el-dialog v-model="expenseDialogVisible" :before-close="beforeExpenseClose" :class="{ 'claim-window': personalExpense }" :fullscreen="personalExpense" destroy-on-close :title="expenseAttributionOnly ? '调整费用归属' : (['withdrawn', 'rejected'].includes(expenseForm.status) ? '编辑并重新提交费用单' : (expenseForm.expenseId ? '编辑费用单草稿' : (personalExpense ? '新增报销' : '新建费用单')))" width="min(760px, 94vw)" @close="handleDialogClose">
       <el-form :model="expenseForm" :class="{ reimbursement: personalExpense }" :label-position="personalExpense ? 'top' : 'right'" label-width="112px">
         <div v-if="personalExpense" class="claim-heading"><strong>费用信息</strong>
           <el-popconfirm v-if="!expenseForm.expenseId" title="确认清空未提交内容？" @confirm="handleAddExpense">
-            <template #reference><el-button link type="danger">清空未提交内容</el-button></template>
+            <template #reference><el-button link type="danger" :disabled="expenseUploading">清空未提交内容</el-button></template>
           </el-popconfirm>
         </div>
         <div class="expense-form-pair">
@@ -1272,12 +1272,12 @@
         <el-form-item label="备注">
           <el-input v-model="expenseForm.remark" type="textarea" rows="3" placeholder="支出备注" />
         </el-form-item>
-        <ExpensePaymentFields :employee-name="expenseForm.recipient.payeeName || claimant" v-if="!expenseAttributionOnly" ref="expensePaymentFields" v-model:recipient="expenseForm.recipient" v-model:attachments="expenseForm.attachmentUrls" :payment-method="expenseForm.paymentMethod" @supplier-selected="expenseForm.expenseParty = $event" />
+        <ExpensePaymentFields :disabled="submitLoading" :employee-name="expenseForm.recipient.payeeName || claimant" v-if="!expenseAttributionOnly" ref="expensePaymentFields" v-model:recipient="expenseForm.recipient" v-model:attachments="expenseForm.attachmentUrls" :payment-method="expenseForm.paymentMethod" @supplier-selected="expenseForm.expenseParty = $event" />
       </el-form>
       <template #footer>
-        <strong v-if="personalExpense" class="claim-total">合计 {{ expenseTotalLabel }}</strong><el-button @click="expenseDialogVisible = false">取消</el-button>
-        <el-button v-if="!expenseAttributionOnly" type="info" @click="saveExpenseDraft" :loading="submitLoading">{{ expenseForm.status === 'rejected' ? '保存修改' : '保存草稿' }}</el-button>
-        <el-button type="primary" @click="handleExpenseSubmit" :loading="submitLoading">{{ ['withdrawn', 'rejected'].includes(expenseForm.status) ? '修改并重新提交' : (personalExpense ? '提交报销' : '确定') }}</el-button>
+        <strong v-if="personalExpense" class="claim-total">合计 {{ expenseTotalLabel }}</strong><el-button :disabled="expenseUploading" @click="expenseDialogVisible = false">取消</el-button>
+        <el-button v-if="!expenseAttributionOnly" type="info" :disabled="expenseUploading" @click="saveExpenseDraft" :loading="submitLoading">{{ expenseForm.status === 'rejected' ? '保存修改' : '保存草稿' }}</el-button>
+        <el-button type="primary" :disabled="expenseUploading" @click="handleExpenseSubmit" :loading="submitLoading">{{ ['withdrawn', 'rejected'].includes(expenseForm.status) ? '修改并重新提交' : (personalExpense ? '提交报销' : '确定') }}</el-button>
       </template>
     </el-dialog>
 
@@ -4226,6 +4226,11 @@ const restoreSettlementDraft = () => {
 }
 
 const expensePaymentFields = ref(null)
+const expenseUploading = computed(() => !!expensePaymentFields.value?.uploading)
+function beforeExpenseClose(done) {
+  if (expenseUploading.value) return ElMessage.warning('请等待凭证上传完成')
+  done()
+}
 const handleCancelProfitDeduction = async row => {
   try {const {value}=await ElMessageBox.prompt('撤销后恢复原抵扣月份个人毛利，已关账月份不能撤销。请填写原因。','撤销毛利抵扣',{inputValidator:value=>!!String(value||'').trim()||'请填写撤销原因'});await api.cancelExpense(row.expense_id,{reason:value});ElMessage.success('毛利抵扣已撤销');await loadExpenseData()}
   catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(e.response?.data?.message||e.message)}
@@ -4239,6 +4244,7 @@ async function restoreExpenseCopy() {
 }
 
 const handleAddExpense = async () => {
+  if (expenseUploading.value) return
   resetForm()
   if (personalExpense.value && stores.value.length === 1) expenseForm.storeId = stores.value[0].store_id
   restoreExpenseDraft()
@@ -4389,6 +4395,7 @@ const validateExpenseForm = () => {
 }
 
 const handleExpenseSubmit = async () => {
+  if (expenseUploading.value) return
   if (!expenseAttributionOnly.value && ['CORPORATE','CORPORATE_OTHER'].includes(expenseForm.paymentMethod) &&
       !String(expenseForm.recipient.accountNumber || expenseForm.recipient.paymentText || '').trim()) return ElMessage.warning('请填写收款账号')
   if (!expenseAttributionOnly.value && !['专票', '普票', '无发票'].includes(expenseForm.invoiceType)) {
@@ -4441,6 +4448,7 @@ const handleDialogClose = () => {
 }
 
 const saveExpenseDraft = () => {
+  if (expenseUploading.value) return
   const rejected = expenseForm.status === 'rejected'
   if (submitLoading.value || (rejected && !validateExpenseForm())) return
   submitLoading.value = true

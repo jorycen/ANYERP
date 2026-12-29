@@ -1538,6 +1538,7 @@
           </div>
           <el-upload
             v-model:file-list="transferOutPhotoFiles"
+            multiple
             class="transfer-out-photo-uploader"
             list-type="picture-card"
             :auto-upload="false"
@@ -4740,21 +4741,21 @@ const isConfirmSnDisabled = (snId, currentRow) => {
   return transferOutSnRows.value.some(row => row !== currentRow && String(row.snId || '') === String(snId || ''))
 }
 
-const handleTransferOutPhotoChange = (uploadFile, uploadFiles) => {
+const handleTransferOutPhotoChange = (uploadFile) => {
   const file = uploadFile.raw
   if (!file) return
   const supportedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
   if (!supportedTypes.has(String(file.type || '').toLowerCase())) {
     ElMessage.warning('发货照片仅支持 JPG、PNG、WEBP 图片')
-    transferOutPhotoFiles.value = uploadFiles.filter(item => item.uid !== uploadFile.uid)
+    transferOutPhotoFiles.value = transferOutPhotoFiles.value.filter(item => item.uid !== uploadFile.uid)
     return
   }
   if (file.size > 10 * 1024 * 1024) {
     ElMessage.warning('单张发货照片不能超过10MB')
-    transferOutPhotoFiles.value = uploadFiles.filter(item => item.uid !== uploadFile.uid)
+    transferOutPhotoFiles.value = transferOutPhotoFiles.value.filter(item => item.uid !== uploadFile.uid)
     return
   }
-  transferOutPhotoFiles.value = uploadFiles.slice(-9)
+
 }
 
 const handleTransferOutPhotoExceed = () => {

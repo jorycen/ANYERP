@@ -16,16 +16,19 @@
     </el-table>
   </el-dialog>
   <el-form-item label="附件凭证" required>
-    <el-upload :auto-upload="false" :show-file-list="false" accept="image/*,.pdf,.xls,.xlsx" :on-change="upload"><el-button :loading="uploading">上传图片、PDF或Excel</el-button></el-upload>
-    <div v-for="(file, index) in attachments" :key="index"><el-button link @click="open(file)">{{ file.name || '费用凭证' }}</el-button><el-button link type="danger" @click="$emit('update:attachments', attachments.filter((_, i) => i !== index))">移除</el-button></div>
-    <div>至少一份，单个文件不超过10MB</div>
+    <AttachmentPicker category="expense" label="选择凭证（可多选）" :disabled="disabled"
+      accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.pdf,.xls,.xlsx" :remaining="20 - attachments.length"
+      @busy="uploading = $event" @uploaded="emit('update:attachments', [...attachments, ...$event])" />
+    <div v-for="(file, index) in attachments" :key="index"><el-button link @click="open(file)">{{ file.name || '费用凭证' }}</el-button><el-button link type="danger" :disabled="uploading || disabled" @click="$emit('update:attachments', attachments.filter((_, i) => i !== index))">移除</el-button></div>
+    <div>图片、PDF 或 Excel，1–20 份，每份不超过 10MB。选文件时可按 Ctrl+A 全选。</div>
   </el-form-item>
 </template>
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '../api'
-const props = defineProps({ recipient: { type: Object, default: () => ({}) }, employeeName: String, paymentMethod: String, attachments: { type: Array, default: () => [] } })
+import AttachmentPicker from './AttachmentPicker.vue'
+const props = defineProps({ disabled: Boolean, recipient: { type: Object, default: () => ({}) }, employeeName: String, paymentMethod: String, attachments: { type: Array, default: () => [] } })
 const emit = defineEmits(['update:recipient', 'update:attachments', 'supplier-selected'])
 const suppliers = ref([]), uploading = ref(false)
 const searchVisible = ref(false), keyword = ref('')
@@ -58,15 +61,7 @@ function chooseSupplier(id) {
 }
 function chooseAccount(id) { const row = accounts.value.find(row => row.account_id === id); if (row) set({ accountId: id, payeeName: row.company_name || '', bankName: row.bank_name, accountNumber: row.account_number, paymentText: accountText(row) }) }
 function manualAccount(value) { set({ accountId: '', payeeName: '', bankName: '', accountNumber: '', paymentText: value }) }
-defineExpose({ search })
-async function upload(file) {
-  if (uploading.value) return
-  if (file.size > 10 * 1024 * 1024) return ElMessage.warning('单个附件不能超过10MB')
-  uploading.value = true
-  try { const result = await api.uploadFile(file.raw, 'expense'); const data = result.data || result; emit('update:attachments', [...props.attachments, { url: data.fileId || data.url, name: file.name, size: file.size }]) }
-  catch (error) { ElMessage.error(error.response?.data?.message || '上传失败') }
-  finally { uploading.value = false }
-}
+defineExpose({ search, uploading })
 async function open(file) {
   let url = typeof file === 'string' ? file : file.url
   if (url?.startsWith('cloud://')) { const result = await api.resolveCloudFileUrls([url]); url = result.data?.items?.[0]?.url }

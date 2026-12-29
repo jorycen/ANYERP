@@ -126,7 +126,7 @@
         </el-timeline>
       </template>
     </el-drawer>
-    <el-dialog v-model="showForm" :title="action + '资产'" width="min(720px, 96%)" :close-on-click-modal="false" :show-close="!busy" :close-on-press-escape="!busy">
+    <el-dialog v-model="showForm" :title="action + '资产'" width="min(720px, 96%)" :close-on-click-modal="false" :show-close="!busy && !uploading" :close-on-press-escape="!busy && !uploading" destroy-on-close>
       <p v-if="current.code">{{ current.name }} · {{ current.code }} · {{ current.store }}</p>
       <el-alert v-if="current.pending" :title="current.pending.actor + '申请' + current.pending.type + ' · ' + current.pending.reason" :closable="false" />
       <el-form label-position="top" class="asset-form" :disabled="busy" @submit.prevent>
@@ -174,10 +174,10 @@
           <el-form-item label="供应商"><el-input v-model.trim="form.supplier" /></el-form-item>
           <el-form-item label="备注"><el-input v-model="form.remark" maxlength="500" /></el-form-item>
           <el-form-item label="照片、发票或采购凭证" label-position="top" class="wide">
-            <el-upload :show-file-list="false" :http-request="upload" :disabled="uploading || form.files.length >= 6" accept="image/*,application/pdf">
-              <el-button :loading="uploading">上传附件</el-button>
-            </el-upload>
-            <el-tag v-for="(file,i) in form.files" :key="file" closable @close="form.files.splice(i,1)">附件 {{ i+1 }}</el-tag>
+            <AttachmentPicker category="fixed-assets" label="上传附件（可多选，最多6份）"
+              accept="image/*,application/pdf" :remaining="6 - form.files.length" :disabled="busy"
+              @busy="uploading = $event" @uploaded="addFiles" />
+            <el-tag v-for="(file,i) in form.files" :key="file" :closable="!uploading && !busy" @close="form.files.splice(i,1)">附件 {{ i+1 }}</el-tag>
           </el-form-item>
         </template>
         <el-form-item v-if="action === '申请'" class="wide" label="申请类型">
@@ -188,7 +188,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="busy" @click="showForm = false">取消</el-button>
+        <el-button :disabled="busy || uploading" @click="showForm = false">取消</el-button>
         <el-button :disabled="uploading" :loading="busy" :type="['删除','报废'].includes(action) ? 'danger' : 'primary'" @click="save">{{ editing ? '保存' : '确认' + action }}</el-button>
       </template>
     </el-dialog>
@@ -199,6 +199,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
+import AttachmentPicker from '../components/AttachmentPicker.vue'
 
 const opts = ref({}), result = ref({}), page = ref(1), error = ref('')
 const loading = ref(false), busy = ref(false), uploading = ref(false)
@@ -305,16 +306,8 @@ async function importRows({ file }) {
   } catch (err) { fail(err) }
   finally { busy.value = false }
 }
-async function upload({ file }) {
-  uploading.value = true
-  const target = form.value
-  try {
-    const data = unwrap(await api.uploadFile(file, 'fixed-assets'))
-    const id = data.fileId || data.url
-    if (!id) throw new Error('附件上传失败')
-    target.files.push(id)
-  } catch (err) { fail(err) }
-  finally { uploading.value = false }
+function addFiles(files) {
+  form.value.files.push(...files.map(file => file.url))
 }
 async function preview(file) {
   try {
