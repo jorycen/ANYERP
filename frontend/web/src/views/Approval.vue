@@ -164,7 +164,7 @@
       </el-tabs>
     </el-card>
 
-    <el-dialog v-model="detailVisible" title="审批详情" width="800px">
+    <el-dialog v-model="detailVisible" title="审批详情" width="1100px">
       <template v-if="currentInstance">
         <el-descriptions v-if="currentInstance.business_type === 'expense' && currentInstance.payload?.requestedAmortization" border :column="2" style="margin-bottom: 16px">
           <el-descriptions-item label="申请摊销期间">{{ formatExpenseSchedule(currentInstance.payload.requestedAmortization.startMonth, currentInstance.payload.requestedAmortization.endMonth) }}</el-descriptions-item>
@@ -387,7 +387,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="depositRefundEditVisible" title="修改定金退款并重新提交" width="560px" :close-on-click-modal="false" :show-close="!depositRefundBusy">
+    <el-dialog v-model="depositRefundEditVisible" title="修改定金退款并重新提交" width="760px" :close-on-click-modal="false" :show-close="!depositRefundBusy">
       <el-form v-if="depositRefundDraft" label-width="100px">
         <el-form-item label="原定金单">{{ depositRefundDraft.depositNo }}</el-form-item>
         <el-form-item label="退款原因" required><el-input v-model.trim="depositRefundDraft.reason" type="textarea" maxlength="512" /></el-form-item>
@@ -414,7 +414,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="attributionEditVisible" title="调整费用归属及摊销" width="720px">
+    <el-dialog v-model="attributionEditVisible" title="调整费用归属及摊销" width="1100px">
       <div v-for="(item, index) in attributionLineItems" :key="index">
         <strong>{{ item.expenseType }} · ¥{{ Number(item.amount).toFixed(2) }}</strong>
         <ExpenseLineAttribution v-if="attributionEditType === 'STORE'" v-model="item.attribution"

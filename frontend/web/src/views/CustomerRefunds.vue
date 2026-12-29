@@ -44,7 +44,7 @@
     <el-table-column prop="amount" label="待退款（元）" width="130" />
     <el-table-column label="操作" width="110" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="open(row)">确认完成</el-button></template></el-table-column>
   </el-table>
-  <el-dialog v-model="importVisible" title="导入付款结果" width="940px" :close-on-click-modal="false"
+  <el-dialog v-model="importVisible" title="导入付款结果" width="1100px" :close-on-click-modal="false"
     :show-close="!importing" :close-on-press-escape="!importing" destroy-on-close>
     <div class="toolbar">
       <el-select v-model="batchAccount" class="account" filterable placeholder="实际退款账户" :disabled="importing" @change="clearFile">
@@ -119,7 +119,7 @@
       </el-table>
     </template>
   </el-dialog>
-  <el-dialog v-model="visible" title="确认客户退款已完成" width="480px" :close-on-click-modal="false" :show-close="!saving">
+  <el-dialog v-model="visible" title="确认客户退款已完成" width="760px" :close-on-click-modal="false" :show-close="!saving">
     <el-form v-if="selected" label-width="110px">
       <el-form-item label="退款单号">{{ selected.number }}</el-form-item>
       <el-form-item label="退款金额">¥{{ selected.amount }}</el-form-item>

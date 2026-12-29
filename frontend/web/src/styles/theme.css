@@ -1,33 +1,38 @@
 :root {
-  --erp-primary: #2563eb;
-  --erp-primary-hover: #1d4ed8;
-  --erp-primary-soft: #eff6ff;
-  --erp-sidebar: #101828;
-  --erp-sidebar-hover: #1d2939;
-  --erp-canvas: #f3f5f9;
+  --erp-primary: #1559b6;
+  --erp-primary-hover: #104b9b;
+  --erp-primary-soft: #edf4ff;
+  --erp-sidebar: #11283b;
+  --erp-sidebar-hover: #234764;
+  --erp-canvas: #f4f7fa;
   --erp-surface: #ffffff;
-  --erp-text: #182230;
-  --erp-text-secondary: #475467;
-  --erp-text-muted: #667085;
-  --erp-border: #e4e7ec;
-  --erp-border-soft: #eef1f5;
-  --erp-success: #079455;
-  --erp-warning: #dc6803;
-  --erp-danger: #d92d20;
-  --erp-radius: 10px;
-  --erp-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 4px 12px rgba(16, 24, 40, .035);
+  --erp-text: #172f42;
+  --erp-text-secondary: #52687a;
+  --erp-text-muted: #52687a;
+  --erp-border: #dce4ea;
+  --erp-border-soft: #e6edf2;
+  --erp-success: #007660;
+  --erp-warning: #9b5906;
+  --erp-danger: #b43630;
+  --erp-radius: 5px;
+  --erp-shadow: none;
+  --erp-overlay-shadow: 0 10px 30px rgba(17,40,59,.14);
+  --el-color-success: var(--erp-success);
+  --el-color-warning: var(--erp-warning);
+  --el-color-danger: var(--erp-danger);
+  --el-color-error: var(--erp-danger);
   --el-color-primary: var(--erp-primary);
-  --el-color-primary-light-3: #5b83ed;
-  --el-color-primary-light-5: #8eabf3;
-  --el-color-primary-light-7: #c1d2f9;
-  --el-color-primary-light-8: #dbe5fc;
+  --el-color-primary-light-3: #467ac0;
+  --el-color-primary-light-5: #82a8da;
+  --el-color-primary-light-7: #bad1ef;
+  --el-color-primary-light-8: #d6e6fb;
   --el-color-primary-light-9: var(--erp-primary-soft);
   --el-color-primary-dark-2: var(--erp-primary-hover);
-  --el-border-radius-base: 7px;
+  --el-border-radius-base: 4px;
   --el-border-color: var(--erp-border);
   --el-text-color-primary: var(--erp-text);
   --el-text-color-regular: var(--erp-text-secondary);
-  --el-text-color-secondary: #667085;
+  --el-text-color-secondary: #52687a;
   --el-fill-color-light: #f8fafc;
   --el-bg-color-page: var(--erp-canvas);
   color-scheme: light;
@@ -40,7 +45,7 @@ body,
   min-height: 100%;
   color: var(--erp-text);
   background: var(--erp-canvas);
-  font-family: Inter, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -68,21 +73,21 @@ select { font: inherit; }
 
 #app .main-content > [class$="-page"] > .el-card > .el-card__header,
 #app .main-content > .el-card > .el-card__header {
-  min-height: 62px;
-  padding: 15px 20px;
+  min-height: 56px;
+  padding: 12px 18px;
   border-bottom: 1px solid var(--erp-border-soft);
 }
 
 #app .main-content > [class$="-page"] > .el-card > .el-card__body,
 #app .main-content > .el-card > .el-card__body {
-  padding: 18px 20px 20px;
+  padding: 18px;
 }
 
 #app .card-header {
   min-height: 30px;
   color: var(--erp-text);
-  font-size: 17px;
-  font-weight: 650;
+  font-size: 15px;
+  font-weight: 600;
   letter-spacing: -.01em;
 }
 
@@ -96,7 +101,7 @@ select { font: inherit; }
   margin-bottom: 16px;
   padding: 12px;
   border: 1px solid var(--erp-border-soft);
-  border-radius: 9px;
+  border-radius: 5px;
   background: #f8fafc;
 }
 
@@ -105,8 +110,8 @@ select { font: inherit; }
 #app .card-header .el-button + .el-button { margin-left: 0; }
 
 .el-button {
-  min-height: 34px;
-  border-radius: 7px;
+  min-height: 32px;
+  border-radius: 4px;
   font-weight: 500;
   box-shadow: none;
 }
@@ -121,8 +126,8 @@ select { font: inherit; }
 .el-select__wrapper,
 .el-textarea__inner,
 .el-date-editor.el-input__wrapper {
-  border-radius: 7px;
-  box-shadow: 0 0 0 1px var(--erp-border) inset;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px #c9d5df inset;
 }
 
 .el-input__wrapper:hover,
@@ -134,24 +139,26 @@ select { font: inherit; }
 .el-textarea__inner:focus { box-shadow: 0 0 0 1px var(--erp-primary) inset; }
 
 .el-table {
+  --el-table-text-color: var(--erp-text);
   --el-table-header-bg-color: #f8fafc;
-  --el-table-row-hover-bg-color: #f5f8ff;
+  --el-table-row-hover-bg-color: #f1f7ff;
   --el-table-border-color: var(--erp-border-soft);
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: 4px;
   color: var(--erp-text-secondary);
 }
 
 .el-table th.el-table__cell {
-  height: 44px;
-  color: #344054;
+  height: 35px;
+  padding: 5px 0;
+  color: #52687a;
   background: #f8fafc;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
 }
 
-.el-table td.el-table__cell { padding: 9px 0; }
-.el-table .cell { line-height: 21px; }
+.el-table td.el-table__cell { padding: 6px 0; height: 38px; font-size: 13px; }
+.el-table .cell { padding-inline: 10px; line-height: 20px; }
 
 .el-pagination {
   display: flex;
@@ -162,7 +169,7 @@ select { font: inherit; }
 }
 
 .el-pagination button,
-.el-pager li { border-radius: 6px !important; }
+.el-pager li { border-radius: 4px !important; }
 
 .el-tag {
   border-radius: 999px;
@@ -170,27 +177,27 @@ select { font: inherit; }
 }
 
 .el-tabs__header { margin-bottom: 16px; }
-.el-tabs__item { color: #667085; font-weight: 500; }
+.el-tabs__item { height: 36px; color: #52687a; font-weight: 500; }
 .el-tabs__item.is-active { color: var(--erp-primary); font-weight: 600; }
-.el-tabs__active-bar { height: 3px; border-radius: 3px 3px 0 0; }
+.el-tabs__active-bar { height: 2px; }
 
 .el-dialog {
   --el-dialog-padding-primary: 0px;
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - 40px);
   overflow: hidden;
-  border-radius: 12px;
-  box-shadow: 0 24px 48px rgba(16, 24, 40, .18);
+  border-radius: 7px;
+  box-shadow: var(--erp-overlay-shadow);
 }
 
 .el-dialog__header {
   margin-right: 0;
-  padding: 17px 56px 16px 22px;
+  padding: 16px 56px 15px 24px;
   border-bottom: 1px solid var(--erp-border-soft);
 }
 
-.el-dialog__title { color: var(--erp-text); font-size: 17px; font-weight: 650; }
-.el-dialog__body { padding: 20px 22px; }
-.el-dialog__footer { padding: 14px 22px; border-top: 1px solid var(--erp-border-soft); background: #fafbfd; }
+.el-dialog__title { color: var(--erp-text); font-size: 18px; line-height: 26px; font-weight: 600; }
+.el-dialog__body { padding: 24px; }
+.el-dialog__footer { padding: 16px 24px; border-top: 1px solid var(--erp-border-soft); background: #fafbfd; }
 .el-dialog .el-dialog__headerbtn { top: 7px; right: 8px; }
 .el-dialog.is-fullscreen { max-width: 100%; }
 
@@ -199,32 +206,32 @@ select { font: inherit; }
   padding: 18px 20px;
   border-bottom: 1px solid var(--erp-border-soft);
   color: var(--erp-text);
-  font-weight: 650;
+  font-weight: 600;
 }
 
-.el-form-item__label { color: #475467; font-weight: 500; }
+.el-form-item__label { color: #52687a; font-weight: 500; }
 .el-empty { padding: 34px 0; }
 .el-empty__description p { color: var(--erp-text-muted); }
-.el-message { border-radius: 9px; box-shadow: var(--erp-shadow); }
+.el-message { border-radius: 5px; box-shadow: var(--erp-shadow); }
 
 #app [class*="summary"],
 #app [class*="overview"] { border-color: var(--erp-border-soft); }
 
 @media (max-width: 1280px) {
   #app .main-content > [class$="-page"] > .el-card > .el-card__body,
-  #app .main-content > .el-card > .el-card__body { padding-inline: 16px; }
+  #app .main-content > .el-card > .el-card__body { padding-inline: 12px; }
 }
 
 /* Presentation-only query layout; input models and query triggers remain in each view. */
 #app .erp-query-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   align-items: end;
-  gap: 16px;
-  padding: 16px;
+  gap: 8px 12px;
+  padding: 12px;
   background: #fbfcfe;
 }
-.erp-query-field { min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.erp-query-field { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .erp-query-label { color: var(--erp-text-secondary); font-size: 12px; line-height: 18px; font-weight: 500; }
 #app .erp-query-field > .el-input,
 #app .erp-query-field > .el-select,
@@ -247,13 +254,13 @@ select { font: inherit; }
 /* Shared workspace layout. Keep custom dashboard grids and table editors independent. */
 #app .main-content :is(.page-header, .card-header, .header-actions, .toolbar, .filter-bar) {
   flex-wrap: wrap;
-  gap: 10px 12px;
+  gap: 8px 12px;
   min-width: 0;
 }
 #app .main-content .page-header > :is(h1, h2, h3) {
   margin: 0;
-  font-size: 19px;
-  font-weight: 650;
+  font-size: 21px;
+  font-weight: 600;
   line-height: 30px;
   color: var(--erp-text);
 }
@@ -267,7 +274,7 @@ select { font: inherit; }
 }
 :is(.main-content, .el-dialog, .el-drawer) .el-form-item__content { min-width: 0; }
 :is(.main-content, .el-dialog, .el-drawer) .el-form-item__label {
-  color: #344054;
+  color: #52687a;
   font-weight: 500;
   text-wrap: pretty;
   overflow-wrap: anywhere;
@@ -294,7 +301,7 @@ select { font: inherit; }
   --el-alert-bg-color: #f4f7fb;
   color: var(--erp-text-secondary);
   padding: 8px 12px;
-  border-radius: 6px;
+  border-radius: 4px;
 }
 .erp-help { margin: 0 0 12px; color: var(--erp-text-secondary); line-height: 1.65; }
 .erp-help summary { cursor: pointer; color: var(--erp-primary); font-size: 14px; }
@@ -317,4 +324,171 @@ select { font: inherit; }
   #app .main-content :is(.filter-bar, .header-actions, .toolbar) { gap: 8px; }
   #app .main-content .el-form--inline > .el-form-item { margin-right: 8px; }
   .el-pagination { justify-content: flex-start; }
+}
+
+/* UI 2.0 business workspaces */
+#app .main-content .el-card {
+  --el-card-border-radius: var(--erp-radius);
+  --el-card-border-color: var(--erp-border);
+  --el-card-padding: 18px;
+  box-shadow: none;
+}
+#app .main-content :is(.dashboard-panel, .metric-card, .kpi-card, .report-shell,
+  .profit-summary > div, .payment-kpis > div, .receivable-kpis > div, .rebate-metrics > div) {
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius);
+  background: var(--erp-surface);
+  box-shadow: none;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+#app .main-content .financial-reports-page { padding: 0; }
+#app .main-content .report-heading { flex-wrap: wrap; gap: 12px; }
+#app .main-content .report-heading h1 { font-size: 21px; line-height: 30px; }
+#app .main-content :is(.approval-filters, .received-filters, .handled-filters,
+  .query-bar, .batch-invoice-toolbar, .batch-approval-toolbar) {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  border-radius: var(--erp-radius);
+  background: #f8fafc;
+}
+#app .main-content :is(.filter-bar, .toolbar, .query-bar, .filters) > :is(.el-input, .el-select, .el-date-editor) {
+  max-width: 100%;
+}
+#app .main-content :is(.filter-bar, .filters, .query-bar, .handled-filters) .el-form-item:has(> .el-form-item__label) {
+  flex-direction: column;
+  align-items: stretch;
+  margin: 0;
+}
+#app .main-content :is(.filter-bar, .filters, .query-bar, .handled-filters) .el-form-item > .el-form-item__label {
+  width: auto !important;
+  justify-content: flex-start;
+  margin: 0 0 4px;
+  line-height: 18px;
+  font-size: 12px;
+}
+#app .main-content :is(.filter-bar, .filters, .query-bar, .handled-filters):has(.el-form-item__label) { align-items: end; }
+#app .main-content .sales-order-table { min-width: 1550px; }
+#app .main-content .sales-order-table th {
+  height: 35px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#app .main-content .sales-order-table .order-no-text {
+  display: block;
+  max-height: none;
+  overflow: visible;
+}
+#app .main-content .sales-order-table td {
+  height: 38px;
+  padding: 5px 10px;
+  line-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#app .main-content .sales-order-table tbody tr:hover { background: #f1f7ff; }
+#app .main-content .sales-order-table td.remark-column { white-space: nowrap; }
+#app .main-content .sales-order-table .operation-column { width: 240px; }
+#app .main-content .sales-order-table .money-column { width: 120px; }
+.el-table { --el-table-current-row-bg-color: #e6f0ff; }
+.el-table .el-table__row:has(> td.el-table-column--selection .el-checkbox.is-checked) {
+  --el-table-tr-bg-color: #e6f0ff;
+}
+.el-table .el-button.is-link { white-space: normal; height: auto; line-height: 20px; }
+.el-button--primary:not(.is-text, .is-link, .is-plain) {
+  --el-button-hover-bg-color: var(--erp-primary-hover);
+  --el-button-active-bg-color: #103e80;
+  --el-button-disabled-bg-color: #e8edf2;
+  --el-button-disabled-border-color: #dce4ea;
+  --el-button-disabled-text-color: #617182;
+}
+.el-button--small:not(.is-link) { min-height: 24px; }
+.el-drawer, .el-message-box { box-shadow: var(--erp-overlay-shadow); }
+.el-message-box { border-radius: 7px; max-width: calc(100vw - 32px); }
+.el-drawer__title { font-size: 18px; color: var(--erp-text); }
+.el-message { max-width: calc(100vw - 32px); box-shadow: var(--erp-overlay-shadow); }
+.el-message__content { overflow-wrap: anywhere; }
+:is(button, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--erp-primary);
+  outline-offset: 2px;
+}
+.sidebar :focus-visible { outline-color: #a9d5ff; }
+@media (min-width: 761px) and (max-width: 1023px) {
+  #app .erp-query-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1023px) {
+  #app .main-content .el-card { --el-card-padding: 12px; }
+  .el-pagination { max-width: 100%; overflow-x: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #app .sidebar, .el-tabs__active-bar, .el-button { transition: none; }
+}
+
+/* The shell already supplies the route margin. Only standalone workspaces need a surface. */
+#app .main-content > :is(.shop, .customer-operations, .ledger, .bonus-page, .page-container:not(.financial-profit-page)) {
+  padding: 18px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius);
+  background: var(--erp-surface);
+  color: var(--erp-text);
+}
+#app .main-content > :is(.financial-profit-page, .threshold-page, .freight-page) { padding: 0; }
+#app .main-content :is(.shop > header, .customer-operations > .toolbar, .ledger > header, .bonus-page .heading) h2,
+#app .main-content .threshold-page .page-heading h1,
+#app .main-content > div > .el-card > .el-card__header > span:first-child:not(.el-tag),
+#app .main-content > div > .el-card > .el-card__header > :is(.card-header, .page-header) > span:first-child,
+#app .main-content > .el-card > .el-card__header > .page-header > span:first-child {
+  color: var(--erp-text);
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 30px;
+}
+#app .main-content :is(.shop > header, .customer-operations > .toolbar, .ledger > header, .bonus-page .heading, .threshold-page .page-heading) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+#app .approval-page .handled-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  margin-bottom: 12px;
+  padding: 12px;
+}
+#app .approval-page .handled-filters > .el-form-item { margin: 0; min-width: 0; }
+#app .approval-page .handled-filters .el-date-editor { max-width: 100%; }
+#app .approval-page .handled-filters > .el-form-item:last-child { flex-basis: 100%; }
+#app .approval-page .approval-filters { padding: 12px; }
+@media (max-width: 1279px) {
+  #app .main-content > :is(.shop, .customer-operations, .ledger, .bonus-page, .page-container:not(.financial-profit-page)) { padding: 12px; }
+}
+
+/* Wide forms keep their DOM order and reserve full rows for notes and uploads. */
+.el-dialog:is(.sales-order-dialog, :has(> .el-dialog__body > .erp-wide-editor)) {
+  display: flex;
+  flex-direction: column;
+  margin-block: clamp(24px, 6vh, 60px) 24px;
+  max-height: calc(100dvh - clamp(24px, 6vh, 60px) - 24px);
+}
+.el-dialog:is(.sales-order-dialog, :has(> .el-dialog__body > .erp-wide-editor)) > .el-dialog__body {
+  min-height: 0;
+  overflow: auto;
+}
+.el-dialog:is(.sales-order-dialog, :has(> .el-dialog__body > .erp-wide-editor)) > :is(.el-dialog__header, .el-dialog__footer) { flex: none; }
+@media (min-width: 1024px) {
+  .erp-wide-editor {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 24px;
+    align-items: start;
+  }
+  .erp-wide-editor > .el-form-item { min-width: 0; }
+  .erp-wide-editor > .el-form-item:has(.el-textarea, .el-upload, .el-select--multiple, .form-tip, .form-help) {
+    grid-column: 1 / -1;
+  }
 }

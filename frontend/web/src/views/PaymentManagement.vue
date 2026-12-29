@@ -284,7 +284,7 @@
       </div>
     </component>
 
-    <el-dialog v-model="settlementDetailVisible" title="应付结算单详情" width="820px" destroy-on-close>
+    <el-dialog v-model="settlementDetailVisible" title="应付结算单详情" width="1100px" destroy-on-close>
       <div v-if="settlementDetail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="结算单号">{{ settlementDetail.settlement_no || '-' }}</el-descriptions-item>
@@ -342,7 +342,7 @@
       </div>
     </el-dialog>
 
-    <el-dialog v-model="immediatePaymentVisible" title="付款登记" width="560px">
+    <el-dialog v-model="immediatePaymentVisible" title="付款登记" width="1100px">
       <section v-loading="immediatePaymentLoading" style="min-height:50px;margin-bottom:16px">
         <h4>申请附件</h4>
         <el-alert v-if="immediatePaymentAttachmentError" :title="immediatePaymentAttachmentError" type="warning" :closable="false" />
@@ -405,7 +405,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="batchPaymentVisible" title="批量付款（支持部分付款）" width="900px">
+    <el-dialog v-model="batchPaymentVisible" title="批量付款（支持部分付款）" width="1100px">
       <el-alert
         title="仅支付勾选的结算单。付款金额小于剩余应付时记为部分付款。"
         type="info"
@@ -549,7 +549,7 @@
       <template #footer><el-button @click="supplierRefundVisible = false">取消</el-button><el-button type="primary" :loading="supplierRefundSubmitting" @click="submitSupplierRefund">确认已到账</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="paymentBatchDetailVisible" title="付款批次详情" width="860px">
+    <el-dialog v-model="paymentBatchDetailVisible" title="付款批次详情" width="1100px">
       <div v-if="paymentBatchDetail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="批次号">{{ paymentBatchDetail.batch_no || '-' }}</el-descriptions-item>

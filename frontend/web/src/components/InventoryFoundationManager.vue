@@ -14,7 +14,7 @@
       <el-table-column label="操作" width="180" fixed="right"><template #default="{row}"><el-button link type="primary" @click="edit(row)">修改</el-button><el-button link @click="history(row)">历史</el-button><el-button v-if="row.entityType !== 'sn_cycle'" link @click="openLink(row)">关联批次</el-button></template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="query.page" :page-size="query.pageSize" :total="total" layout="total, prev, pager, next" @current-change="load" />
-    <el-dialog v-model="editing" append-to-body title="修改库存基础资料" width="560px">
+    <el-dialog v-model="editing" append-to-body title="修改库存基础资料" width="760px">
       <p>{{ selected?.productName }} {{ selected?.snCode }}</p>
       <el-form label-width="130px"><el-form-item label="采购含税属性"><el-select v-model="form.invoiceType" clearable><el-option label="含税（专票13%）" value="专票13%" /><el-option label="未税（收据）" value="收据" /></el-select></el-form-item>
         <el-form-item label="实际采购成本"><el-input-number v-model="form.purchaseCost" :min="0" :precision="2" /></el-form-item>
@@ -33,7 +33,7 @@
         <el-form-item label="批次确认依据"><el-input v-model="link.reason" type="textarea" maxlength="1000" /></el-form-item></el-form>
       <template #footer><el-button @click="linking=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveLink">确认关联</el-button></template>
     </el-dialog>
-    <el-dialog v-model="historyVisible" append-to-body title="基础资料来源与修改记录" width="850px">
+    <el-dialog v-model="historyVisible" append-to-body title="基础资料来源与修改记录" width="1100px">
       <el-table :data="evidence" border><el-table-column prop="reference" label="来源记录" min-width="170" /><el-table-column label="来源类型" width="120"><template #default="{row}">{{ ({current_sn:'SN库存',import_inventory:'导入库存',sales_snapshot:'历史销售'})[row.source] || row.source }}</template></el-table-column><el-table-column label="含税属性" width="120"><template #default="{row}">{{ tax(row.invoice_type) }}</template></el-table-column><el-table-column label="采购成本" width="120"><template #default="{row}">{{ money(row.purchase_cost) }}</template></el-table-column><el-table-column label="计价方式" width="120"><template #default="{row}">{{ mode(row.cost_mode) }}</template></el-table-column><el-table-column label="公司定价" width="120"><template #default="{row}">{{ money(row.company_price) }}</template></el-table-column></el-table>
       <el-timeline style="margin-top:20px"><el-timeline-item v-for="r in logs" :key="r.log_id" :timestamp="r.create_time">{{ r.actor_name }} {{ r.comment }}</el-timeline-item></el-timeline>
     </el-dialog>

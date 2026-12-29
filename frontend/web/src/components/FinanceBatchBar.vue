@@ -5,7 +5,7 @@
     <span>已勾选 {{ rows.length }} 单，合计 {{ loading ? '统计中…' : summary == null ? '不可用' : `¥${Number(summary.totalAmount).toFixed(2)}` }}</span>
     <span v-if="rows.length > 100">每批最多100单</span>
   </div>
-  <el-dialog v-model="resultVisible" title="批量提交结果" width="680px">
+  <el-dialog v-model="resultVisible" title="批量提交结果" width="1100px">
     <el-alert :title="`成功 ${result.successCount} 单，失败 ${result.failedCount} 单`" :closable="false" />
     <el-table :data="result.results || []" border>
       <el-table-column prop="number" label="单号" min-width="180" />

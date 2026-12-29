@@ -442,7 +442,7 @@ onBeforeUnmount(() => {
 .store-select { width: 190px; }
 .report-alert { margin: 12px 0; }
 .metric-grid { display: grid; grid-template-columns: repeat(6, minmax(145px, 1fr)); gap: 12px; margin-bottom: 18px; }
-.metric-card { min-height: 102px; padding: 15px 16px; border: 1px solid #e8edf4; border-radius: 10px; background: linear-gradient(145deg, #fff, #f8fafd); }
+.metric-card { min-height: 102px; padding: 15px 16px; border: 1px solid #e8edf4; border-radius: 10px; background: var(--erp-surface); }
 .metric-card span, .metric-card small { display: block; color: #748196; font-size: 12px; }
 .metric-card strong { display: block; margin: 8px 0 5px; color: #243247; font-size: 21px; font-variant-numeric: tabular-nums; }
 .metric-card.revenue strong, .metric-card.profit strong { color: #3d5dcc; }

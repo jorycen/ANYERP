@@ -91,6 +91,7 @@ apiRouter.use('/auth', authRouter.routes());
 
 apiRouter.use(authMiddleware);
 apiRouter.use(storeAccessMiddleware);
+apiRouter.use('/form-drafts', require('./modules/formDrafts').router.routes());
 apiRouter.use(snNormalization);
 apiRouter.use('/daily-quiz', require('./modules/dailyQuiz/routes').routes());
 apiRouter.use('/fixed-assets', require('./modules/fixedAssets/routes').routes());
@@ -171,6 +172,7 @@ function initializeDatabaseInBackground(retryDelayMs = Number(process.env.DB_STA
       // business documents, balances, permissions or existing configurations.
       await runSchemaMigrations();
       await require('./models').ProductImportTask.sync();
+      await require('./modules/formDrafts').FormDraft.sync();
       await require('./utils/couponMigration').ensureCouponColumns(require('./models').sequelize);
       await require('./utils/focusCategoryMigration').ensureFocusCategoryColumn(require('./models').sequelize);
       // Add missing approval definitions only; never rewrite existing flows or documents.

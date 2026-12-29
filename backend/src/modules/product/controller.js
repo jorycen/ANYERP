@@ -3099,12 +3099,14 @@ async function searchProduct(ctx) {
   const pageNum = parseInt(page);
   const sizeNum = parseInt(pageSize);
 
-  if (!keyword || keyword.trim() === '') {
+  const selected = String(ctx.query.draftProductIds || '').split(',').filter(Boolean);
+  if (selected.length > 50) ctx.throw(400, '一次最多刷新50个商品');
+  if (!selected.length && (!keyword || keyword.trim() === '')) {
     ctx.body = formatPaginatedResult([], { page, pageSize, count: 0 });
     return;
   }
 
-  const kw = keyword.trim();
+  const kw = (keyword || '').trim();
 
   const searchScope = ctx.state.user?.accessibleStoreIds || [];
   const search = productSearch.expressions(sequelize, kw, 'Product', searchScope);
@@ -3117,7 +3119,8 @@ async function searchProduct(ctx) {
 
   const where = { is_deleted: 0, status: 1 };
   if (String(purchaseOnly || '') === '1') Object.assign(where, purchaseFilter());
-  where[Op.and] = [sequelize.literal(search.where)];
+  if (selected.length) where.product_id = { [Op.in]: selected };
+  else where[Op.and] = [sequelize.literal(search.where)];
 
   const rows = await Product.findAll({
     where,

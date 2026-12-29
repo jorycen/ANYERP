@@ -920,7 +920,7 @@
       </el-tabs>
     </el-card>
 
-    <el-dialog v-model="manualSubsidyDialogVisible" title="手工登记国补数据" width="620px">
+    <el-dialog v-model="manualSubsidyDialogVisible" title="手工登记国补数据" width="760px">
       <el-form label-width="120px">
         <el-form-item label="应收日期" required>
           <el-date-picker v-model="manualSubsidyForm.statementDate" type="date" value-format="YYYY-MM-DD" style="width:100%" />
@@ -953,7 +953,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="subsidyReceiptDialogVisible" :title="subsidyReceiptMode === 'create' ? '登记国补银行到账' : '分配未核销到账款'" width="760px">
+    <el-dialog v-model="subsidyReceiptDialogVisible" :title="subsidyReceiptMode === 'create' ? '登记国补银行到账' : '分配未核销到账款'" width="1100px">
       <el-form label-width="110px">
         <el-form-item v-if="subsidyReceiptMode === 'create'" label="到账日期" required>
           <el-date-picker v-model="subsidyReceiptForm.receiptDate" type="date" value-format="YYYY-MM-DD" />
@@ -985,7 +985,7 @@
       <template #footer><el-button @click="subsidyReceiptDialogVisible=false">取消</el-button><el-button type="primary" @click="submitSubsidyReceipt">确认</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="subsidyAdjustmentDialogVisible" title="国补差额申请" width="520px">
+    <el-dialog v-model="subsidyAdjustmentDialogVisible" title="国补差额申请" width="760px">
       <el-form label-width="100px">
         <el-form-item label="订单号">{{ subsidyAdjustmentForm.orderNo }}</el-form-item>
         <el-form-item label="剩余应收">¥{{ formatMoney(subsidyAdjustmentForm.remaining) }}</el-form-item>
@@ -998,7 +998,7 @@
     </el-dialog>
 
     <!-- 结算对话框 -->
-    <el-dialog v-model="settlementDialogVisible" title="创建结算单" width="700px" @close="resetSettlementForm">
+    <el-dialog v-model="settlementDialogVisible" title="创建结算单" width="1100px" @close="resetSettlementForm">
       <el-form label-width="100px">
         <el-form-item label="供应商" required>
           <el-select v-model="settlementForm.supplierId" placeholder="请选择供应商" style="width: 100%" :disabled="settlementSelectionLocked" @change="onSupplierChange">
@@ -1282,7 +1282,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="subsidyOrderDetailVisible" title="销售订单详情" width="1000px">
+    <el-dialog v-model="subsidyOrderDetailVisible" title="销售订单详情" width="1100px">
       <el-skeleton v-if="subsidyOrderDetailLoading" :rows="6" animated />
       <template v-else-if="subsidyOrderDetail">
         <el-descriptions :column="2" border>
@@ -1346,7 +1346,7 @@
     </el-dialog>
 
     <!-- 确认付款对话框（费用报销） -->
-    <el-dialog v-model="payExpenseVisible" title="确认付款" width="450px">
+    <el-dialog v-model="payExpenseVisible" title="确认付款" width="550px">
       <el-form label-width="100px">
         <el-form-item label="费用单号">
           <span>{{ payExpenseRow?.expense_no || '-' }}</span>
@@ -1374,7 +1374,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="settlementDetailVisible" title="应付结算单详情" width="820px" destroy-on-close>
+    <el-dialog v-model="settlementDetailVisible" title="应付结算单详情" width="1100px" destroy-on-close>
       <div v-if="settlementDetail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="结算单号">{{ settlementDetail.settlement_no || '-' }}</el-descriptions-item>
@@ -1491,7 +1491,7 @@
       </div>
     </el-dialog>
 
-    <el-dialog v-model="payableExpenseDetailVisible" :title="payableExpenseDetailTitle" width="900px">
+    <el-dialog v-model="payableExpenseDetailVisible" :title="payableExpenseDetailTitle" width="1100px">
       <el-skeleton v-if="payableExpenseDetailLoading" :rows="6" animated />
       <template v-else-if="payableExpenseDetail">
         <el-descriptions :column="2" border size="small">
@@ -1564,7 +1564,7 @@
     <el-dialog
       v-model="manufacturerPolicyDialogVisible"
       :title="manufacturerPolicyEditingId ? '编辑厂家政策' : '新增厂家政策'"
-      width="720px"
+      width="1100px"
       @close="resetManufacturerPolicyForm"
     >
       <el-form :model="manufacturerPolicyForm" label-width="130px">
@@ -1685,7 +1685,7 @@
     </el-dialog>
 
     <!-- 结算账户流水对话框 -->
-    <el-dialog v-model="accountDetailVisible" :title="'账户流水 - ' + (accountDetailRow?.account_name || '')" width="800px">
+    <el-dialog v-model="accountDetailVisible" :title="'账户流水 - ' + (accountDetailRow?.account_name || '')" width="1100px">
       <div class="filter-bar" style="margin-bottom: 12px;">
         <span>余额：<b :style="{ color: accountDetailBalance >= 0 ? '#67c23a' : '#f56c6c' }">¥{{ Number(accountDetailBalance).toFixed(2) }}</b></span>
         <el-button
@@ -1730,7 +1730,7 @@
     </el-dialog>
 
     <!-- 编辑账户对话框-->
-    <el-dialog v-model="accountEditVisible" title="编辑账户信息" width="420px">
+    <el-dialog v-model="accountEditVisible" title="编辑账户信息" width="760px">
       <el-form :model="accountEditForm" label-width="100px">
         <el-form-item label="账户名称" required>
           <el-input v-model="accountEditForm.accountName" placeholder="输入账户名称" />
@@ -1759,7 +1759,7 @@
     </el-dialog>
 
     <!-- 记账对话框 -->
-    <el-dialog v-model="accountTxnDialogVisible" title="记账" width="450px">
+    <el-dialog v-model="accountTxnDialogVisible" title="记账" width="760px">
       <el-form :model="accountTxnForm" label-width="100px">
         <el-form-item label="结算账户" required>
           <el-select v-model="accountTxnForm.accountId" placeholder="请选择账户" style="width: 100%" filterable>
@@ -1788,7 +1788,7 @@
         <el-button type="primary" @click="handleAccountTxnSubmit" :loading="accountTxnLoading">确认</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="dailyAccountDialog" title="选择下账账户" width="760px" :close-on-click-modal="false" :before-close="done => { if (!dailyAccountSubmitting) done() }">
+    <el-dialog v-model="dailyAccountDialog" title="选择下账账户" width="1100px" :close-on-click-modal="false" :before-close="done => { if (!dailyAccountSubmitting) done() }">
       <el-alert title="请为未绑定账户的收款记录选择下账账户。已绑定的沿用原账户。" type="info" :closable="false" />
       <el-table :data="dailyAccountDetails" style="margin-top: 16px">
         <el-table-column prop="order_no" label="业务单号" min-width="170" />
@@ -1825,6 +1825,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import api from '../api'
+import { formDraft } from '../utils/formDraft'
+const workCopy = formDraft('expense')
 import DocumentRemarkEditor from '../components/DocumentRemarkEditor.vue'
 import FinanceBatchBar from '../components/FinanceBatchBar.vue'
 import { saveDraft, loadDraft, clearDraft, cloneDraft } from '../utils/draft'
@@ -3049,7 +3051,15 @@ const parseQuantityInput = (value) => {
   return Number.isFinite(number) ? number : 0
 }
 
-const handleEditExpense = (row) => {
+const handleEditExpense = async (row) => {
+  if (row.status === 'draft') {
+    try {
+      const res = await api.getExpenseDetail(row.expense_id)
+      if (res.code !== 0 || res.data?.status !== 'draft') return ElMessage.warning('单据状态已变化，请刷新列表')
+      row = res.data
+    } catch { return ElMessage.error('获取费用草稿失败') }
+  }
+  resetForm()
   expenseAttributionOnly.value = false
   expenseForm.expenseId = row.expense_id || ''
   expenseForm.status = row.status || ''
@@ -3086,6 +3096,7 @@ const handleEditExpense = (row) => {
   legacyAttribution.value = expenseForm.attributionType !== 'STORE' || !!expenseForm.amortizationRange || !expenseForm.affectsStoreProfit ||
     expenseForm.allocationStoreIds.some(id => String(id) !== String(expenseForm.storeId))
   expenseForm.remark = row.remark || ''
+  if (row.status !== 'rejected' && !await restoreExpenseCopy()) return
   expenseDialogVisible.value = true
 }
 
@@ -3147,6 +3158,7 @@ const submitExpenseAllocation = async () => {
 }
 
 const handleSubmitExpenseDraft = async (row) => {
+  if (row.status !== 'rejected' && await workCopy.pending(row.expense_id)) return handleEditExpense(row)
   try {
     await ElMessageBox.confirm(`确认提交费用单草稿 ${row.expense_no}？`, '提交费用单', {
       confirmButtonText: '确认提交',
@@ -3760,6 +3772,7 @@ const openSettlementDialog = async () => {
       ...(distributorIds.length === 1 ? { distributorId: distributorIds[0] } : {})
     })
     await nextTick()
+    if (restoreSettlementDraft()) return
     const selectedIds = new Set(payableIds.map(String))
     unpaidList.value.forEach(item => {
       if (selectedIds.has(String(item.payable_id))) {
@@ -3807,6 +3820,7 @@ const openSingleSettlementDialog = async (row) => {
       payableIds: row.payable_id
     })
     await nextTick()
+    if (restoreSettlementDraft()) return
     if (unpaidList.value.length && settlementTableRef.value) {
       unpaidList.value.forEach(item => {
         if (String(item.payable_id) === String(row.payable_id)) {
@@ -4027,7 +4041,7 @@ const handleSettlementSubmit = async () => {
     })
     if (res.code === 0) {
       ElMessage.success('结算单创建成功')
-      clearDraft(FINANCE_SETTLEMENT_DRAFT_KEY)
+      clearDraft(settlementKey())
       clearPayableSelection()
       settlementDialogVisible.value = false
       await Promise.all([loadPayableData(), loadReimbursementSettlementData()])
@@ -4093,7 +4107,7 @@ const handleSettlementSubmitLegacy = async () => {
 
     if (res.code === 0) {
       ElMessage.success('结算单创建成功')
-      clearDraft(FINANCE_SETTLEMENT_DRAFT_KEY)
+      clearDraft(settlementKey())
       settlementDialogVisible.value = false
       loadPayableData()
     } else {
@@ -4174,40 +4188,31 @@ const resetSettlementForm = () => {
   selectedPayables.value = []
 }
 
+const settlementKey = () => {
+  const ids = [...new Set(unpaidList.value.map(item => String(item.payable_id)))].sort()
+  return FINANCE_SETTLEMENT_DRAFT_KEY + JSON.stringify([settlementForm.supplierId, ids])
+}
+const lineKey = item => JSON.stringify([item.payable_id, item.request_item_id ?? null])
 const saveSettlementDraft = () => {
-  saveDraft(FINANCE_SETTLEMENT_DRAFT_KEY, {
-    settlementForm: cloneDraft(settlementForm),
-    selectedPayableIds: cloneDraft(selectedPayableIds.value),
-    selectedPayableAmounts: cloneDraft(selectedPayables.value.map(row => ({
-      payableId: row.payable_id,
-      requestItemId: row.request_item_id || null,
-      amount: Number(row.settle_amount || 0)
-    })))
+  saveDraft(settlementKey(), {
+    form: settlementForm,
+    amounts: selectedPayables.value.map(row => [lineKey(row), row.settle_amount ?? null])
   })
-  ElMessage.success('草稿已保存')
+  ElMessage.success('已暂存至本机，选择相同应付款可继续填写')
 }
 
 const restoreSettlementDraft = () => {
-  const draft = loadDraft(FINANCE_SETTLEMENT_DRAFT_KEY)
-  if (!draft) return
-  Object.assign(settlementForm, draft.settlementForm || {})
-  const ids = new Set(draft.selectedPayableIds || [])
-  const amountMap = new Map((draft.selectedPayableAmounts || []).map(item => [
-    `${item.payableId}:${item.requestItemId || ''}`,
-    Number(item.amount || 0)
-  ]))
-  unpaidList.value.forEach(item => {
-    if (ids.has(item.payable_id)) {
-      item.settle_amount = amountMap.get(`${item.payable_id}:${item.request_item_id || ''}`) ?? Number(item.available_amount || 0)
-    }
-  })
-  selectedPayables.value = []
-  nextTick(() => {
-    unpaidList.value.forEach(row => {
-      settlementTableRef.value?.toggleRowSelection(row, ids.has(row.payable_id))
-    })
+  const draft = loadDraft(settlementKey())
+  if (!draft) return false
+  Object.assign(settlementForm, draft.form)
+  const amounts = new Map(draft.amounts)
+  unpaidList.value.forEach(row => {
+    const key = lineKey(row)
+    if (amounts.has(key)) row.settle_amount = amounts.get(key)
+    settlementTableRef.value?.toggleRowSelection(row, amounts.has(key))
   })
   ElMessage.success('已恢复上次草稿')
+  return true
 }
 
 const expensePaymentFields = ref(null)
@@ -4215,9 +4220,19 @@ const handleCancelProfitDeduction = async row => {
   try {const {value}=await ElMessageBox.prompt('撤销后恢复原抵扣月份个人毛利，已关账月份不能撤销。请填写原因。','撤销毛利抵扣',{inputValidator:value=>!!String(value||'').trim()||'请填写撤销原因'});await api.cancelExpense(row.expense_id,{reason:value});ElMessage.success('毛利抵扣已撤销');await loadExpenseData()}
   catch(e){if(e!=='cancel'&&e!=='close')ElMessage.error(e.response?.data?.message||e.message)}
 }
-const handleAddExpense = () => {
+async function restoreExpenseCopy() {
+  await Promise.all([loadStores(), loadExpenseTypes()])
+  return workCopy.restore(expenseForm.expenseId, draft => {
+    const { expenseId, status, applicantName } = expenseForm
+    Object.assign(expenseForm, draft, { expenseId, status, applicantName })
+  })
+}
+
+const handleAddExpense = async () => {
   resetForm()
   if (personalExpense.value && stores.value.length === 1) expenseForm.storeId = stores.value[0].store_id
+  restoreExpenseDraft()
+  if (!await restoreExpenseCopy()) return
   expenseDialogVisible.value = true
 }
 
@@ -4394,6 +4409,7 @@ const handleExpenseSubmit = async () => {
     }
     if (res.code === 0) {
       ElMessage.success(res.message || '添加成功')
+      await workCopy.clear(expenseForm.expenseId)
       clearDraft(FINANCE_EXPENSE_DRAFT_KEY)
       expenseDialogVisible.value = false
       loadExpenseData()
@@ -4415,16 +4431,17 @@ const handleDialogClose = () => {
 }
 
 const saveExpenseDraft = () => {
-  if (!validateExpenseForm()) return
+  const rejected = expenseForm.status === 'rejected'
+  if (submitLoading.value || (rejected && !validateExpenseForm())) return
   submitLoading.value = true
-  const data = buildExpensePayload()
-  const request = expenseForm.expenseId
-    ? api.updateExpenseDraft(expenseForm.expenseId, data)
-    : api.saveExpenseDraft(data)
+  const id = expenseForm.expenseId
+  const persist = () => id ? api.updateExpenseDraft(id, buildExpensePayload()) : api.saveExpenseDraft(buildExpensePayload())
+  const incomplete = !expenseForm.storeId || !expenseForm.expenseItems.length ||
+    expenseForm.expenseItems.some(item => !item.expenseTypeId || !(Number(item.amount) > 0))
+  const request = rejected ? persist() : workCopy.save(id, expenseForm, incomplete, persist)
   request.then(res => {
-    if (res.code === 0) {
-      expenseForm.expenseId = res.data?.expenseId || expenseForm.expenseId
-      ElMessage.success(res.message || res.data?.message || '费用单已保存')
+    if (res.privateDraft || res.code === 0) {
+      if (!res.privateDraft) ElMessage.success(res.message || res.data?.message || '费用单已保存')
       clearDraft(FINANCE_EXPENSE_DRAFT_KEY)
       expenseDialogVisible.value = false
       return loadExpenseData()
@@ -4440,6 +4457,7 @@ const saveExpenseDraft = () => {
 const restoreExpenseDraft = () => {
   const draft = loadDraft(FINANCE_EXPENSE_DRAFT_KEY)
   if (!draft) return
+  if (draft.expenseId) return
   Object.assign(expenseForm, draft)
   ElMessage.success('已恢复上次草稿')
 }
@@ -4580,7 +4598,8 @@ const loadAccountTransactions = async () => {
   }
 }
 
-const openAccountTransactionDialog = (row) => {
+const openAccountTransactionDialog = async (row) => {
+  await loadSettlementAccounts()
   accountTxnForm.accountId = row?.account_id || ''
   accountTxnForm.type = 'income'
   accountTxnForm.amount = 0
@@ -4681,6 +4700,7 @@ const saveAccountTxnDraft = () => {
 const restoreAccountTxnDraft = () => {
   const draft = loadDraft(FINANCE_ACCOUNT_TXN_DRAFT_KEY)
   if (!draft) return
+  if (accountTxnForm.accountId && accountTxnForm.accountId !== draft.accountId) return
   Object.assign(accountTxnForm, draft)
   ElMessage.success('已恢复上次草稿')
 }

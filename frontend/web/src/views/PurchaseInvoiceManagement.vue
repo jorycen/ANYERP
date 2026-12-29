@@ -30,7 +30,7 @@
         </template></el-table-column>
       </el-table>
     </el-drawer>
-    <el-dialog v-model="proofVisible" title="核实整张费用发票" width="520px">
+    <el-dialog v-model="proofVisible" title="核实整张费用发票" width="760px">
       <p>{{expenseProof.entryNo}} · 原单 ¥{{expenseProof.amount}} · {{expenseProof.invoiceType}}</p>
       <el-alert type="info" title="仅限单张发票，金额和票种须与原单一致。" :closable="false"/>
       <el-form label-width="105px" style="margin-top:16px">
@@ -156,7 +156,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="settlementDetailVisible" title="结算单采购明细" width="1000px">
+    <el-dialog v-model="settlementDetailVisible" title="结算单采购明细" width="1100px">
       <el-skeleton v-if="settlementDetailLoading" :rows="6" animated />
       <template v-else-if="settlementDetail">
         <el-descriptions :column="2" border size="small">

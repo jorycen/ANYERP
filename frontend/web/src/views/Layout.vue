@@ -67,7 +67,7 @@
     <el-dialog
       v-model="passwordDialogVisible"
       title="修改密码"
-      width="420px"
+      width="550px"
       destroy-on-close
       @closed="resetPasswordForm"
     >
@@ -435,15 +435,13 @@ async function submitPasswordChange() {
 }
 
 .sidebar {
-  --erp-sidebar: #fff;
-  --erp-sidebar-hover: #f1f6fe;
-  border-right: 1px solid #e3ebf5;
+  width: 208px;
   position: relative;
   z-index: 2;
   background: var(--erp-sidebar);
   overflow-y: auto;
   overflow-x: hidden;
-  transition: width .2s ease;
+  transition: width .16s ease;
 }
 
 .sidebar-menu {
@@ -451,36 +449,36 @@ async function submitPasswordChange() {
 }
 
 .sidebar-menu:not(.el-menu--collapse) {
-  width: 224px;
+  width: 100%;
 }
 
 .logo {
   position: sticky;
   top: 0;
   z-index: 3;
-  height: 72px;
+  height: 56px;
   display: flex;
   align-items: center;
   gap: 11px;
   padding: 0 18px;
   background: var(--erp-sidebar);
-  border-bottom: 1px solid #edf1f7;
+  border-bottom: 1px solid #294359;
 }
 
 .logo-mark {
   display: inline-flex;
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
+  border-radius: 5px;
   overflow: hidden;
   background: #fff;
   box-shadow: 0 3px 10px rgba(0, 0, 0, .18);
 }
 
-.logo-mark img { width: 32px; height: 32px; object-fit: contain; }
+.logo-mark img { width: 30px; height: 30px; object-fit: contain; }
 
 .logo-copy {
   display: flex;
@@ -489,19 +487,18 @@ async function submitPasswordChange() {
   line-height: 1.25;
 }
 
-.logo-copy strong { color: #142f55; font-size: 16px; letter-spacing: .08em; }
-.logo-copy span { margin-top: 4px; color: #586d84; font-size: 11px; white-space: nowrap; }
+.logo-copy strong { color: #fff; font-size: 19px; font-weight: 600; letter-spacing: .08em; }
+.logo-copy span { margin-top: 4px; color: #c1d3e2; font-size: 11px; white-space: nowrap; }
 
 .is-sidebar-collapsed .logo { justify-content: center; padding: 0; }
 
 .header {
-  height: 72px;
-  padding: 0 24px;
+  height: 56px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: rgba(255,255,255,.92);
-  backdrop-filter: blur(16px);
+  background: #fff;
   border-bottom: 1px solid var(--erp-border-soft);
   box-shadow: none;
 }
@@ -513,11 +510,11 @@ async function submitPasswordChange() {
 }
 
 .sidebar-toggle {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 1px solid var(--erp-border);
-  border-radius: 8px;
+  border-radius: 4px;
   color: #667085;
   background: #fff;
   cursor: pointer;
@@ -527,12 +524,12 @@ async function submitPasswordChange() {
 .sidebar-toggle:hover { color: var(--erp-primary); border-color: #b9cdfd; background: var(--erp-primary-soft); }
 
 .title-stack { display: flex; flex-direction: column; }
-.title-context { color: #98a2b3; font-size: 11px; line-height: 16px; }
+.title-context { color: #52687a; font-size: 11px; line-height: 16px; }
 .page-title { color: var(--erp-text); font-size: 18px; font-weight: 650; line-height: 26px; }
 
 .main-content {
   min-width: 0;
-  padding: 20px 24px 28px;
+  padding: 20px;
   overflow: auto;
   background: var(--erp-canvas);
 }
@@ -553,78 +550,56 @@ async function submitPasswordChange() {
   gap: 9px;
   min-width: 126px;
   padding: 6px 9px 6px 7px;
-  border-radius: 9px;
+  border-radius: 4px;
   cursor: pointer;
   outline: none;
   transition: background .15s ease;
 }
 
 .user-info:hover { background: #f7f9fc; }
-.user-avatar { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; border-radius: 9px; color: #fff; background: #344054; font-size: 13px; font-weight: 650; }
+.user-avatar { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; border-radius: 4px; color: #fff; background: #344054; font-size: 13px; font-weight: 650; }
 .user-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; line-height: 1.2; }
 .user-copy strong { max-width: 110px; overflow: hidden; color: #344054; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.user-copy small { margin-top: 3px; color: #98a2b3; font-size: 10px; }
-.user-chevron { color: #98a2b3; font-size: 12px; }
+.user-copy small { margin-top: 3px; color: #52687a; font-size: 10px; }
+.user-chevron { color: #52687a; font-size: 12px; }
 
 @media (max-width: 1280px) {
   .header { padding-inline: 18px; }
-  .main-content { padding: 16px 18px 24px; }
-  .role-tag { display: none; }
+  .main-content { padding: 12px; }
+  .header-right { gap: 6px; }
+}
+@media (max-width: 900px) {
+  .header { height: auto; min-height: 56px; padding: 6px 12px; flex-wrap: wrap; }
+  .header-right { flex-wrap: wrap; max-width: 100%; }
+  .main-content { padding: 8px; }
 }
 </style>
 
 <style>
+.is-sidebar-collapsed .sidebar { width: 72px; }
+.sidebar { scrollbar-width: thin; scrollbar-color: #59748a var(--erp-sidebar); }
 .sidebar-menu {
-  padding: 12px 10px 20px;
-  background-color: var(--erp-sidebar) !important;
+  --el-menu-base-level-padding: 12px;
+  --el-menu-level-padding: 16px;
+  --el-menu-text-color: #d1deea;
+  --el-menu-active-color: #fff;
+  --el-menu-bg-color: var(--erp-sidebar);
+  --el-menu-hover-bg-color: var(--erp-sidebar-hover);
+  padding: 12px 8px 20px;
 }
-
-.sidebar-menu.el-menu--collapse { width: 72px; padding-inline: 8px; }
-.sidebar-menu.el-menu--collapse .el-menu-item,
-.sidebar-menu.el-menu--collapse .el-sub-menu__title { padding: 0 16px !important; }
-
-.sidebar-menu .el-menu-item {
-  height: 44px;
-  margin: 3px 0;
-  border-radius: 8px;
-  color: #405574;
-  background-color: transparent !important;
-  font-size: 13px;
+.sidebar-menu.el-menu--collapse { width: 72px; }
+.sidebar-menu :is(.el-menu-item, .el-sub-menu__title) {
+  height: 40px;
+  line-height: 40px;
+  margin-block: 2px;
+  border-radius: 4px;
+  font-size: 14px;
 }
-
-.sidebar-menu .el-menu-item:hover {
-  background-color: var(--erp-sidebar-hover) !important;
-  color: #155aca !important;
-}
-
+.sidebar-menu .el-sub-menu .el-menu-item { min-width: 0; height: 30px; line-height: 30px; }
 .sidebar-menu .el-menu-item.is-active {
-  background-color: #e8f1ff !important;
-  color: #155aca !important;
+  background: var(--erp-sidebar-hover);
+  box-shadow: inset 3px 0 #88bdff;
   font-weight: 600;
 }
-
-.sidebar-menu .el-sub-menu__title {
-  height: 44px;
-  margin: 3px 0;
-  border-radius: 8px;
-  color: #405574 !important;
-  background-color: transparent !important;
-  font-size: 13px;
-}
-
-.sidebar-menu .el-sub-menu__title:hover {
-  background-color: var(--erp-sidebar-hover) !important;
-  color: #155aca !important;
-}
-
-.sidebar-menu .el-menu { background: transparent !important; }
-.sidebar-menu .el-sub-menu .el-menu-item { padding-left: 48px !important; color: #546781; }
 .sidebar-menu .el-icon { font-size: 17px; }
-</style>
-
-<style>
-.sidebar-menu .el-menu-item,
-.sidebar-menu .el-sub-menu__title { height: 40px; line-height: 40px; margin-block: 2px; }
-.sidebar-menu .el-sub-menu .el-menu-item { padding-left: 40px !important; }
-.sidebar { scrollbar-width: thin; scrollbar-color: #c3d0e0 var(--erp-sidebar); }
 </style>

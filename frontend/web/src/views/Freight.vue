@@ -63,7 +63,7 @@
         </el-tab-pane>
       </el-tabs>
     </el-card>
-    <el-dialog v-model="dialogVisible" :title="platformForm.id ? '编辑配送平台' : '新增配送平台'" width="420px">
+    <el-dialog v-model="dialogVisible" :title="platformForm.id ? '编辑配送平台' : '新增配送平台'" width="550px">
       <el-form label-width="90px"><el-form-item label="平台名称"><el-input v-model="platformForm.name" maxlength="64" /></el-form-item><el-form-item label="排序"><el-input-number v-model="platformForm.sortOrder" :min="0" :max="999" /></el-form-item><el-form-item label="状态"><el-switch v-model="platformForm.status" /></el-form-item></el-form>
       <template #footer><el-button @click="dialogVisible = false">取消</el-button><el-button type="primary" @click="savePlatform">保存</el-button></template>
     </el-dialog>

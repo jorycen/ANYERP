@@ -40,7 +40,7 @@
       </div>
     </section>
 
-    <el-dialog v-model="batchAdjustVisible" title="批量调整 CARE 可用金" width="980px" top="5vh" :close-on-click-modal="!batchSubmitting">
+    <el-dialog v-model="batchAdjustVisible" title="批量调整 CARE 可用金" width="1100px" top="5vh" :close-on-click-modal="!batchSubmitting">
       <div class="batch-input-grid">
         <el-form label-position="top">
           <el-form-item label="销售人和目标余额">
@@ -72,7 +72,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="detailVisible" :title="`${detailStaff.name}的 CARE 可用金`" width="900px">
+    <el-dialog v-model="detailVisible" :title="`${detailStaff.name}的 CARE 可用金`" width="1100px">
       <div class="detail-summary">
         <span>获取可用金总额 ¥{{ money(detail.earned) }}</span>
         <span>已使用金额 ¥{{ money(detail.spent) }}</span>
@@ -94,7 +94,7 @@
       </div>
     </el-dialog>
 
-    <el-dialog v-model="adjustVisible" :title="`调整 ${detailStaff.name} 的 CARE 可用金`" width="480px">
+    <el-dialog v-model="adjustVisible" :title="`调整 ${detailStaff.name} 的 CARE 可用金`" width="550px">
       <el-form label-width="90px">
         <el-form-item label="调整方向" required>
           <el-radio-group v-model="adjustForm.type"><el-radio label="income">增加</el-radio><el-radio label="expense">减少</el-radio></el-radio-group>

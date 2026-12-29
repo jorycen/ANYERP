@@ -42,7 +42,7 @@
       <el-checkbox v-if="hasWarning" v-model="confirmBelowCost">我已确认公司定价低于实际采购价，并在原因中说明</el-checkbox>
     </template>
     <template #footer><el-button @click="visible = false">关闭</el-button><el-button type="primary" :disabled="!canApply" :loading="applying" @click="apply">确认调整</el-button></template>
-    <el-dialog v-model="historyVisible" title="库存计价调整记录" width="800px" append-to-body>
+    <el-dialog v-model="historyVisible" title="库存计价调整记录" width="1100px" append-to-body>
       <el-table :data="historyRows" border>
         <el-table-column prop="actor_name" label="操作人" width="100" />
         <el-table-column label="时间" width="170"><template #default="{row}">{{ new Date(row.create_time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) }}</template></el-table-column>

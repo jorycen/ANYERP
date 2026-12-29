@@ -38,7 +38,7 @@
     </el-card>
 
     <!-- 新建/编辑门店对话框 -->
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="500px" @close="handleDialogClose">
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="760px" @close="handleDialogClose">
       <el-form :model="storeForm" label-width="100px">
         <el-form-item label="门店ID" required>
           <el-input v-model="storeForm.storeId" :disabled="!!editStoreId" placeholder="请输入门店ID" />

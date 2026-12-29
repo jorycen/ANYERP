@@ -221,7 +221,7 @@
             </el-table-column>
           </el-table>
 
-          <el-dialog v-model="csChildrenDialog" :title="`${csCurrentParent?.name || ''} 的二级来源`" width="600px">
+          <el-dialog v-model="csChildrenDialog" :title="`${csCurrentParent?.name || ''} 的二级来源`" width="1100px">
             <el-table :data="csCurrentChildren" stripe border size="small">
               <el-table-column prop="sort_order" label="排序" width="60" />
               <el-table-column prop="name" label="名称" min-width="200" />
@@ -435,8 +435,8 @@
     </el-card>
 
     <!-- 新增/编辑用户对话框 -->
-    <el-dialog v-model="userDialogVisible" :title="dialogTitle" width="600px" @close="resetUserForm">
-      <el-form :model="userForm" label-width="100px">
+    <el-dialog v-model="userDialogVisible" :title="dialogTitle" width="1100px" @close="resetUserForm">
+      <el-form class="erp-wide-editor" :model="userForm" label-width="100px">
         <el-form-item label="姓名" required>
           <el-input v-model="userForm.name" placeholder="请输入姓名" />
         </el-form-item>
@@ -487,7 +487,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="goodsTypeDialog" :title="goodsTypeForm.goodsTypeId ? '编辑货型' : '新增货型'" width="560px">
+    <el-dialog v-model="goodsTypeDialog" :title="goodsTypeForm.goodsTypeId ? '编辑货型' : '新增货型'" width="760px">
       <el-form :model="goodsTypeForm" label-width="110px">
         <el-form-item label="货型名称" required><el-input v-model="goodsTypeForm.name" placeholder="如：服务商全资源货" /></el-form-item>
         <el-form-item label="资源子内容">
@@ -502,7 +502,7 @@
       <template #footer><el-button @click="goodsTypeDialog=false">取消</el-button><el-button type="primary" :loading="submitLoading" @click="saveGoodsType">保存</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="resourceCategoryDialog" :title="resourceCategoryForm.categoryId ? '编辑资源子内容' : '新增资源子内容'" width="560px">
+    <el-dialog v-model="resourceCategoryDialog" :title="resourceCategoryForm.categoryId ? '编辑资源子内容' : '新增资源子内容'" width="1100px">
       <el-form :model="resourceCategoryForm" label-width="120px">
         <el-form-item label="类别名称" required><el-input v-model="resourceCategoryForm.name" /></el-form-item>
         <el-form-item label="简称"><el-input v-model="resourceCategoryForm.shortName" /></el-form-item>
@@ -539,7 +539,7 @@
       <template #footer><el-button @click="resourceCategoryDialog=false">取消</el-button><el-button type="primary" :loading="submitLoading" @click="saveResourceCategory">保存</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="customerSourceDialogVisible" :title="csDialogTitle" width="500px" @close="resetCsForm">
+    <el-dialog v-model="customerSourceDialogVisible" :title="csDialogTitle" width="550px" @close="resetCsForm">
       <el-form :model="csForm" label-width="80px">
         <el-form-item label="名称" required>
           <el-input v-model="csForm.name" placeholder="请输入客户来源名称" />
@@ -555,7 +555,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="paymentMethodDialogVisible" :title="pmDialogTitle" width="900px" @close="resetPmForm">
+    <el-dialog v-model="paymentMethodDialogVisible" :title="pmDialogTitle" width="1100px" @close="resetPmForm">
       <el-form :model="pmForm" label-width="130px">
         <el-form-item label="名称" required>
           <el-input v-model="pmForm.name" placeholder="收款方式名称，例如抖音优惠券" />
@@ -649,7 +649,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="saMgmtDialogVisible" title="结算账号管理" width="700px" @close="handleSaMgmtClose">
+    <el-dialog v-model="saMgmtDialogVisible" title="结算账号管理" width="1100px" @close="handleSaMgmtClose">
       <div style="margin-bottom: 12px">
         <el-button type="primary" @click="openSettlementAccountDialog(null)">新增结算账号</el-button>
       </div>
@@ -672,7 +672,7 @@
         </el-table-column>
       </el-table>
 
-      <el-dialog v-model="saFormDialogVisible" :title="saDialogTitle" width="500px" append-to-body @close="resetSaForm">
+      <el-dialog v-model="saFormDialogVisible" :title="saDialogTitle" width="1100px" append-to-body @close="resetSaForm">
         <el-form :model="saForm" label-width="80px">
           <el-form-item label="账号名称" required>
             <el-input v-model="saForm.accountName" placeholder="请输入账号名称" />
@@ -718,7 +718,7 @@
       </el-dialog>
     </el-dialog>
 
-    <el-dialog v-model="supplementItemDialogVisible" :title="siDialogTitle" width="500px" @close="resetSiForm">
+    <el-dialog v-model="supplementItemDialogVisible" :title="siDialogTitle" width="550px" @close="resetSiForm">
       <el-form :model="siForm" label-width="80px">
         <el-form-item label="名称" required>
           <el-input v-model="siForm.name" placeholder="请输入项目名称" />
@@ -743,7 +743,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="expenseTypeDialogVisible" :title="etDialogTitle" width="520px" @close="resetEtForm">
+    <el-dialog v-model="expenseTypeDialogVisible" :title="etDialogTitle" width="550px" @close="resetEtForm">
       <el-form :model="etForm" label-width="90px">
         <el-form-item label="类型名称" required>
           <el-input v-model="etForm.name" placeholder="如：差旅费、办公费、招待费" />
@@ -766,7 +766,7 @@
     </el-dialog>
 
     <!-- 分类字段编辑对话框 -->
-    <el-dialog v-model="cfDialogVisible" :title="cfDialogTitle" width="500px" @close="cfResetFieldForm">
+    <el-dialog v-model="cfDialogVisible" :title="cfDialogTitle" width="760px" @close="cfResetFieldForm">
       <el-form :model="cfFieldForm" label-width="80px">
         <el-form-item label="字段名" required>
           <el-input v-model="cfFieldForm.field_label" placeholder="如：品牌" />
@@ -801,7 +801,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="cfCategoryDialogVisible" :title="cfCategoryDialogTitle" width="460px" @close="cfResetCategoryForm">
+    <el-dialog v-model="cfCategoryDialogVisible" :title="cfCategoryDialogTitle" width="550px" @close="cfResetCategoryForm">
       <el-form :model="cfCategoryForm" label-width="90px">
         <el-form-item label="上级分类">
           <el-input :model-value="cfCategoryParentName" disabled />
@@ -819,7 +819,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="locationDialogVisible" :title="locationDialogTitle" width="520px" @close="resetLocationForm">
+    <el-dialog v-model="locationDialogVisible" :title="locationDialogTitle" width="760px" @close="resetLocationForm">
       <el-form :model="locationForm" label-width="90px">
         <el-form-item label="库位类型" required>
           <el-select v-model="locationForm.type" :disabled="!!editingLocationId" style="width: 100%" @change="handleLocationTypeChange">
@@ -900,7 +900,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="roleDialogVisible" :title="roleDialogTitle" width="500px" @close="resetRoleForm">
+    <el-dialog v-model="roleDialogVisible" :title="roleDialogTitle" width="550px" @close="resetRoleForm">
       <el-form :model="roleForm" label-width="100px">
         <el-form-item label="角色名称" required>
           <el-input v-model="roleForm.name" placeholder="请输入角色名称" />
@@ -917,7 +917,7 @@
     </el-dialog>
 
     <!-- 角色菜单权限对话框 -->
-    <el-dialog v-model="menuDialogVisible" title="菜单权限" width="400px">
+    <el-dialog v-model="menuDialogVisible" title="菜单权限" width="550px">
       <el-form label-width="100px">
         <el-form-item label="角色">{{ currentRole?.name }}</el-form-item>
         <el-alert type="info" :closable="false" title="商城管理可独立授权，不增加线下门店权限。推荐管理仍需全部门店权限。库存经营阈值仅限管理员和老板。" />

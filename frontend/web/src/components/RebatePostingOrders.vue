@@ -106,7 +106,7 @@
       @current-change="load"
     />
 
-    <el-dialog v-model="linkVisible" title="选择待下账返利并关联" width="1050px">
+    <el-dialog v-model="linkVisible" title="选择待下账返利并关联" width="1100px">
       <el-alert
         :title="`已选 ${selectedPostingRows.length} 张已上账返利单，可关联余额 ¥${money(selectedPostingRemaining)}`"
         type="warning"
@@ -145,7 +145,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="createVisible" title="登记已上账返利" width="540px" @closed="resetForm">
+    <el-dialog v-model="createVisible" title="登记已上账返利" width="760px" @closed="resetForm">
       <el-form label-width="95px">
         <el-form-item label="到账日期" required>
           <el-date-picker v-model="form.postingDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />

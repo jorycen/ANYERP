@@ -503,7 +503,7 @@
     </el-card>
 
     <!-- 新建/编辑商品对话框（内嵌条码管理） -->
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="750px" @close="handleDialogClose">
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="1100px" @close="handleDialogClose">
       <el-form :model="productForm" label-width="100px">
         <el-row :gutter="20">
           <el-col :span="12">
@@ -698,7 +698,7 @@
     </el-dialog>
 
     <!-- 分类编辑对话框 -->
-    <el-dialog v-model="categoryDialogVisible" :title="categoryDialogTitle" width="450px" @close="resetCategoryForm">
+    <el-dialog v-model="categoryDialogVisible" :title="categoryDialogTitle" width="550px" @close="resetCategoryForm">
       <el-form :model="categoryForm" label-width="80px">
         <el-form-item label="父级分类">
           <el-input :model-value="categoryParentName" disabled />
@@ -738,7 +738,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="priceImportDialogVisible" title="批量导入定价" width="700px">
+    <el-dialog v-model="priceImportDialogVisible" title="批量导入定价" width="1100px">
       <div class="import-tips">
         <p>填写商品编码或厂商编码，二者任填一个即可。厂商编码对应多个商品时会同步更新全部商品。</p>
         <p>可更新定价、零售价和最低售价；空价格按0导入并立即生效。成本不在定价模板中维护，请使用刷新成本。</p>
@@ -811,7 +811,7 @@
     </el-dialog>
 
     <!-- 导入结果 -->
-    <el-dialog v-model="importResultVisible" title="导入结果" width="800px">
+    <el-dialog v-model="importResultVisible" title="导入结果" width="1100px">
       <el-alert :type="importResultAlertType" style="margin-bottom: 16px;">
         <template v-if="!isImportTaskFinished">
           文件格式校验通过，已提交后台处理。当前状态：<strong>{{ importTaskStatusText }}</strong>
@@ -842,7 +842,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="priceHistoryVisible" :title="`价格历史 - ${priceHistoryProduct?.product_code || ''}`" width="960px">
+    <el-dialog v-model="priceHistoryVisible" :title="`价格历史 - ${priceHistoryProduct?.product_code || ''}`" width="1100px">
       <el-table :data="priceHistoryData" stripe border v-loading="priceHistoryLoading" max-height="420">
         <el-table-column prop="price_field_label" label="字段" width="100" />
         <el-table-column label="调整前" width="110">
@@ -2314,7 +2314,7 @@ watch(() => route.path, syncTabFromRoute)
   padding: 16px 18px;
   border: 1px solid #e7edf5;
   border-radius: 12px;
-  background: linear-gradient(135deg, #f8fbff 0%, #f4f7fb 100%);
+  background: var(--erp-surface);
 }
 .category-toolbar-title { color: #1f2937; font-size: 16px; font-weight: 700; line-height: 24px; }
 .category-toolbar-subtitle { margin-top: 3px; color: #8a97a8; font-size: 12px; }
@@ -2348,7 +2348,7 @@ watch(() => route.path, syncTabFromRoute)
 .category-row.level-1 {
   min-height: 54px;
   border-color: #d9e7f8;
-  background: linear-gradient(90deg, #eef6ff 0%, #fff 42%);
+  background: var(--erp-surface);
 }
 .category-row.level-2 { background: #fff; }
 .category-row.level-3, .category-row.level-4 { min-height: 44px; background: #fbfcfe; }

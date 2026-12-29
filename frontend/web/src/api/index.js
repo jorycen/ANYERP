@@ -264,6 +264,9 @@ function exportPaymentWorkbook(path, params, fileName) {
 }
 
 export default {
+  readFormDraft: (kind, id) => api.get(`/form-drafts/${kind}/${encodeURIComponent(id)}`),
+  writeFormDraft: (kind, id, data) => api.put(`/form-drafts/${kind}/${encodeURIComponent(id)}`, data),
+  draftPriceStatus: productIds => api.post('/purchase/draft-price-status', { productIds }),
   assetOptions: () => api.get('/fixed-assets/options'),
   assetList: params => api.get('/fixed-assets/list', { params }),
   assetHistory: code => api.get('/fixed-assets/' + code + '/history'),

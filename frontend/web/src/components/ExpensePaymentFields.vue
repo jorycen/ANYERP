@@ -8,7 +8,7 @@
     <el-form-item v-if="accounts.length > 1" label="收款账户"><el-select :model-value="recipient.accountId" @change="chooseAccount"><el-option v-for="row in accounts" :key="row.account_id" :value="row.account_id" :label="accountText(row)" /></el-select></el-form-item>
     <el-form-item label="收款账号" required><el-input :model-value="paymentText" type="textarea" :rows="4" maxlength="2000" placeholder="填写收款账户名称、开户银行、账号等付款信息" @update:model-value="manualAccount" /></el-form-item>
   </template>
-  <el-dialog v-model="searchVisible" title="查询公司合作伙伴" width="600px" append-to-body>
+  <el-dialog v-model="searchVisible" title="查询公司合作伙伴" width="1100px" append-to-body>
     <el-input v-model="keyword" placeholder="输入合作伙伴名称" clearable @keyup.enter="search(keyword)"><template #append><el-button @click="search(keyword)">查询</el-button></template></el-input>
     <el-table v-loading="searching" :data="matches" max-height="350" @row-dblclick="chooseSupplier($event.supplier_id)">
       <el-table-column prop="name" label="供应商名称" /><el-table-column label="操作" width="80"><template #default="{ row }"><el-button link type="primary" @click="chooseSupplier(row.supplier_id)">选择</el-button></template></el-table-column>

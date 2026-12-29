@@ -202,7 +202,7 @@
       </el-tab-pane>
     </el-tabs>
 
-    <el-dialog v-model="categoryManagementVisible" title="权益类型管理" width="900px">
+    <el-dialog v-model="categoryManagementVisible" title="权益类型管理" width="1100px">
       <div class="category-management-header">
         <el-button type="primary" @click="openCategoryEditor()">添加权益类型</el-button>
       </div>
@@ -224,7 +224,7 @@
       </el-table>
     </el-dialog>
 
-    <el-dialog v-model="categoryEditorVisible" :title="categoryForm.categoryId ? '编辑权益类型' : '添加权益类型'" width="600px">
+    <el-dialog v-model="categoryEditorVisible" :title="categoryForm.categoryId ? '编辑权益类型' : '添加权益类型'" width="1100px">
       <el-form label-width="110px">
         <el-form-item label="权益名称" required><el-input v-model="categoryForm.name" maxlength="128" placeholder="如：教育补贴、销售红包" /></el-form-item>
         <el-form-item label="类型" required>
@@ -248,7 +248,7 @@
       <template #footer><el-button @click="categoryEditorVisible=false">取消</el-button><el-button type="primary" :loading="categorySaving" @click="saveCategory">保存</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="snDialog" title="SN资源权益" width="720px">
+    <el-dialog v-model="snDialog" title="SN资源权益" width="1100px">
       <template v-if="snDetail">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="SN">{{ snDetail.sn?.sn_code }}</el-descriptions-item>
@@ -273,7 +273,7 @@
       <template #footer><el-button @click="snDialog=false">取消</el-button><el-button type="primary" @click="saveSn">保存</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="claimDialog" title="资源套回申请" width="520px">
+    <el-dialog v-model="claimDialog" title="资源套回申请" width="760px">
       <el-form label-width="110px">
         <el-form-item label="SN">{{ claimForm.snCode }}</el-form-item>
         <el-form-item label="套回资源">{{ resourceText(claimForm.resourceType) }}</el-form-item>
@@ -354,7 +354,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="nbPolicyImportDialog" title="上传产品政策表" width="760px" destroy-on-close>
+    <el-dialog v-model="nbPolicyImportDialog" title="上传产品政策表" width="1100px" destroy-on-close>
       <el-alert title="模板仅包含 PN、商品名称、结算价、SO政策、PO政策、其他政策、备注；上传后即时生效。" type="info" :closable="false" style="margin-bottom:14px" />
         <div class="filter-bar" style="margin-bottom:14px">
           <el-button type="primary" plain :loading="nbPolicyTemplateDownloading" @click="downloadNbPolicyTemplate">下载产品政策表模板</el-button>

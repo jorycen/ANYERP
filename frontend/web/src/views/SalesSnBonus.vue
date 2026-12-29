@@ -31,7 +31,7 @@
     </el-table>
     <el-pagination v-model:current-page="page" :total="total" :page-size="20" layout="total, prev, pager, next" @current-change="load" />
 
-    <el-dialog v-model="visible" :title="recovering ? '登记实际追回红包' : '登记微信已发放红包'" width="660px" :close-on-click-modal="false" :before-close="closeDialog">
+    <el-dialog v-model="visible" :title="recovering ? '登记实际追回红包' : '登记微信已发放红包'" width="1100px" :close-on-click-modal="false" :before-close="closeDialog">
       <el-alert :title="recovering ? '仅在实际收回款项后登记；已提交报销须先按原流程撤回处理。' : '请先通过微信实际发给下列主销售。确认登记后按来源门店生成报销草稿，报销收款人为你本人。'" type="info" :closable="false" />
       <el-table :data="chosen" size="small" max-height="220"><el-table-column prop="sn_code" label="SN" /><el-table-column prop="staff_name" label="主销售" /><el-table-column prop="amount" label="原红包金额" /></el-table>
       <el-form label-width="100px" class="payment-form">

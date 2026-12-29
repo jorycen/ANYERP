@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="visible" title="已售商品采购成本补录" width="1000px" :close-on-click-modal="false" destroy-on-close>
+  <el-dialog v-model="visible" title="已售商品采购成本补录" width="1100px" :close-on-click-modal="false" destroy-on-close>
     <p>销售单：{{ settlement?.sourceOrderNo }}　产品端单号：{{ settlement?.entryNo }}</p>
     <el-alert title="按原采购凭据填写每件实际采购成本。保存会更新本单产品端结算及对应退货成本；销售业绩、商品档案和库存成本保持原记录。零成本需明确确认。" type="info" :closable="false" />
     <el-table :data="lines" border style="margin-top:16px">

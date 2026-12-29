@@ -125,7 +125,7 @@
         <el-button v-if="recovery && !recovery.confirmed && !recovery.blocker" type="primary" :loading="saving" :disabled="recoveryReason.trim().length<2" @click="saveRecovery">确认转移 {{ money(recovery.total) }}</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="reviewVisible" :title="`核实依据 · ${selected?.entryNo || ''}`" width="760px" :close-on-click-modal="false">
+    <el-dialog v-model="reviewVisible" :title="`核实依据 · ${selected?.entryNo || ''}`" width="1100px" :close-on-click-modal="false">
       <p>原单据日期：{{ selected?.businessDate }}；状态：{{ selected ? stateText(selected) : '' }}</p><p v-if="selected?.pendingCostReason">{{ selected.pendingCostReason }}</p>
       <el-form label-width="155px" :disabled="selected?.sourceEventKey || selected?.closed || !canReview || selected?.entryType === 'adjustment' || selected?.entryType === 'policy_adjustment'">
         <template v-if="selected?.entryType === 'policy'">
@@ -144,7 +144,7 @@
       <el-table :data="history" border max-height="200"><el-table-column prop="create_time" label="时间" /><el-table-column prop="actor_name" label="核实人" /><el-table-column prop="comment" label="原因" /></el-table>
       <template #footer><el-button @click="reviewVisible=false">关闭</el-button><el-button v-if="canReview && selected?.needsRecovery && !selected?.closed" type="primary" @click="reviewVisible=false;openRecovery(selected)">确认回收成本</el-button><el-button v-if="canReview && !selected?.autoOffset && !selected?.needsRecovery && !selected?.sourceEventKey && !selected?.closed && !['adjustment','policy_adjustment','policy_pending'].includes(selected?.entryType)" type="primary" :loading="saving" @click="saveReview">保存核实依据</el-button></template>
     </el-dialog>
-    <el-dialog v-model="closeVisible" title="全公司月结" width="800px" :close-on-click-modal="false">
+    <el-dialog v-model="closeVisible" title="全公司月结" width="1100px" :close-on-click-modal="false">
       <el-alert title="月结覆盖全部门店及公司费用。核实完成后保存快照，之后通过开放月份的调整记录反映变化。" :closable="false" />
       <el-date-picker v-model="closeMonth" type="month" value-format="YYYY-MM" placeholder="已结束月份" @change="closePreview=null" style="margin:14px 0" /><el-button :loading="saving" @click="previewClose">关账前核对</el-button>
       <p v-if="closePreview">待处理项目：{{ closePreview.blockers.length }}；商品毛利：{{ money(closePreview.summary.grossProfit) }}；政策调整：{{ money(closePreview.summary.policyAdjustment) }}；费用：{{ money(closePreview.summary.operatingExpense) }}</p>
@@ -152,7 +152,7 @@
       <el-input v-model="closeEvidence" type="textarea" placeholder="月结核对依据" style="margin:14px 0" /><el-input v-model="closeReason" placeholder="月结说明" />
       <template #footer><el-button @click="closeVisible=false">关闭</el-button><el-button type="primary" :loading="saving" :disabled="!closePreview || closePreview.blockers.length > 0 || !closeEvidence.trim() || !closeReason.trim()" @click="confirmClose">确认保存月结快照</el-button></template>
     </el-dialog>
-    <el-dialog v-model="adjustVisible" title="开放月份跨期调整" width="730px" :close-on-click-modal="false">
+    <el-dialog v-model="adjustVisible" title="开放月份跨期调整" width="760px" :close-on-click-modal="false">
       <p>原事件：{{ selected?.eventKey }}；原期间：{{ selected?.businessDate }}。正数增加该项目，负数减少；冲回通过另一条调整记录留痕。</p>
       <el-form label-width="145px"><el-form-item label="调整日期"><el-date-picker v-model="adjustForm.businessDate" value-format="YYYY-MM-DD" /></el-form-item>
         <el-form-item v-if="selected?.entryType?.startsWith('policy')" label="政策净损益调整"><el-input-number v-model="adjustForm.policyImpact" :precision="2" /></el-form-item>

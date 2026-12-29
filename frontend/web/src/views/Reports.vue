@@ -87,7 +87,7 @@
             <div>统计时点：{{ inventoryMeta.asOf ? formatDateTime(inventoryMeta.asOf) : '—' }}；明确服务/虚拟项已单列 {{ inventoryMeta.excludedQuantity ?? '—' }} 件；仍保留的实物属性待核对项 {{ inventoryMeta.scopePendingQuantity ?? '—' }} 件。</div>
           </el-popover>
           <el-button v-if="inventoryExcluded.length" link @click="inventoryExcludedVisible=true">查看单列服务/虚拟项</el-button>
-          <el-dialog v-model="inventoryExcludedVisible" title="单列服务/虚拟项（不计入实物汇总）" width="850px"><el-table :data="inventoryExcluded" border><el-table-column prop="storeName" label="门店" width="140" /><el-table-column prop="productName" label="商品" min-width="230" /><el-table-column prop="quantity" label="数量" width="90" /><el-table-column prop="reason" label="单列原因" min-width="180" /></el-table></el-dialog>
+          <el-dialog v-model="inventoryExcludedVisible" title="单列服务/虚拟项（不计入实物汇总）" width="1100px"><el-table :data="inventoryExcluded" border><el-table-column prop="storeName" label="门店" width="140" /><el-table-column prop="productName" label="商品" min-width="230" /><el-table-column prop="quantity" label="数量" width="90" /><el-table-column prop="reason" label="单列原因" min-width="180" /></el-table></el-dialog>
 
           <div class="summary-row">
             <div class="summary-item">在库数量（含范围待核对项）：<strong>{{ inventorySummary.totalCount ?? '—' }}</strong></div>
@@ -425,7 +425,7 @@
       </el-tabs>
     </el-card>
 
-    <el-dialog v-model="adjustmentApplyVisible" title="订单业务纠错申请" width="720px" @closed="resetAdjustmentForm">
+    <el-dialog v-model="adjustmentApplyVisible" title="订单业务纠错申请" width="1100px" @closed="resetAdjustmentForm">
       <el-form label-width="100px">
         <el-form-item label="订单">
           <span>{{ adjustmentOrder?.orderNo }} / {{ adjustmentOrder?.employeeName }}</span>
@@ -1235,7 +1235,7 @@ const exportSalesStatement = async () => {
 </script>
 
 <style scoped>
-.module-tabs :deep(.el-tabs__header) {
+.module-tabs > :deep(.el-tabs__header) {
   display: none;
 }
 

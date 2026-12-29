@@ -10,7 +10,7 @@
     <el-table-column label="操作" width="180"><template #default="{row}"><el-button v-if="row.status==='approved'" link type="primary" :disabled="busy" @click="receive(row)">验收入库</el-button><el-button v-if="['pending','approved'].includes(row.status)" link type="danger" :disabled="busy" @click="cancel(row)">取消</el-button></template></el-table-column>
   </el-table>
   <el-pagination v-model:current-page="page" :total="total" :page-size="20" layout="prev,pager,next,total" @current-change="load" />
-  <el-dialog v-model="visible" title="获赠入库申请" width="650px" :close-on-click-modal="false">
+  <el-dialog v-model="visible" title="获赠入库申请" width="760px" :close-on-click-modal="false">
     <el-form label-width="110px">
       <el-form-item label="入库门店"><el-select v-model="form.storeId"><el-option v-for="store in stores" :key="store.store_id" :label="store.name" :value="store.store_id" /></el-select></el-form-item>
       <el-form-item label="赠送方及依据"><el-input v-model="form.reason" type="textarea" /></el-form-item>

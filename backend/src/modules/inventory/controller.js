@@ -1837,6 +1837,9 @@ async function getList(ctx) {
     const storeIds = stores.map(s => s.store_id);
 
     const productWhere = { is_deleted: 0, status: 1 };
+    if (transferScope && ctx.query.draftProductIds) {
+      productWhere.product_id = { [Op.in]: String(ctx.query.draftProductIds).split(',').filter(Boolean).slice(0, 50) };
+    }
     let historicalSnProductIds = [];
     if (category) productWhere.category = category;
     const search = productSearch.expressions(sequelize, keyword, 'Product', storeIds);

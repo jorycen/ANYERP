@@ -514,7 +514,7 @@
     </el-dialog>
 
     <!-- 选择采购单对应的待入库单 -->
-    <el-dialog v-model="inboundSelectionVisible" title="选择待入库单" width="720px">
+    <el-dialog v-model="inboundSelectionVisible" title="选择待入库单" width="1100px">
       <div v-if="currentInboundRequest" class="mb-10">
         采购单：{{ currentInboundRequest.request_no }}
         <span v-if="currentInboundRequest.express_no"> · 快递单号 {{ currentInboundRequest.express_no }}</span>
@@ -536,7 +536,7 @@
     </el-dialog>
 
     <!-- 撤销对话框 -->
-    <el-dialog v-model="usedProductDialogVisible" title="新建二手商品" width="560px" @close="resetUsedProductForm">
+    <el-dialog v-model="usedProductDialogVisible" title="新建二手商品" width="1100px" @close="resetUsedProductForm">
       <el-form :model="usedProductForm" label-width="150px">
         <el-form-item label="商品名称" required>
           <el-input v-model="usedProductForm.name" placeholder="请输入二手商品名称" />
@@ -572,7 +572,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="revokeDialogVisible" title="撤销采购申请" width="500px">
+    <el-dialog v-model="revokeDialogVisible" title="撤销采购申请" width="550px">
       <el-form :model="revokeForm" label-width="100px">
         <el-form-item label="撤销备注">
           <el-input v-model="revokeForm.comment" type="textarea" rows="3" placeholder="请输入撤销备注" />
@@ -585,7 +585,7 @@
     </el-dialog>
 
     <!-- 采购申请按商品撤单 -->
-    <el-dialog v-model="adjustmentDialogVisible" title="采购申请撤单" width="1000px" @close="resetAdjustmentForm">
+    <el-dialog v-model="adjustmentDialogVisible" title="采购申请撤单" width="1100px" @close="resetAdjustmentForm">
       <div v-if="adjustmentRequest" class="adjustment-summary">
         <el-alert
           title="撤单将生成负向应付。"
@@ -661,7 +661,7 @@
     </el-dialog>
 
     <!-- 审批对话框 -->
-    <el-dialog v-model="approveDialogVisible" title="审批采购申请" width="760px">
+    <el-dialog v-model="approveDialogVisible" title="审批采购申请" width="1100px">
       <template v-if="!purchaseApprovalEdit">
         <p>{{ currentRequest?.request_no }}　{{ currentRequest?.supplier_name }}　{{ currentRequest?.apply_user }}</p>
         <el-skeleton :rows="3" animated />
@@ -686,7 +686,7 @@
     </el-dialog>
 
     <!-- 门店分配对话框 -->
-    <el-dialog v-model="allocateDialogVisible" title="分配门店" width="700px" @close="handleAllocateDialogClose">
+    <el-dialog v-model="allocateDialogVisible" title="分配门店" width="1100px" @close="handleAllocateDialogClose">
       <div style="margin-bottom: 16px;">
         <span style="font-weight: bold;">商品：{{ currentAllocateProduct?.productName || '-' }}</span>
         <span style="margin-left: 24px; font-weight: bold;">总数量：{{ currentAllocateProduct?.quantity || 0 }}</span>
@@ -724,7 +724,7 @@
     </el-dialog>
 
     <!-- 门店库位分配对话框 -->
-    <el-dialog v-model="locationAllocateDialogVisible" title="分配库位" width="620px" @close="handleLocationAllocateDialogClose">
+    <el-dialog v-model="locationAllocateDialogVisible" title="分配库位" width="1100px" @close="handleLocationAllocateDialogClose">
       <div style="margin-bottom: 16px;">
         <span style="font-weight: bold;">门店：{{ currentLocationAllocateStore?.storeName || '-' }}</span>
         <span style="margin-left: 24px; font-weight: bold;">门店数量：{{ currentLocationAllocateStore?.quantity || 0 }}</span>
@@ -746,7 +746,7 @@
     </el-dialog>
 
     <!-- 供应商对话框 -->
-    <el-dialog v-model="supplierDialogVisible" :title="supplierDialogTitle" width="860px" @close="handleSupplierDialogClose">
+    <el-dialog v-model="supplierDialogVisible" :title="supplierDialogTitle" width="1100px" @close="handleSupplierDialogClose">
       <el-form :model="supplierForm" label-width="100px">
         <el-form-item label="供应商名称" required>
           <el-input v-model="supplierForm.name" placeholder="请输入供应商名称" />
@@ -837,6 +837,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import PurchaseBasisFields from '../components/PurchaseBasisFields.vue'
 import {isZeroPrice} from '../utils/purchaseApproval'
 import api from '../api'
+import { formDraft } from '../utils/formDraft'
+const workCopy = formDraft('purchase')
 import DocumentRemarkEditor from '../components/DocumentRemarkEditor.vue'
 import { mergePurchaseProductOptions } from '../utils/purchaseProducts'
 import PurchaseApprovalEditor from '../components/PurchaseApprovalEditor.vue'
@@ -1364,6 +1366,11 @@ const handleCreate = async () => {
   resetForm()
   editingRequestId.value = ''
   restorePurchaseRequestDraft()
+  if (!await workCopy.restore('', draft => Object.assign(requestForm, draft))) return
+  supplierSearchKeyword.value = ''
+  try {
+    await Promise.all([refreshDraftPrices(), loadAllSuppliers(), loadRebateBalance(requestForm.supplierId)])
+  } catch { return ElMessage.error('刷新采购资料失败，请重试') }
   requestDialogVisible.value = true
 }
 
@@ -1387,6 +1394,7 @@ const handleEditDraft = async (row) => {
       return
     }
     const request = res.data
+    if (request.status !== 'draft') return ElMessage.warning('采购申请状态已变化，请刷新列表')
     editingRequestId.value = request.request_id
     draftPurchaseStoreId.value = request.store_id || ''
     requestForm.supplierId = request.supplier_id || ''
@@ -1415,7 +1423,11 @@ const handleEditDraft = async (row) => {
       ,directInboundSnCode: item.direct_inbound_sn_code || ''
       ,newProductPayload: item.new_product_payload || null
     }))
-    await loadRebateBalance(request.supplier_id)
+    if (!await workCopy.restore(request.request_id, draft => Object.assign(requestForm, draft))) return
+    allStoresLoaded.value = false
+    supplierSearchKeyword.value = ''
+    await Promise.all([loadAllStores(), loadAllSuppliers(), loadResourceOptions(), loadGoodsTypeOptions(),
+      refreshDraftPrices(), loadRebateBalance(requestForm.supplierId)])
     requestDialogVisible.value = true
   } catch (err) {
     ElMessage.error(err.response?.data?.message || '获取采购申请详情失败')
@@ -1446,6 +1458,7 @@ const confirmPurchaseSoPolicies = async (items = []) => {
 }
 
 const handleSubmitDraft = async (row) => {
+  if (await workCopy.pending(row.request_id)) return handleEditDraft(row)
   try {
     const detailResponse = await api.getPurchaseRequestDetail(row.request_id)
     const detail = detailResponse.data?.data || detailResponse.data || {}
@@ -1993,6 +2006,7 @@ const selectAllAdjustmentRows = () => {
 }
 
 const hasCompanyPrice = (item) => {
+  if (item?.productId && item.priceCheckedFor === item.productId) return item.hasCurrentPrice
   const product = products.value.find(row => String(row.product_id) === String(item?.productId || ''))
   return Number(product?.standard_price || 0) > 0
 }
@@ -2112,31 +2126,16 @@ const validateItemAllocation = (item, index) => {
   return true
 }
 
-const validateDraftForm = () => {
-  if (requestForm.items.length === 0) {
-    ElMessage.warning('请添加商品')
-    return false
+const refreshDraftPrices = async () => {
+  const ids = [...new Set(requestForm.items.map(item => item.productId).filter(Boolean))]
+  if (!ids.length) return
+  const res = await api.draftPriceStatus(ids)
+  if (res.code !== 0) throw new Error(res.message)
+  const flags = new Map(res.data.map(row => [String(row.id), row.available]))
+  for (const item of requestForm.items) {
+    item.priceCheckedFor = item.productId
+    item.hasCurrentPrice = flags.get(String(item.productId)) === true
   }
-  for (const [index, item] of requestForm.items.entries()) {
-    if ((!item.isUsedProduct && !item.productId) || (item.isUsedProduct && !String(item.productName || '').trim()) || toNumber(item.price) < 0 || toQuantity(item.quantity) <= 0) {
-      ElMessage.warning(`请完善第${index + 1}个商品的名称、价格和数量`)
-      return false
-    }
-    if (item.grossProfitCostMode === 'COMPANY_PRICE' && (!item.productId || !hasCompanyPrice(item))) {
-      ElMessage.warning(`商品「${item.productName || `第${index + 1}项商品`}」选择了按公司定价，但没有有效公司定价`)
-      return false
-    }
-    if (item.isUsedProduct && item.directInbound && (toQuantity(item.quantity) !== 1 || !String(item.directInboundSnCode || '').trim())) {
-      ElMessage.warning(`二手商品“${item.productName || index + 1}”勾选审批完成及入库时，必须填写SN号且数量为1`)
-      return false
-    }
-    if (item.isUsedProduct && item.directInbound && !String(item.pnCode || '').trim()) {
-      ElMessage.warning(`二手商品“${item.productName || index + 1}”勾选审批完成及入库时必须填写PN码`)
-      return false
-    }
-    if (!validateItemAllocation(item, index)) return false
-  }
-  return true
 }
 
 const handleSubmit = async () => {
@@ -2205,6 +2204,7 @@ const handleSubmit = async () => {
     }
     if (res.code === 0) {
       ElMessage.success('提交成功')
+      await workCopy.clear(editingRequestId.value)
       clearDraft(PURCHASE_REQUEST_DRAFT_KEY)
       requestDialogVisible.value = false
       loadData()
@@ -2315,15 +2315,20 @@ const saveUsedProduct = () => {
 }
 
 const savePurchaseRequestDraft = async () => {
-  if (!validateDraftForm()) return
+  if (submitLoading.value) return
   submitLoading.value = true
   try {
-    const data = buildPurchaseRequestPayload()
-    const res = editingRequestId.value
-      ? await api.updatePurchaseRequestDraft(editingRequestId.value, data)
-      : await api.savePurchaseRequestDraft(data)
-    if (res.code === 0) {
-      ElMessage.success('采购申请草稿已保存')
+    const id = editingRequestId.value
+    const incomplete = !requestForm.items.length || requestForm.items.some(item =>
+      (!item.isUsedProduct && !item.productId) || (item.isUsedProduct && !item.productName) ||
+      item.price == null || item.price === '' || !(Number(item.quantity) > 0) ||
+      toNumber(item.rebateDeduction) > itemSubtotal(item))
+    const res = await workCopy.save(id, requestForm, incomplete, () => {
+      const data = buildPurchaseRequestPayload()
+      return id ? api.updatePurchaseRequestDraft(id, data) : api.savePurchaseRequestDraft(data)
+    })
+    if (res.privateDraft || res.code === 0) {
+      if (!res.privateDraft) ElMessage.success('采购申请草稿已保存')
       clearDraft(PURCHASE_REQUEST_DRAFT_KEY)
       requestDialogVisible.value = false
       editingRequestId.value = ''

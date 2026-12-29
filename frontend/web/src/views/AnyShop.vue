@@ -540,9 +540,17 @@ h2 {
   margin: 0;
 }
 .stats {
-  background: #f3f7fd;
-  padding: 20px;
-  border-radius: 10px;
+  padding: 12px 0;
+  border-block: 1px solid var(--erp-border);
+  gap: 0;
+}
+.stats > div + div { border-left: 1px solid var(--erp-border); padding-left: 16px; }
+.stats strong { font-size: 24px; line-height: 32px; margin-top: 4px; color: var(--erp-text); }
+.tools { gap: 8px 12px; margin-bottom: 12px; }
+.tools .el-button + .el-button { margin-left: 0; }
+@media (max-width: 760px) {
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  .stats > div:nth-child(odd) { border-left: 0; padding-left: 0; }
 }
 .stats > div {
   flex: 1;

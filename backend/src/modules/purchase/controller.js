@@ -3414,3 +3414,11 @@ module.exports = {
     buildPurchaseDocumentRelations
   }
 };
+
+// Resolve all selected IDs, including products outside the picker page.
+module.exports.draftPriceStatus = async ctx => {
+  const ids = ctx.request.body.productIds;
+  if (!Array.isArray(ids) || ids.some(id => !['string', 'number'].includes(typeof id))) ctx.throw(400);
+  const products = await loadPurchaseProductSnapshots(ids.map(productId => ({ productId })));
+  ctx.body = ids.map(id => ({ id, available: Number(products.get(String(id))?.ProductPrice?.standard_price) > 0 }));
+};

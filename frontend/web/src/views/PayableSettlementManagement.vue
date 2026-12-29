@@ -123,7 +123,7 @@
       />
     </el-card>
 
-    <el-dialog v-model="detailVisible" title="应付结算单详情" width="900px" destroy-on-close>
+    <el-dialog v-model="detailVisible" title="应付结算单详情" width="1100px" destroy-on-close>
       <div v-if="detail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="结算单号">{{ detail.settlement_no || '-' }}</el-descriptions-item>
@@ -187,7 +187,7 @@
       </div>
     </el-dialog>
 
-    <el-dialog v-model="sourceDetailVisible" destroy-on-close title="采购单详情" width="900px">
+    <el-dialog v-model="sourceDetailVisible" destroy-on-close title="采购单详情" width="1100px">
       <div v-if="sourceDetail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="采购单号">{{ sourceDetail.request_no || '-' }}</el-descriptions-item>
@@ -206,7 +206,7 @@
       </div>
     </el-dialog>
 
-    <el-dialog v-model="draftVisible" title="编辑结算单草稿" width="900px" :close-on-click-modal="false">
+    <el-dialog v-model="draftVisible" title="编辑结算单草稿" width="1100px" :close-on-click-modal="false">
       <template v-if="draftForm">
         <el-alert type="info" :closable="false" title="保存后仍为草稿。重新提交将从第一级审批开始，保留原审批记录。" />
         <p>结算单：{{ draftForm.settlement_no }}　收款方：{{ draftForm.payee_name || draftForm.supplier_name }}</p>
@@ -229,12 +229,12 @@
         </el-table>
         <p>结算合计：¥{{ money(draftTotal) }} <span v-if="Number(draftForm.rebate_deduction) > 0">（保留已分配返利 ¥{{ money(draftForm.rebate_deduction) }}）</span></p>
       </template>
-      <template #footer><el-button @click="draftVisible=false">取消</el-button><el-button type="primary" :loading="draftSaving" :disabled="!draftForm?.items?.length" @click="saveDraft">保存草稿</el-button></template>
+      <template #footer><el-button @click="draftVisible=false">取消</el-button><el-button type="primary" :loading="draftSaving" @click="saveDraft">保存草稿</el-button></template>
     </el-dialog>
 
 
 
-    <el-dialog v-model="paymentVisible" title="部分付款" width="560px">
+    <el-dialog v-model="paymentVisible" title="部分付款" width="760px">
       <el-descriptions v-if="paymentSettlement" :column="1" border size="small">
         <el-descriptions-item label="结算单号">{{ paymentSettlement.settlement_no }}</el-descriptions-item>
         <el-descriptions-item label="对方收款单位">{{ counterpartyCompany(paymentSettlement) }}</el-descriptions-item>
@@ -266,6 +266,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
+import { formDraft } from '../utils/formDraft'
+const workCopy = formDraft('settlement')
 import DocumentRemarkEditor from '../components/DocumentRemarkEditor.vue'
 import FinanceBatchBar from '../components/FinanceBatchBar.vue'
 
@@ -289,6 +291,15 @@ async function editDraft(row) {
   try {
     const res = await api.getSettlementDraft(row.settlement_id)
     draftForm.value = { ...res.data, newAccountId: '', items: (res.data.items || []).map(item => ({ ...item, originalAmount: Number(item.amount), amount: Number(item.amount) })) }
+    if (!await workCopy.restore(row.settlement_id, saved => {
+      const form = draftForm.value
+      const amounts = new Map(saved.items.map(item => [String(item.itemId), item.amount]))
+      form.items = form.items.filter(item => amounts.has(String(item.item_id)))
+      form.items.forEach(item => { item.amount = amounts.get(String(item.item_id)) })
+      form.remark = saved.remark
+      form.newAccountId = saved.newAccountId
+      if (form.items.length !== amounts.size) ElMessage.warning('结算来源已变化，请核对明细')
+    })) return
     draftVisible.value = true
   } catch (error) { ElMessage.error(error.response?.data?.message || '加载草稿失败') }
 }
@@ -296,9 +307,15 @@ async function saveDraft() {
   draftSaving.value = true
   try {
     const form = draftForm.value
-    const res = await api.updateSettlementDraft(form.settlement_id, { remark: form.remark,
-      items: form.items.map(item => ({ itemId: item.item_id, amount: item.amount })), ...(form.newAccountId ? { supplierAccountId: form.newAccountId } : {}) })
-    ElMessage.success(res.message || '草稿已保存'); draftVisible.value = false
+    const items = form.items.map(item => ({ itemId: item.item_id, amount: item.amount ?? null }))
+    const snapshot = { items, remark: form.remark, newAccountId: form.newAccountId }
+    const incomplete = !items.length || items.some(item => item.amount == null)
+    const res = await workCopy.save(form.settlement_id, snapshot, incomplete, () =>
+      api.updateSettlementDraft(form.settlement_id, { remark: form.remark, items,
+        ...(form.newAccountId ? { supplierAccountId: form.newAccountId } : {}) }))
+    if (!res.privateDraft && res.code !== 0) return ElMessage.error(res.message || '保存草稿失败')
+    if (!res.privateDraft) ElMessage.success(res.message || '草稿已保存')
+    draftVisible.value = false
     if (detail.value?.settlement_id === form.settlement_id) detailVisible.value = false
     await loadData()
   } catch (error) { ElMessage.error(error.response?.data?.message || '保存草稿失败') }
@@ -440,6 +457,7 @@ const syncSettlementRemark = remark => {
 }
 
 const submit = async row => {
+  if (await workCopy.pending(row.settlement_id)) return editDraft(row)
   try {
     await ElMessageBox.confirm(`确认提交结算单 ${row.settlement_no}？`, '提交结算单', { type: 'warning' })
     const res = await api.submitSettlement({ settlementId: row.settlement_id })

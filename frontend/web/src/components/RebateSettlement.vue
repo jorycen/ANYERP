@@ -134,7 +134,7 @@
     />
 
     <RebatePolicyDetail ref="policyDetail" />
-    <el-dialog v-model="createVisible" title="新增手工返利入池" width="520px" @closed="resetForm">
+    <el-dialog v-model="createVisible" title="新增手工返利入池" width="760px" @closed="resetForm">
       <el-form label-width="90px">
         <el-form-item label="来源类型">
           <el-input model-value="厂商承诺手工返利" disabled />
@@ -172,7 +172,7 @@
 
 
 
-    <el-dialog v-model="reconcileVisible" :title="reconcileMode === 'batch' ? '批量关联已上账返利' : '关联已上账返利'" width="980px">
+    <el-dialog v-model="reconcileVisible" :title="reconcileMode === 'batch' ? '批量关联已上账返利' : '关联已上账返利'" width="1100px">
       <el-alert
         :title="reconcileMode === 'batch'
           ? `已选 ${selectedSettlements.length} 笔待下账返利，合计剩余 ¥${money(selectedRemainingTotal)}`

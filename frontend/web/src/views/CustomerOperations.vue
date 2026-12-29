@@ -63,8 +63,8 @@
     </el-table>
     <el-pagination v-model:current-page="page" :total="total" :page-size="20" layout="total, prev, pager, next" @current-change="load" />
     <template v-if="tab==='exchanges'"><h3>门店核销记录</h3><el-table :data="redemptions" border><el-table-column prop="exchange_id" label="兑换ID" /><el-table-column prop="store_id" label="门店" /><el-table-column prop="staff_id" label="员工" /><el-table-column label="核销时间"><template #default="{row}">{{date(row.created_at)}}</template></el-table-column></el-table></template>
-    <el-dialog v-model="rewardOpen" title="积分商品" width="600px">
-      <el-form label-width="130px"><el-form-item label="积分归属经销商"><el-select v-model="reward.distributor_id" :disabled="!!reward.id" @change="changeRewardDealer"><el-option v-for="d in options.distributors" :key="d.distributor_id" :label="d.name" :value="d.distributor_id" /></el-select><div class="form-help">扣除所选经销商的积分。</div></el-form-item><el-form-item label="名称"><el-input v-model="reward.name" /></el-form-item>
+    <el-dialog v-model="rewardOpen" title="积分商品" width="1100px">
+      <el-form class="erp-wide-editor" label-width="130px"><el-form-item label="积分归属经销商"><el-select v-model="reward.distributor_id" :disabled="!!reward.id" @change="changeRewardDealer"><el-option v-for="d in options.distributors" :key="d.distributor_id" :label="d.name" :value="d.distributor_id" /></el-select><div class="form-help">扣除所选经销商的积分。</div></el-form-item><el-form-item label="名称"><el-input v-model="reward.name" /></el-form-item>
         <el-form-item label="类型"><el-radio-group v-model="reward.kind"><el-radio value="service" label="service">服务权益</el-radio><el-radio value="gift" label="gift">实物礼品</el-radio><el-radio value="coupon" label="coupon">优惠券</el-radio></el-radio-group></el-form-item>
         <el-form-item label="图片">
           <el-upload accept="image/jpeg,image/png,image/webp" :auto-upload="false" :show-file-list="false" :disabled="imageUploading" @change="handleRewardImageChange">
@@ -91,14 +91,14 @@
         <el-form-item label="使用说明"><el-input v-model="reward.instructions" type="textarea" :rows="4" /></el-form-item><el-form-item label="上架"><el-switch v-model="reward.on_sale" /></el-form-item>
       </el-form><template #footer><el-button @click="rewardOpen=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveReward">保存</el-button></template>
     </el-dialog>
-    <el-dialog v-model="ruleOpen" title="积分规则" width="680px">
+    <el-dialog v-model="ruleOpen" title="积分规则" width="1100px">
       <p>按手机号批量领取时适用当时的规则，已提交未归档订单也可领取。已领取订单不重算。</p><p>金额按优惠后客户负担金额计分，包含抵扣定金，排除政策补贴；积分向下取整。</p>
       <el-alert title="消费 10 元积 1 分，10 分抵 1 元。活动积分另计。" type="info" :closable="false" />
       <el-table :data="rules"><el-table-column prop="numerator" label="积分" /><el-table-column prop="denominator" label="金额（分）" /><el-table-column label="生效时间"><template #default="{row}">{{date(row.effective_at)}}</template></el-table-column></el-table>
       <template #footer><el-button type="primary" :loading="saving" @click="publishRule">发布新版本</el-button></template>
     </el-dialog>
-    <el-dialog v-model="adjustOpen" title="积分调整 / 活动赠送" width="500px"><el-form label-width="100px"><el-form-item label="类型"><el-select v-model="adjust.type"><el-option label="人工调整" value="adjustment" /><el-option label="活动赠送" value="activity" /></el-select></el-form-item><el-form-item label="会员ID"><el-input v-model="adjust.member_id" /></el-form-item><el-form-item label="积分变化"><el-input v-model="adjust.delta" placeholder="正数增加，负数扣减" /></el-form-item><el-form-item label="原因"><el-input v-model="adjust.reason" type="textarea" /></el-form-item></el-form><template #footer><el-button :loading="saving" type="primary" @click="saveAdjust">确认调整并记录流水</el-button></template></el-dialog>
-    <el-dialog v-model="claimOpen" title="订单认领人工核验" width="500px"><p>核对原店购机凭据与客户身份后，允许指定会员领取；不会直接发积分。</p><el-input v-model="claim.order" placeholder="销售订单ID" /><el-input v-model="claim.member_id" placeholder="客户小程序显示的会员ID" /><el-input v-model="claim.reason" placeholder="核验依据与原因" type="textarea" /><template #footer><el-button :loading="saving" type="primary" @click="approveClaim">确认核验</el-button></template></el-dialog>
+    <el-dialog v-model="adjustOpen" title="积分调整 / 活动赠送" width="550px"><el-form label-width="100px"><el-form-item label="类型"><el-select v-model="adjust.type"><el-option label="人工调整" value="adjustment" /><el-option label="活动赠送" value="activity" /></el-select></el-form-item><el-form-item label="会员ID"><el-input v-model="adjust.member_id" /></el-form-item><el-form-item label="积分变化"><el-input v-model="adjust.delta" placeholder="正数增加，负数扣减" /></el-form-item><el-form-item label="原因"><el-input v-model="adjust.reason" type="textarea" /></el-form-item></el-form><template #footer><el-button :loading="saving" type="primary" @click="saveAdjust">确认调整并记录流水</el-button></template></el-dialog>
+    <el-dialog v-model="claimOpen" title="订单认领人工核验" width="550px"><p>核对原店购机凭据与客户身份后，允许指定会员领取；不会直接发积分。</p><el-input v-model="claim.order" placeholder="销售订单ID" /><el-input v-model="claim.member_id" placeholder="客户小程序显示的会员ID" /><el-input v-model="claim.reason" placeholder="核验依据与原因" type="textarea" /><template #footer><el-button :loading="saving" type="primary" @click="approveClaim">确认核验</el-button></template></el-dialog>
   </section>
 </template>
 <script setup>

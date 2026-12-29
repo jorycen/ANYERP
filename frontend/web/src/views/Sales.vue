@@ -123,7 +123,7 @@
     </el-card>
 
     <!-- 新建/编辑订单对话框 -->
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="950px" class="sales-order-dialog" @close="handleDialogClose">
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="1100px" class="sales-order-dialog" @close="handleDialogClose">
       <el-form :model="orderForm" label-width="90px">
         <el-row :gutter="20">
           <el-col :span="8">
@@ -418,7 +418,7 @@
     </el-dialog>
 
     <!-- 订单详情对话框 -->
-    <el-dialog v-model="detailVisible" class="sales-detail-dialog" :title="currentOrder?.record_type === 'deposit' ? '定金收款详情' : (currentOrder?.record_type === 'sales_return' ? '销售退单详情' : '订单详情')" width="1000px">
+    <el-dialog v-model="detailVisible" class="sales-detail-dialog" :title="currentOrder?.record_type === 'deposit' ? '定金收款详情' : (currentOrder?.record_type === 'sales_return' ? '销售退单详情' : '订单详情')" width="1100px">
       <div v-if="currentOrder" class="order-detail">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="订单号">{{ currentOrder.order_no }}</el-descriptions-item>
@@ -576,7 +576,7 @@
     </el-dialog>
 
     <!-- 销售退单申请对话框 -->
-    <el-dialog v-model="depositRefundVisible" title="定金退款申请" width="500px" :close-on-click-modal="false" :show-close="!depositRefundBusy" :close-on-press-escape="!depositRefundBusy">
+    <el-dialog v-model="depositRefundVisible" title="定金退款申请" width="760px" :close-on-click-modal="false" :show-close="!depositRefundBusy" :close-on-press-escape="!depositRefundBusy">
       <el-form label-width="100px" :disabled="depositRefundBusy">
         <el-form-item label="定金单号">{{ depositRefundForm.row?.deposit_no }}</el-form-item>
         <el-form-item label="退款原因" required><el-input v-model="depositRefundForm.reason" type="textarea" placeholder="请填写实际退款原因" /></el-form-item>
@@ -590,7 +590,7 @@
       </el-form>
       <template #footer><el-button :disabled="depositRefundBusy" @click="depositRefundVisible = false">取消</el-button><el-button type="primary" :loading="depositRefundBusy" @click="submitDepositRefund">提交申请</el-button></template>
     </el-dialog>
-    <el-dialog v-model="returnDialogVisible" title="销售退单" width="560px" :close-on-click-modal="!returnSubmitting" :close-on-press-escape="!returnSubmitting" :show-close="!returnSubmitting">
+    <el-dialog v-model="returnDialogVisible" title="销售退单" width="1100px" :close-on-click-modal="!returnSubmitting" :close-on-press-escape="!returnSubmitting" :show-close="!returnSubmitting">
       <el-alert title="已归档订单须先通过退单审批，才能退货入库。" type="warning" :closable="false" show-icon />
       <el-form :model="returnForm" :disabled="returnSubmitting" label-width="90px" class="return-form">
         <el-form-item label="订单号">
@@ -644,7 +644,7 @@
     </el-dialog>
 
     <!-- 拒绝原因对话框 -->
-    <el-dialog v-model="rejectDialogVisible" title="拒绝原因" width="500px">
+    <el-dialog v-model="rejectDialogVisible" title="拒绝原因" width="550px">
       <el-input v-model="rejectReason" type="textarea" :rows="3" placeholder="请输入拒绝原因" />
       <template #footer>
         <el-button @click="rejectDialogVisible = false">取消</el-button>
@@ -652,7 +652,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="depositDialogVisible" title="定金管理" width="1050px">
+    <el-dialog v-model="depositDialogVisible" title="定金管理" width="1100px">
       <div class="filter-bar">
         <el-select v-model="depositQuery.status" placeholder="状态" clearable style="width: 140px">
           <el-option label="全部" value="" />
@@ -708,7 +708,7 @@
       />
     </el-dialog>
 
-    <el-dialog v-model="depositCreateVisible" title="新建定金单" width="560px" @close="resetDepositForm">
+    <el-dialog v-model="depositCreateVisible" title="新建定金单" width="760px" @close="resetDepositForm">
       <el-form :model="depositForm" label-width="90px">
         <el-form-item label="门店">
           <el-select v-model="depositForm.storeId" placeholder="选择门店" :disabled="isStoreUser()" v-loading="storesLoading">
@@ -752,10 +752,12 @@
 
 <script setup>
 import { confirmNegativeProfitBearer } from '../utils/negativeProfitBearer'
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
+import { formDraft, refreshDraftProducts } from '../utils/formDraft'
+const workCopy = formDraft('sales')
 import { createSalesRequestId } from '../utils/salesRequestId'
 import ShipmentFreightFields from '../components/ShipmentFreightFields.vue'
 import AssignedFreightClaims from '../components/AssignedFreightClaims.vue'
@@ -870,6 +872,7 @@ const queryParams = reactive({
 })
 const dateRange = ref([])
 
+let restoringOrder = false
 const selectedPayments = ref([])
 const paymentAmounts = reactive({})
 const availableDepositList = ref([])
@@ -1052,10 +1055,11 @@ const syncCorporateInvoiceDefaults = async () => {
   }
 }
 watch(() => [selectedPayments.value.map(method => [method, paymentAmounts[method]]), orderForm.nationalSubsidy, orderForm.discountAmount, educationSubsidyTotal.value, totalAmount.value], () => {
-  if (dialogVisible.value && !orderForm.orderId) syncCorporateInvoiceDefaults()
+  if (!restoringOrder && dialogVisible.value && !orderForm.orderId) syncCorporateInvoiceDefaults()
 }, { deep: true })
 
 watch(selectedPayments, (payments) => {
+  if (restoringOrder) return
   const hasDeposit = payments.some(isDepositPaymentName)
   if (hasDeposit) {
     loadAvailableDeposits()
@@ -1073,6 +1077,7 @@ function onSalesStoreChange() {
 }
 watch(() => orderForm.storeId, () => loadPaymentMethods())
 watch(() => [orderForm.customerPhone, orderForm.storeId], () => {
+  if (restoringOrder) return
   if (selectedPayments.value.some(isDepositPaymentName)) {
     orderForm.depositId = ''
     Object.keys(paymentAmounts).forEach(key => {
@@ -1285,7 +1290,7 @@ const depositPaymentMethods = computed(() => paymentMethods.value.filter(method 
   return !isDepositPaymentName(name) && !name.includes('政策补贴应收') && !name.includes('客户实收')
 }))
 
-const loadAvailableDeposits = async () => {
+const loadAvailableDeposits = async (preserve = false) => {
   if (!orderForm.customerPhone || !orderForm.storeId) {
     availableDepositList.value = []
     return
@@ -1298,7 +1303,7 @@ const loadAvailableDeposits = async () => {
     })
     if (res.code === 0) {
       availableDepositList.value = res.data || []
-      if (orderForm.depositId) onDepositChange(orderForm.depositId)
+      if (preserve !== true && orderForm.depositId) onDepositChange(orderForm.depositId)
     }
   } catch (err) {
     availableDepositList.value = []
@@ -1313,17 +1318,75 @@ const onDepositChange = (depositId) => {
   paymentAmounts[methodName] = deposit ? Number(deposit.available_amount || deposit.amount || 0).toFixed(2) : 0
 }
 
+async function restoreOrder(order) {
+  restoringOrder = true
+  try {
+    resetForm()
+    orderForm.saveRevision = null
+    if (order) hydrateDraftForm(order)
+    else if (isStoreUser()) orderForm.storeId = getStoreId()
+    if (!await workCopy.restore(order?.order_id, draft => {
+      if (order && JSON.stringify(draft.form.saveRevision) !== JSON.stringify(order.saveRevision)) {
+        throw new Error('原订单版本已变化，请重新打开并选择使用原表单核对')
+      }
+      Object.assign(orderForm, draft.form, { orderId: order?.order_id || null, saveRevision: order?.saveRevision })
+      selectedPayments.value = draft.methods
+      Object.keys(paymentAmounts).forEach(key => delete paymentAmounts[key])
+      Object.assign(paymentAmounts, draft.amounts)
+      invoiceDefaultManual = draft.invoiceDefaultManual
+      invoiceStatusManual = draft.invoiceStatusManual
+    })) return false
+    await nextTick()
+    await Promise.all([loadPaymentMethods(), loadSaleResourceCategories()])
+    if (selectedPayments.value.some(isDepositPaymentName)) await loadAvailableDeposits(true)
+    let changed = false
+    let products = new Map()
+    if (orderForm.storeId) {
+      try {
+        products = await refreshDraftProducts(orderForm.items, params =>
+          api.searchProduct({ ...params, storeId: orderForm.storeId }))
+      } catch { changed = true }
+    }
+    for (const [index, item] of orderForm.items.entries()) {
+      const product = products.get(String(item.productId))
+      if (product) {
+        item.searchOptions = [product]
+        item.standardPrice = product.standard_price
+        item.stockQty = product.stock_qty
+        if (Number(product.stock_qty) < Number(item.quantity)) changed = true
+      } else if (item.productId && orderForm.storeId) changed = true
+      if (!orderForm.storeId || !item.productId) continue
+      try {
+        const res = await api.getProductPns(orderForm.storeId, item.productId)
+        item.pnList = res.data || []
+        if (item.pnCode && !item.pnList.includes(item.pnCode)) changed = true
+        if (item.needSn) {
+          await loadSnList(index)
+          for (const sn of item.selectedSns || []) {
+            const current = item.snList.find(row => row.sn_code === sn.sn_code)
+            if (!current) changed = true
+            else Object.assign(sn, current)
+          }
+        }
+      } catch { changed = true }
+    }
+    if (changed) ElMessage.warning('部分商品库存已变化或无法刷新，请核对 PN 和 SN')
+    return true
+  } finally {
+    await nextTick()
+    restoringOrder = false
+  }
+}
+
 const handleCreate = async () => {
+  storesLoaded.value = false
   await loadStores()
   if (!stores.value.length) {
     ElMessage.warning('当前账号没有可选门店，请先配置门店权限')
     return
   }
   dialogTitle.value = '新建订单'
-  resetForm()
-  if (isStoreUser()) {
-    orderForm.storeId = getStoreId()
-  }
+  if (!await restoreOrder(null)) return
   dialogVisible.value = true
 }
 
@@ -1766,7 +1829,10 @@ const handleEditDraft = async (row) => {
       ElMessage.error(res.message || '加载销售订单草稿失败')
       return
     }
-    hydrateDraftForm(res.data)
+    storesLoaded.value = false
+    await loadStores()
+    if (res.data.order_status !== 'draft') return ElMessage.warning('订单状态已变化，请刷新列表')
+    if (!await restoreOrder(res.data)) return
     dialogTitle.value = '编辑销售订单草稿'
     dialogVisible.value = true
   } catch (err) {
@@ -1775,6 +1841,7 @@ const handleEditDraft = async (row) => {
 }
 
 const handleSubmitDraft = async (row) => {
+  if (await workCopy.pending(row.order_id)) return handleEditDraft(row)
   try {
     await ElMessageBox.confirm(`提交销售订单草稿 ${row.order_no}？`, '提交订单', {
       confirmButtonText: '确认提交',
@@ -2117,20 +2184,23 @@ const buildSalesOrderPayload = (untaxedInvoiceConfirmed = false) => ({
 })
 
 const saveOrderDraft = async () => {
-  if (!await syncCorporateInvoiceDefaults()) return
-  if (!orderForm.storeId) {
-    ElMessage.warning('请选择门店后再保存草稿')
-    return
-  }
+  if (submitLoading.value) return
   submitLoading.value = true
   try {
-    const data = buildSalesOrderPayload()
-    const res = orderForm.orderId
-      ? await api.updateSalesDraft(orderForm.orderId, data)
-      : await api.saveSalesDraft(data)
-    if (res.code === 0) {
-      orderForm.orderId = res.data?.orderId || orderForm.orderId
-      ElMessage.success(res.data?.message || '销售订单草稿已保存')
+    const id = orderForm.orderId
+    const incomplete = !orderForm.storeId || orderForm.items.some(item =>
+      !item.productId || item.salePrice == null || item.salePrice === '' || !item.quantity) ||
+      selectedPayments.value.some(name => paymentAmounts[name] == null || paymentAmounts[name] === '')
+    const items = orderForm.items.map(item => ({ ...item, searchLoading: false, snLoading: false, pnLoading: false,
+      searchOptions: (item.searchOptions || []).filter(row => row.product_id === item.productId), snList: [], pnList: [] }))
+    const snapshot = { form: { ...orderForm, items }, methods: selectedPayments.value, amounts: paymentAmounts,
+      invoiceDefaultManual, invoiceStatusManual }
+    const res = await workCopy.save(id, snapshot, incomplete, () => {
+      const data = buildSalesOrderPayload()
+      return id ? api.updateSalesDraft(id, data) : api.saveSalesDraft(data)
+    })
+    if (res.privateDraft || res.code === 0) {
+      if (!res.privateDraft) ElMessage.success(res.data?.message || '销售订单草稿已保存')
       dialogVisible.value = false
       await loadData()
     } else {
@@ -2204,6 +2274,7 @@ const handleSubmit = async () => {
       res = await api.createSales(data)
     }
     if (res.code === 0) {
+      await workCopy.clear(orderForm.orderId)
       if (res.data?.negativeGrossProfit) {
         ElMessage.warning(res.data.message || '订单已提交，当前为负毛利，归档时将进入审批')
       } else {
@@ -2327,12 +2398,12 @@ const getDepositStatusText = (status) => {
 .sales-order-table td.operation-column { white-space: normal; line-height: 30px; }
 .sales-order-table .operation-column :deep(.el-button) { margin: 0 10px 0 0; }
 .order-detail h4 { padding: 10px 12px; border-left: 3px solid var(--erp-primary); background: var(--erp-primary-soft); border-radius: 0 6px 6px 0; color: var(--erp-text); }
-:global(.sales-detail-dialog) { max-width: calc(100vw - 32px); }
+:global(.sales-detail-dialog) { max-width: calc(100vw - 40px); }
 
 .query-summary { margin-bottom: 16px; }
 .query-summary-note { color: #909399; font-size: 12px; margin: 12px 0 0; }
 :global(.sales-order-dialog) {
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw - 40px);
 }
 :global(.sales-order-dialog .el-dialog__body) {
   overflow-x: hidden;

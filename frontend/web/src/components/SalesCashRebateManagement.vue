@@ -93,7 +93,7 @@
       </el-tab-pane>
     </el-tabs>
 
-    <el-dialog v-model="importResultVisible" title="导入结果" width="720px">
+    <el-dialog v-model="importResultVisible" title="导入结果" width="1100px">
       <el-result :icon="importResult?.failed ? 'warning' : 'success'" :title="importResult?.message || ''" :sub-title="`成功 ${importResult?.success || 0} 条，失败 ${importResult?.failed || 0} 条`" />
       <el-table v-if="importResult?.rows?.length" :data="importResult.rows" border max-height="320">
         <el-table-column prop="row" label="行号" width="80" />

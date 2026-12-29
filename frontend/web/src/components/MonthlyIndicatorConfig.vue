@@ -38,7 +38,7 @@
     </template></el-table-column>
   </el-table>
 
-  <el-dialog v-model="storesVisible" :title="storeGroup?.name + ' · 门店分解'" width="850px">
+  <el-dialog v-model="storesVisible" :title="storeGroup?.name + ' · 门店分解'" width="1100px">
     <el-table :data="storeGroup?.stores || []" border stripe>
       <el-table-column prop="storeName" label="门店" min-width="130" />
       <el-table-column label="门店目标" min-width="170"><template #default="{ row }">
@@ -55,14 +55,14 @@
       </template></el-table-column>
     </el-table>
   </el-dialog>
-  <el-dialog v-model="totalVisible" title="调整总目标" width="440px">
+  <el-dialog v-model="totalVisible" title="调整总目标" width="550px">
     <el-form label-width="100px"><el-form-item v-for="metric in totalGroup?.metrics || []" :key="metric.metric" label-position="top" :label="labels[metric.metric]">
       <el-input-number v-model="totalTargets[metric.metric]" :min="precision(metric.metric) ? 0.01 : 1" :precision="precision(metric.metric)" />
     </el-form-item></el-form>
     <template #footer><el-button @click="totalVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveTotal">保存</el-button></template>
   </el-dialog>
 
-  <el-dialog v-model="definitionsVisible" title="指标配置" width="820px">
+  <el-dialog v-model="definitionsVisible" title="指标配置" width="1100px">
     <el-alert title="门店和目标值在下发任务时填写。" type="info" :closable="false" />
     <el-button type="primary" style="margin: 12px 0" @click="openDefinition()">新增指标定义</el-button>
     <el-table :data="data.definitions" stripe border>
@@ -78,7 +78,7 @@
     </el-table>
   </el-dialog>
 
-  <el-dialog v-model="definitionVisible" :title="definition.id ? '编辑指标定义' : '新增指标定义'" width="630px" append-to-body>
+  <el-dialog v-model="definitionVisible" :title="definition.id ? '编辑指标定义' : '新增指标定义'" width="1100px" append-to-body>
     <el-form label-width="100px">
       <el-form-item label="来源">
         <el-select v-model="definition.source" :disabled="!!definition.id" @change="chooseScope">
@@ -132,7 +132,7 @@
     <template #footer><el-button @click="definitionVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveDefinition">保存定义</el-button></template>
   </el-dialog>
 
-  <el-dialog v-model="publishVisible" title="下发指标" width="760px">
+  <el-dialog v-model="publishVisible" title="下发指标" width="1100px">
     <el-form label-width="100px">
       <el-form-item label="月份">{{ monthKey }}</el-form-item>
       <el-form-item label="选择指标">
@@ -166,7 +166,7 @@
     <template #footer><el-button @click="publishVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="publish">发布</el-button></template>
   </el-dialog>
 
-  <el-dialog v-model="allocationVisible" :title="allocationGroup ? allocationGroup.name + ' · ' + allocationGroup.storeName : '人员分解'" width="670px">
+  <el-dialog v-model="allocationVisible" :title="allocationGroup ? allocationGroup.name + ' · ' + allocationGroup.storeName : '人员分解'" width="1100px">
     <el-select v-model="metricId" @change="readAssignments">
       <el-option v-for="metric in allocationGroup?.metrics || []" :key="metric.indicator_id" :value="metric.indicator_id" :label="labels[metric.metric]" />
     </el-select>

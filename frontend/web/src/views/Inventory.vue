@@ -384,7 +384,7 @@
             @current-change="loadSnInventory"
           />
 
-          <el-dialog v-model="snPurchaseVisible" title="发起特殊仓SN采购申请" width="620px" @closed="resetSnPurchaseForm">
+          <el-dialog v-model="snPurchaseVisible" title="发起特殊仓SN采购申请" width="1100px" @closed="resetSnPurchaseForm">
             <el-alert title="审批通过后该 SN 直接转入目标仓，无需再次入库。" type="info" :closable="false" show-icon class="mb-16" />
             <el-descriptions :column="2" border class="mb-16">
               <el-descriptions-item label="SN">{{ snPurchaseForm.snCode }}</el-descriptions-item>
@@ -864,7 +864,7 @@
     </el-card>
 
     <!-- 入库单详情对话框 -->
-    <el-dialog v-model="inboundDetailVisible" title="入库单详情" width="800px">
+    <el-dialog v-model="inboundDetailVisible" title="入库单详情" width="1100px">
       <div v-if="currentInbound">
         <el-alert v-if="currentInbound.supplier_return_reason" :title="currentInbound.supplier_return_reason" type="info" :closable="false" />
         <el-descriptions :column="2" border>
@@ -914,7 +914,7 @@
       </div>
     </el-dialog>
 
-    <el-dialog v-model="receiptHistoryVisible" title="分批收货记录" width="750px">
+    <el-dialog v-model="receiptHistoryVisible" title="分批收货记录" width="1100px">
       <el-table :data="currentInbound?.receiptHistory || []" border>
         <el-table-column prop="create_time" label="时间" width="170" />
         <el-table-column prop="actor_name" label="操作人" width="100" />
@@ -923,7 +923,7 @@
       </el-table>
     </el-dialog>
     <!-- 执行入库对话框 -->
-    <el-dialog v-model="executeInboundVisible" title="执行入库" width="900px" @close="resetInboundForm">
+    <el-dialog v-model="executeInboundVisible" title="执行入库" width="1100px" @close="resetInboundForm">
       <div v-if="currentInbound">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="入库单号">{{ currentInbound.inbound_no }}</el-descriptions-item>
@@ -1063,7 +1063,7 @@
     </el-dialog>
 
     <!-- 发起退库申请对话框 -->
-    <el-dialog v-model="executeReturnVisible" title="发起退库申请" width="850px">
+    <el-dialog v-model="executeReturnVisible" title="发起退库申请" width="1100px">
       <div v-if="currentInbound">
         <el-descriptions :column="1" border>
           <el-descriptions-item label="入库单号">{{ currentInbound.inbound_no }}</el-descriptions-item>
@@ -1101,7 +1101,7 @@
     </el-dialog>
 
     <!-- SN特价设置 -->
-    <el-dialog v-model="snSpecialPriceVisible" title="设置特价及销售红包" width="620px">
+    <el-dialog v-model="snSpecialPriceVisible" title="设置特价及销售红包" width="1100px">
       <el-descriptions :column="1" border>
         <el-descriptions-item label="SN">{{ snSpecialPriceForm.snCode }}</el-descriptions-item>
         <el-descriptions-item label="商品">{{ snSpecialPriceForm.productName }}</el-descriptions-item>
@@ -1135,7 +1135,7 @@
     </el-dialog>
 
     <!-- 序列号查看对话框 -->
-    <el-dialog v-model="snResourceDetailVisible" title="SN权益" width="760px">
+    <el-dialog v-model="snResourceDetailVisible" title="SN权益" width="1100px">
       <el-skeleton v-if="snResourceDetailLoading" :rows="4" animated />
       <template v-else-if="snResourceDetail">
         <el-descriptions :column="2" border>
@@ -1243,7 +1243,7 @@
     </el-dialog>
 
     <!-- 同门店库位调整对话框 -->
-    <el-dialog v-model="snLocationDialogVisible" title="调整SN库位" width="560px">
+    <el-dialog v-model="snLocationDialogVisible" title="调整SN库位" width="760px">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="商品">{{ snLocationForm.productName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="SN">{{ snLocationForm.snCode || '-' }}</el-descriptions-item>
@@ -1275,7 +1275,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="productLocationDialogVisible" title="调整商品库位" width="560px">
+    <el-dialog v-model="productLocationDialogVisible" title="调整商品库位" width="760px">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="商品">{{ productLocationForm.productName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="PN">{{ productLocationForm.pnCode || '-' }}</el-descriptions-item>
@@ -1304,7 +1304,7 @@
     </el-dialog>
 
     <!-- SN追踪对话框 -->
-    <el-dialog v-model="traceCandidateVisible" title="请选择要追踪的SN记录" width="720px">
+    <el-dialog v-model="traceCandidateVisible" title="请选择要追踪的SN记录" width="1100px">
       <el-alert title="此 SN 对应多条记录，请选择要查看的商品或库存。" type="warning" :closable="false" />
       <el-table :data="traceCandidates" border stripe style="margin-top:12px" @row-click="selectTraceCandidate">
         <el-table-column prop="snCode" label="SN" width="150" />
@@ -1353,7 +1353,7 @@
     </el-dialog>
 
     <!-- 新增调拨对话框 -->
-    <el-dialog v-model="transferDialogVisible" title="新增调拨" width="600px" @close="resetTransferForm">
+    <el-dialog v-model="transferDialogVisible" title="新增调拨" width="1100px" @close="resetTransferForm">
       <el-form label-width="100px">
         <el-form-item label="调拨类型">
           <el-radio-group v-model="transferForm.rentalOnly" :disabled="transferForm.items.length > 0" @change="changeTransferKind">
@@ -1463,7 +1463,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="transferDetailVisible" title="调拨流程详情" width="820px">
+    <el-dialog v-model="transferDetailVisible" title="调拨流程详情" width="1100px">
       <div v-if="transferDetailRow">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="调拨单号">{{ transferDetailRow.transfer_no }}</el-descriptions-item>
@@ -1502,7 +1502,7 @@
       </div>
     </el-dialog>
 
-    <el-dialog v-model="transferOutConfirmVisible" title="确认调拨出库" width="760px" @close="resetTransferOutConfirm">
+    <el-dialog v-model="transferOutConfirmVisible" title="确认调拨出库" width="1100px" @close="resetTransferOutConfirm">
       <div v-if="transferOutConfirmRow">
         <el-descriptions :column="2" border size="small" style="margin-bottom: 14px;">
           <el-descriptions-item label="调拨单号">{{ transferOutConfirmRow.transfer_no }}</el-descriptions-item>
@@ -1699,7 +1699,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="conversionProductDialogVisible" title="新建目标商品" width="750px" @close="resetConversionProductForm">
+    <el-dialog v-model="conversionProductDialogVisible" title="新建目标商品" width="1100px" @close="resetConversionProductForm">
       <el-form :model="conversionProductForm" label-width="100px">
         <el-row :gutter="20">
           <el-col :span="12">
@@ -1864,7 +1864,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="conversionDetailVisible" title="拆装单详情" width="900px">
+    <el-dialog v-model="conversionDetailVisible" title="拆装单详情" width="1100px">
       <div v-if="currentConversion">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="单号">{{ currentConversion.conversion_no }}</el-descriptions-item>
@@ -1897,7 +1897,7 @@
       </div>
     </el-dialog>
 
-    <el-dialog v-model="batchImportDialogVisible" title="批量维护导入" width="760px">
+    <el-dialog v-model="batchImportDialogVisible" title="批量维护导入" width="1100px">
       <el-form :model="batchForm" label-width="96px">
         <el-row :gutter="16">
           <el-col :span="12">
@@ -2016,7 +2016,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="batchDetailVisible" title="批量维护申请详情" width="980px">
+    <el-dialog v-model="batchDetailVisible" title="批量维护申请详情" width="1100px">
       <div v-if="currentBatchApplication">
         <el-descriptions :column="3" border>
           <el-descriptions-item label="申请单号">{{ currentBatchApplication.application_no }}</el-descriptions-item>
@@ -2082,6 +2082,7 @@ import api from '../api'
 import { getStoreId, getUserInfo, hasRole, isDistributorAccount, isStoreUser } from '../utils/user'
 import SnTrace from './SnTrace.vue'
 import InventoryResourceRights from '../components/InventoryResourceRights.vue'
+import { refreshDraftProducts } from '../utils/formDraft'
 import { saveDraft, loadDraft, clearDraft, cloneDraft } from '../utils/draft'
 
 const router = useRouter()
@@ -4211,11 +4212,30 @@ const openTransferApplyDialog = async () => {
     transferForm.fromStoreId = getStoreId()
     transferForm.fromStoreName = transferStores.value.find(store => store.store_id === transferForm.fromStoreId)?.name || getStoreName(transferForm.fromStoreId)
   }
-  restoreTransferDraft()
+  const pendingLine = restoreTransferDraft()
   transferDialogVisible.value = true
   if (transferForm.rentalOnly) return loadRentalOptions()
   if (transferForm.fromStoreId) {
     await searchTransferProducts('')
+    if (transferForm.items.length || pendingLine?.productId) {
+      try {
+        const products = await refreshDraftProducts([...transferForm.items, transferAddForm], params =>
+          api.getInventoryList({ ...params, scope: 'transfer', storeId: transferForm.fromStoreId }))
+        for (const product of products.values()) {
+          if (!transferProductOptions.value.some(row => row.product_id === product.product_id)) transferProductOptions.value.push(product)
+        }
+        if (transferForm.items.some(item => {
+          const product = products.get(String(item.productId))
+          return !product || Number(product.normal_qty) < Number(item.quantity)
+        })) ElMessage.warning('部分商品可调拨库存不足，请核对明细')
+      } catch { ElMessage.warning('未能刷新调拨库存，请核对明细') }
+    }
+    if (pendingLine?.productId) {
+      transferAddForm.productId = pendingLine.productId
+      await onTransferProductChange()
+      Object.assign(transferAddForm, pendingLine)
+      await loadTransferProductSns()
+    }
   }
 }
 
@@ -4460,16 +4480,19 @@ const resetTransferForm = () => {
 }
 
 const saveTransferDraft = () => {
-  saveDraft(TRANSFER_DRAFT_KEY, cloneDraft(transferForm))
+  saveDraft(TRANSFER_DRAFT_KEY, { form: transferForm, pendingLine: transferAddForm })
   ElMessage.success('草稿已保存')
 }
 
 const restoreTransferDraft = () => {
   const draft = loadDraft(TRANSFER_DRAFT_KEY)
   if (!draft) return
-  Object.assign(transferForm, draft)
-  transferForm.items = Array.isArray(draft.items) ? draft.items : []
+  const form = draft.form || draft
+  Object.assign(transferForm, form)
+  transferForm.items = Array.isArray(form.items) ? form.items : []
+  if (draft.pendingLine) Object.assign(transferAddForm, draft.pendingLine)
   ElMessage.success('已恢复上次草稿')
+  return draft.pendingLine
 }
 
 const submitTransfer = async () => {
@@ -5523,8 +5546,8 @@ const getReturnStatusText = (status) => {
   grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr);
   gap: 10px;
 }
-.conversion-panel { min-width: 0; min-height: 260px; padding: 18px 14px; border: 1px solid #e9ecf8; border-radius: 12px; background: linear-gradient(140deg, #f1f3ff, #fafbff); }
-.conversion-panel-target { background: linear-gradient(140deg, #f0faf2, #f8fcfa); border-color: #e5f0e8; }
+.conversion-panel { min-width: 0; min-height: 260px; padding: 18px 14px; border: 1px solid #e9ecf8; border-radius: 12px; background: var(--erp-primary-soft); }
+.conversion-panel-target { background: #f0faf5; border-color: #e5f0e8; }
 .conversion-item-cost { color: #8790a5; font-size: 11px; margin-top: 4px; }
 .conversion-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 20px; }
 .conversion-panel-label { display: flex; gap: 10px; align-items: center; }

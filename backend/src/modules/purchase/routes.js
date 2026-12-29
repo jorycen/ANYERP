@@ -18,6 +18,7 @@ router.get('/request-list/export', exportRequestList);
 router.get('/request-detail/:requestId', getRequestDetail);
 router.put('/request/:requestId/remark', updateRequestRemark);
 router.post('/create-request', createRequest);
+router.post('/draft-price-status', require('./controller').draftPriceStatus);
 router.post('/request-draft', saveRequestDraft);
 router.put('/request-draft/:requestId', updateRequestDraft);
 router.post('/request-draft/:requestId/submit', submitRequestDraft);
