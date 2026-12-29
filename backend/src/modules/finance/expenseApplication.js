@@ -36,6 +36,7 @@ function applicationOptions(user, query, stores, suppliers) {
   const keyword = String(query.supplierKeyword || '').trim().toLowerCase();
   return {
     applicantName: user.name || '',
+    applicantStaffId: String(user.staffId || user.id || ''),
     submissionMonth: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7),
     lineAllocationStores: query.storeId ? visible.filter(s => source?.distributor_id &&
       s.store_id !== source.store_id && s.distributor_id === source.distributor_id) : visible,

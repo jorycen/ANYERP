@@ -1156,10 +1156,9 @@
               <el-radio label="EMPLOYEE">员工收款</el-radio><el-radio label="EXTERNAL_PERSON">外部个人收款</el-radio>
             </el-radio-group>
             <el-input v-if="expenseForm.recipient.mode === 'EXTERNAL_PERSON'" v-model.trim="expenseForm.recipient.payeeName" placeholder="实际收款人姓名" maxlength="64" />
-            <el-select v-else :model-value="expenseForm.recipient.staffId || ''" filterable
+            <el-select v-else :model-value="employeePicker.value" filterable placeholder="请选择收款员工"
               no-match-text="当前可选范围内未找到该员工" @change="chooseAdvanceEmployee">
-              <el-option value="" :label="(claimant || '发起人') + '（本人）'" />
-              <el-option v-for="person in advancePayees" :key="person.staffId" :value="person.staffId" :label="person.label" />
+              <el-option v-for="person in employeePicker.options" :key="person.staffId" :value="person.staffId" :label="person.label" />
             </el-select>
           </div>
           <el-input v-else v-model="expenseForm.expenseParty" placeholder="输入姓名或单位名称" @input="expenseForm.recipient = {}" @keyup.enter="expensePaymentFields?.search(expenseForm.expenseParty)">
@@ -1825,6 +1824,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import api from '../api'
+import { employeeSelection } from '../utils/expenseRecipient.mjs'
 import { formDraft } from '../utils/formDraft'
 const workCopy = formDraft('expense')
 import DocumentRemarkEditor from '../components/DocumentRemarkEditor.vue'
@@ -2287,6 +2287,7 @@ const handleExportReimbursementSettlement = () => runListExport('reimbursement-s
 })
 
 const expenseForm = reactive({
+  applicantStaffId: '',
   expenseId: '',
   status: '',
   expenseTypeId: '',
@@ -2331,7 +2332,14 @@ watch(() => [expenseForm.storeId, expenseDialogVisible.value], async ([storeId, 
 const personalExpense = computed(() => !!expenseView.value && !expenseAttributionOnly.value)
 const applicant = ref(''), submissionMonth = ref(''), otherClaimStores = ref([])
 const advancePayees = ref([])
+const applicantStaffId = ref('')
+const employeePicker = computed(() => employeeSelection(expenseForm,
+  { staffId: applicantStaffId.value, name: applicant.value }, advancePayees.value))
 function chooseAdvanceEmployee(id) {
+  if (id === employeePicker.value.defaultKey) {
+    expenseForm.recipient = { mode: 'EMPLOYEE' }
+    return
+  }
   const person = advancePayees.value.find(item => item.staffId === id)
   expenseForm.recipient = person ? { mode: 'EMPLOYEE', staffId: id, payeeName: person.name } : { mode: 'EMPLOYEE' }
 }
@@ -2347,6 +2355,7 @@ watch(() => [expenseForm.storeId, expenseDialogVisible.value], async ([storeId, 
     const { data } = await api.getExpenseFormOptions({ storeId, advancePayees: '1' })
     if (seq !== optionsSequence) return
     advancePayees.value = data.advancePayees || []
+    applicantStaffId.value = data.applicantStaffId || ''
     applicant.value = data.applicantName
     submissionMonth.value = data.submissionMonth
     if (storeId) otherClaimStores.value = data.lineAllocationStores
@@ -3068,6 +3077,7 @@ const handleEditExpense = async (row) => {
   expenseForm.storeId = row.store_id || ''
   expenseForm.prepaidExpenseAccountId = row.prepaid_expense_account_id || ''
   expenseForm.amount = Number(row.amount || 0)
+  expenseForm.applicantStaffId = row.applicant_staff_id || ''
   expenseForm.applicantName = row.applicant_name || row.create_user || ''
   expenseForm.expenseParty = row.expense_party || ''
   expenseForm.expenseDate = row.expense_date || new Date().toISOString().slice(0, 10)
@@ -4223,8 +4233,8 @@ const handleCancelProfitDeduction = async row => {
 async function restoreExpenseCopy() {
   await Promise.all([loadStores(), loadExpenseTypes()])
   return workCopy.restore(expenseForm.expenseId, draft => {
-    const { expenseId, status, applicantName } = expenseForm
-    Object.assign(expenseForm, draft, { expenseId, status, applicantName })
+    const { expenseId, status, applicantName, applicantStaffId } = expenseForm
+    Object.assign(expenseForm, draft, { expenseId, status, applicantName, applicantStaffId })
   })
 }
 
@@ -4465,6 +4475,7 @@ const restoreExpenseDraft = () => {
 const resetForm = () => {
   expenseAttributionOnly.value = false
   expenseForm.expenseId = ''
+  expenseForm.applicantStaffId = ''
   expenseForm.applicantName = ''
   expenseForm.status = ''
   expenseForm.expenseTypeId = ''

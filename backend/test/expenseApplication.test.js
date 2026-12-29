@@ -246,11 +246,12 @@ test('本人报销查询同时覆盖公司及员工，不混入采购和其他�
 
 test('报销选项按名称查询合作伙伴，其他门店取同经销商和权限交集', () => {
   const stores = ['D1','D1','D2','D1'].map((distributor_id,i)=>({distributor_id,store_id:'S'+i}));
-  const data = A.applicationOptions({name:'员工', accessibleStoreIds:['S0','S1','S2']},
+  const data = A.applicationOptions({name:'员工', staffId:3, accessibleStoreIds:['S0','S1','S2']},
     {storeId:'S0',supplierKeyword:' 办公 '}, stores, [{name:'办公用品'},{name:'物流'}]);
   assert.deepEqual(data.lineAllocationStores, [stores[1]]);
   assert.deepEqual(data.suppliers,[{name:'办公用品'}]);
   assert.equal(data.applicantName, '员工');
+  assert.equal(data.applicantStaffId, '3');
 });
 
 test('申请明细拒绝跨经销商，员工收款名称取申请人', async t => {
