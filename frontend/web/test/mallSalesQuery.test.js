@@ -10,7 +10,9 @@ test('商场销量菜单、路由及只读账号页面一致', () => {
   assert.match(router, /'sales\/mall-query'.*MallSalesQuery.vue.*requireMenu: true/)
   assert.ok(router.split('const queryMirrorPaths')[1].split('router.beforeEach')[0].includes("'/sales/mall-query'"))
   assert.match(layout, /sales_mall_query.*\/sales\/mall-query/)
-  assert.match(layout, /router-view.*\/sales\/mall-query/)
+  assert.match(layout, /WorkspaceTabs.*:query-only="queryOnly"/)
+  assert.match(read('components/WorkspaceTabs.vue'), /!queryOnly \|\| \['\/sales\/order', '\/sales\/mall-query'\]\.includes\(tab.path\)/)
+  assert.match(read('components/WorkspacePane.vue'), /router-view :route="location"/)
 })
 
 test('查询限定已上报，翻页保留已提交的日期和单号，重置清除条件', async () => {

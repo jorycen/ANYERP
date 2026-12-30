@@ -5,6 +5,7 @@ import 'element-plus/dist/index.css'
 import './styles/theme.css'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
+import { installWorkspaceOverlays } from './components/workspaceOverlays'
 import router from './router'
 
 const app = createApp(App)
@@ -17,6 +18,7 @@ for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
 app.use(createPinia())
 app.use(router)
 app.use(ElementPlus)
+installWorkspaceOverlays(app)
 
 let lastRuntimeErrorAt = 0
 app.config.errorHandler = (error, instance, info) => {

@@ -59,9 +59,7 @@
         </div>
       </el-header>
 
-      <el-main class="main-content">
-        <router-view v-if="!queryOnly || ['/sales/order', '/sales/mall-query'].includes(route.path)" />
-      </el-main>
+      <WorkspaceTabs ref="workspace" :menus="menuTree" :titles="pageTitles" :query-only="queryOnly" />
     </el-container>
 
     <el-dialog
@@ -119,7 +117,9 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import WorkspaceTabs from '../components/WorkspaceTabs.vue'
+import { tabLinksKey } from '../utils/workspaceTabs.mjs'
+import { provide, ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
@@ -137,6 +137,8 @@ const queryOnly = isSalesQueryOnly()
 
 const userName = ref('')
 const roleName = ref('')
+const workspace = ref(null)
+provide(tabLinksKey, path => workspace.value?.link(path))
 const menuTree = ref([])
 const sidebarCollapsed = ref(false)
 const passwordDialogVisible = ref(false)
@@ -379,11 +381,12 @@ function buildMenuTree(menus) {
 const handleCommand = async (command) => {
   if (command === 'logout') {
     try {
-      await ElMessageBox.confirm('确定退出登录吗？', '提示', {
+      await ElMessageBox.confirm(workspace.value?.hasChanges() ? '退出登录会丢失标签页中未保存的内容，确定退出吗？' : '确定退出登录吗？', '提示', {
         confirmButtonText: '确定',
         cancelButtonText: '取消',
         type: 'warning'
       })
+      workspace.value?.clearSession()
       localStorage.removeItem('token')
       localStorage.removeItem('userInfo')
       router.push('/login')
@@ -438,6 +441,8 @@ async function submitPasswordChange() {
 }
 
 .layout-container > .el-container {
+  min-height: 0;
+  overflow: hidden;
   min-width: 0;
 }
 

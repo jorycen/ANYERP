@@ -326,7 +326,7 @@
           <el-input-number v-model="requestForm.freightAmount" :min="0" :precision="2" :step="1" controls-position="right" style="width: 100%" />
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="requestForm.remark" type="textarea" rows="2" placeholder="采购备注" />
+          <el-input v-model="requestForm.remark" type="textarea" :rows="2" placeholder="采购备注" />
         </el-form-item>
 
         <div class="order-summary">
@@ -645,7 +645,7 @@
 
       <el-form label-width="90px" style="margin-top: 16px;">
         <el-form-item label="调整原因">
-          <el-input v-model="adjustmentReason" type="textarea" rows="2" maxlength="512" show-word-limit placeholder="请输入退单或数量调整原因" />
+          <el-input v-model="adjustmentReason" type="textarea" :rows="2" maxlength="512" show-word-limit placeholder="请输入退单或数量调整原因" />
         </el-form-item>
       </el-form>
       <div style="text-align: right; color: #606266;">
@@ -797,7 +797,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="supplierForm.remark" type="textarea" rows="2" placeholder="备注" />
+          <el-input v-model="supplierForm.remark" type="textarea" :rows="2" placeholder="备注" />
         </el-form-item>
         <el-form-item label="状态">
           <el-switch v-model="supplierForm.status" :active-value="1" :inactive-value="0" />

@@ -11,14 +11,16 @@
       :icon-map="iconMap"
     />
   </el-sub-menu>
-  <el-menu-item v-else :index="menu.path || menu.menuCode" :route="menu.target || menu.path || undefined">
+  <el-menu-item v-else :index="menu.path || menu.menuCode" :route="tabLink(menu.path) || menu.target || menu.path || undefined">
     <el-icon v-if="menu.icon"><component :is="iconMap[menu.icon]" /></el-icon>
     <span>{{ menu.name }}</span>
   </el-menu-item>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
+import { tabLinksKey } from '../utils/workspaceTabs.mjs'
+const tabLink = inject(tabLinksKey, () => undefined)
 defineOptions({ name: 'SidebarMenuItem' })
 
 const props = defineProps({
