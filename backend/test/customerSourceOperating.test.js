@@ -68,10 +68,17 @@ test('来源汇总、门店图表与明细复用经营流水，退货和调整�
 });
 
 test('区域筛选与总览共用权限范围，空区域不读取经营流水', async () => {
-  const service = new DashboardService({ query: async () => [] });
+  const service = new DashboardService({ query: async (sql,params) => {
+    assert.deepEqual(params.storeIds,['S']);
+    return params.regionId ? [] : [{storeId:'S'}];
+  } });
   const filters = await service.resolveOperatingFilters({ role: 'boss', accessibleStoreIds: ['S'] }, { regionId: 'R' });
-  assert.deepEqual(filters.storeIds, []);
-  const source = { getEmployeeOrderRows() { throw new Error('空区域不应查询'); } };
+  assert.deepEqual(filters.storeIds, ['__NO_STORE__']);
+  const source = {
+    getEmployeeOrderRows() { assert.fail('空区域不应查询订单'); },
+    getApprovedAdjustments() { assert.fail('空区域不应查询调整'); }
+  };
   assert.deepEqual(await operating.loadOperatingEvents(filters, {}, source), { orders: [], adjustments: [] });
+  assert.deepEqual(await operating.loadOperatingEvents({storeIds:[]}, {}, source), { orders: [], adjustments: [] });
   await assert.rejects(service.resolveOperatingFilters({ role: 'boss', accessibleStoreIds: ['S'] }, { storeId: 'other' }), { status: 403 });
 });

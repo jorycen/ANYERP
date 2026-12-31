@@ -319,23 +319,16 @@ function canApproveSalesStage(user, stage) {
 }
 
 function buildCombinedDepositWhere({
-  storeId,
+  reportStoreIds,
   startDate,
   endDate,
   customerPhone,
   customerName,
   orderNo,
   createUser,
-  submitUser,
-  storeIds,
-  hasGlobalStoreScope
+  submitUser
 }) {
-  const where = { is_deleted: 0 };
-  if (storeId) {
-    where.store_id = storeId;
-  } else if (!hasGlobalStoreScope) {
-    where.store_id = storeIds.length ? storeIds : '__NO_ACCESS__';
-  }
+  const where = { is_deleted: 0, store_id: { [Op.in]: reportStoreIds } };
   const dateRange = buildChinaDateRange(startDate, endDate);
   if (dateRange) where.create_time = dateRange;
   if (customerPhone) where.customer_phone = { [Op.like]: `%${customerPhone}%` };
@@ -1594,7 +1587,7 @@ async function exportOrders(ctx) {
     (!productName && !productCode && !pnCode && !snCode && (!status || status === 'deposit'))
       ? DepositOrder.findAll({
         where: buildCombinedDepositWhere({
-          storeId,
+          reportStoreIds,
           startDate,
           endDate,
           customerPhone,
@@ -1602,9 +1595,7 @@ async function exportOrders(ctx) {
           orderNo,
           status,
           createUser,
-          submitUser,
-          storeIds: orderStoreIds,
-          hasGlobalStoreScope
+          submitUser
         }),
         include: [{ model: Store }],
         order: [['create_time', 'DESC'], ['deposit_id', 'DESC']]
@@ -1614,9 +1605,7 @@ async function exportOrders(ctx) {
     (!status || ['returned', '已退单', 'return_pending', '退库处理中'].includes(status))
       ? SalesReturnSettlement.findAll({
         where: {
-          ...(storeId
-            ? { store_id: storeId }
-            : (!hasGlobalStoreScope ? { store_id: orderStoreIds } : {})),
+          store_id: { [Op.in]: reportStoreIds },
           ...(startDate || endDate ? { create_time: buildChinaDateRange(startDate, endDate) } : {}),
           ...(orderNo ? {
             [Op.or]: [
@@ -4892,7 +4881,8 @@ async function previewReturnRefund(ctx) {
     dynamic: returnMode && {mode:returnMode, orderGross:amounts.orderGross, prior:completed, rows:requestItems.map(i=>({sourceItem:i,quantity:i.quantity}))},
     method: body.refundMethod || 'original', choice: body.refundChoice || 'yes', requestedAmount: body.refundAmount });
   const { costPlan, ...publicRefund } = refund;
-  ctx.body = { code: 0, data: { ...publicRefund, ...(costPlan ? {returnMode, remainingRefund:costPlan.remaining} : {}), grossAmount: amounts.returnGross, policySubsidyAmount: amounts.policyAmount, nationalSubsidyAmount: amounts.policyAmount } };
+  ctx.body = { code: 0, data: { ...publicRefund, ...(costPlan ? {returnMode, remainingRefund:costPlan.remaining,
+    selectedRefundLimit:costPlan.available, retainedAmount:costPlan.retained} : {}), grossAmount: amounts.returnGross, policySubsidyAmount: amounts.policyAmount, nationalSubsidyAmount: amounts.policyAmount } };
 }
 
 async function requestSalesReturn(ctx) {

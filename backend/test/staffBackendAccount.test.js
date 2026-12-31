@@ -80,12 +80,26 @@ test('审批配置保留后台账号选项，不套用业务人员过滤', async
 });
 
 test('字段迁移可重复运行，添加失败时不能伪装为迁移成功', async () => {
-  let columns = {}, adds = 0, verified = 0;
+  const columns = {}, adds = [];
+  let verified = 0;
   const query = { describeTable: async () => columns, addColumn: async (_, name, definition) => {
-    adds++; assert.equal(definition.defaultValue, 0); assert.equal(definition.allowNull, false); columns[name] = {};
+    adds.push(name);
+    if (name === 'IS_BACKEND_ACCOUNT') {
+      assert.equal(definition.defaultValue, 0);
+      assert.equal(definition.allowNull, false);
+    } else {
+      assert.equal(name, 'PERFORMANCE_IDENTITY');
+      assert.equal(definition.allowNull, true);
+      assert.equal(definition.defaultValue, undefined);
+    }
+    columns[name.toLowerCase()] = {};
   } };
-  const db = { getQueryInterface: () => query, query: async () => { verified++; } };
+  const db = { getQueryInterface: () => query, query: async sql => {
+    assert.match(sql,/SELECT IS_BACKEND_ACCOUNT, PERFORMANCE_IDENTITY FROM T_STAFF LIMIT 0/);
+    verified++;
+  } };
   await ensureStaffAccountSchema(db); await ensureStaffAccountSchema(db);
-  assert.equal(adds, 1); assert.equal(verified, 2);
+  assert.deepEqual(adds, ['IS_BACKEND_ACCOUNT','PERFORMANCE_IDENTITY']); assert.equal(verified, 2);
+  await assert.rejects(ensureStaffAccountSchema({...db,query:async()=>{throw Error('read denied');}}), /read denied/);
   await assert.rejects(ensureStaffAccountSchema({ getQueryInterface: () => ({ describeTable: async () => ({}), addColumn: async () => { throw new Error('DDL denied'); } }) }), /DDL denied/);
 });

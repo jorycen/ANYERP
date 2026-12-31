@@ -20,15 +20,33 @@ test('国补应收支持云闪付订单号展示查询和导出', () => {
   assert.match(migration, /idx_daily_unionpay_order_no/);
 });
 
-test('国补应收支持手工登记并按云闪付订单号批量下账', () => {
+test('国补应收支持手工登记，批量下账按SN匹配，缺少应收时整批阻止', async t => {
   const controller = read('backend/src/modules/finance/controller.js');
   const routes = read('backend/src/modules/finance/routes.js');
   const view = read('frontend/web/src/views/Finance.vue');
   assert.match(controller, /async function createManualNationalSubsidyReceivable/);
   assert.match(controller, /source_type: 'manual'/);
   assert.match(controller, /normalizeUnionpayOrderNos/);
-  assert.match(controller, /以下云闪付订单号未找到国补应收记录/);
+  const M = require('../src/models');
+  const { Op } = require('sequelize');
+  const finance = require('../src/modules/finance/controller');
+  t.mock.method(M.sequelize,'transaction',async()=>assert.fail('未全部匹配不得下账'));
+  t.mock.method(M.sequelize,'query',async()=>assert.fail('禁止连接真实数据'));
+  t.mock.method(M.OrderItem,'findAll',async ({where})=>{
+    assert.deepEqual(where.sn_code[Op.in],['SN1','SN2']);
+    return [{order_id:'O1',sn_code:'SN1'},{order_id:'O2',sn_code:'SN2'}];
+  });
+  t.mock.method(M.DailyStatementDetail,'findAll',async ({where})=>{
+    assert.deepEqual(where[Op.and][1].order_id[Op.in],['O1','O2']);
+    return [{order_id:'O1',detail_id:'D1'}];
+  });
+  const ctx={request:{body:{snCodes:['SN1',' SN2 ','SN1']}},
+    throw(status,message){throw Object.assign(new Error(message),{status});}};
+  await assert.rejects(finance.settleNationalSubsidyReceivables(ctx),
+    {status:400,message:'以下SN未找到国补应收记录：SN2'});
+  assert.equal(ctx.request.body.detailIds,undefined);
   assert.match(routes, /national-subsidy-receivables\/manual/);
   assert.match(view, /手工登记国补数据/);
-  assert.match(view, /按云闪付订单号批量下账/);
+  assert.match(view, /按SN批量下账/);
+  assert.match(view, /settleNationalSubsidyReceivables\(\{ snCodes \}\)/);
 });

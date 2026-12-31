@@ -215,7 +215,8 @@ async function createProductSettlementReturnAdjustment({ returnRequest, transact
     transaction,
     raw: true
   });
-  const sourceItems = new Map((sourceSettlement.items || []).map(item => [String(item.source_order_item_id), item]));
+  const costItems = await require('./soldCostRevision').effective(sourceSettlement.items || [], transaction);
+  const sourceItems = new Map(costItems.map(item => [String(item.source_order_item_id), item]));
   const adjustmentItems = [];
   for (const returnItem of returnItems) {
     const sourceItem = sourceItems.get(String(returnItem.order_item_id));
@@ -367,13 +368,14 @@ function buildProductSettlementEntrySql({
                  REGION_ID,
                  STORE_ID,
                  BUSINESS_DATE,
-                 PRODUCT_PRICING_AMOUNT,
-                 PURCHASE_COST_AMOUNT,
-                 GROSS_PROFIT_AMOUNT,
+                 PRODUCT_PRICING_AMOUNT + COALESCE(costOrder.priceDelta,0) AS PRODUCT_PRICING_AMOUNT,
+                 PURCHASE_COST_AMOUNT + COALESCE(costOrder.costDelta,0) AS PURCHASE_COST_AMOUNT,
+                 GROSS_PROFIT_AMOUNT + COALESCE(costOrder.priceDelta,0) - COALESCE(costOrder.costDelta,0) AS GROSS_PROFIT_AMOUNT,
                  COST_PENDING_AMOUNT,
                  STATUS,
                  FORMULA_VERSION
-            FROM T_PRODUCT_SETTLEMENT_ORDER
+            FROM T_PRODUCT_SETTLEMENT_ORDER originalSale
+            ${require('./soldCostRevision').join('originalSale')}
           UNION ALL
           SELECT 'return' AS ENTRY_TYPE,
                  ADJUSTMENT_ID AS ENTRY_ID,
@@ -415,6 +417,7 @@ function explainSettlementItem(item) {
     if (!reasons.length) reasons.push('历史结算仍为待补状态，需核对原始成本证据');
   }
   const sources = {
+    corrected_sn_cost: '已售SN采购成本纠错', approved_settlement_price_correction: '已审批结算定价纠错',
     missing_sale_cost: '销售成本来源待核实',
     approved_non_purchase_receipt: '已审批回收/获赠库存成本',
     frozen_purchase_cost: '已确认采购成本快照',
@@ -491,7 +494,8 @@ async function listProductSettlementOrders({
     returnIds.length ? ProductSettlementAdjustmentItem.findAll({ where: { adjustment_id: { [Op.in]: returnIds } }, raw: true }) : []
   ]);
   const details = new Map();
-  for (const [type, items, key] of [['sale', saleItems, 'settlement_id'], ['return', returnItems, 'adjustment_id']]) {
+  const saleDetails = await require('./soldCostRevision').effective(saleItems, null, true);
+  for (const [type, items, key] of [['sale', saleDetails, 'settlement_id'], ['return', returnItems, 'adjustment_id']]) {
     for (const item of items) {
       const id = `${type}:${item[key]}`;
       if (!details.has(id)) details.set(id, []);

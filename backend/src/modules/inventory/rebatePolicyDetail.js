@@ -56,7 +56,8 @@ async function detail(ctx) {
   const itemId = estimate?.sales_order_item_id || json(task?.reward_snapshot_json).orderItemId;
   const productSettlement = order && itemId ? await M.ProductSettlementOrder.findOne({ where: { source_order_id: order.order_id } }) : null;
   const productItem = productSettlement ? await M.ProductSettlementItem.findOne({ where: { settlement_id: productSettlement.settlement_id, source_order_item_id: itemId } }) : null;
-  const baseProductMargin = productItem?.cost_status === 'ready' ? money(productItem.gross_profit_amount) : null;
+  const [effectiveItem] = productItem ? await require('../report/soldCostRevision').effective([productItem], null, true) : [];
+  const baseProductMargin = effectiveItem?.cost_status === 'ready' ? money(effectiveItem.gross_profit_amount) : null;
 
   ctx.body = { code: 0, data: { settlement: plain(record), order: order ? { orderId: order.order_id, orderNo: order.order_no, storeName: store?.name || '' } : null,
     allocation: split, recognizedProductAmount: money(income.reduce((n, row) => n + Number(row.amount), 0)),

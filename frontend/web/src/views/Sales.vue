@@ -618,12 +618,15 @@
             </el-radio-group>
           </el-form-item>
           <el-form-item label="退款金额" required>
-            <el-input v-model="returnForm.refundAmount" :placeholder="returnQuote ? String(returnQuote.customerRefundAmount) : '请输入客户实际收到的金额'" />
+            <el-input :model-value="returnForm.refundAmount || returnQuote?.customerRefundAmount?.toFixed(2) || ''"
+              @update:model-value="returnForm.refundAmount = $event" placeholder="请输入客户实际收到的金额" />
           </el-form-item>
 
           <el-alert v-if="returnQuoteError" :title="returnQuoteError" type="error" :closable="false" />
           <el-descriptions v-if="returnQuote" :column="1" border style="margin:12px 0">
-            <el-descriptions-item label="剩余可退">¥{{ returnQuote.remainingRefund }}</el-descriptions-item>
+            <el-descriptions-item v-if="returnQuote.returnMode === 'goods'" label="所选商品可退">¥{{ returnQuote.selectedRefundLimit }}</el-descriptions-item>
+            <el-descriptions-item v-else label="剩余可退">¥{{ returnQuote.remainingRefund }}</el-descriptions-item>
+            <el-descriptions-item v-if="returnQuote.retainedAmount > 0" label="本次折损">¥{{ returnQuote.retainedAmount }}</el-descriptions-item>
             <el-descriptions-item label="客户收到退款">¥{{ returnQuote.customerRefundAmount }}</el-descriptions-item>
             <el-descriptions-item label="手续费">¥{{ returnQuote.feeAmount }}</el-descriptions-item>
 
@@ -836,6 +839,7 @@ async function loadReturnQuote() {
     if (result.code !== 0) throw Error(result.message || '退款测算失败')
     if (sequence !== returnQuoteSequence) return null
     if (result.data.returnMode !== returnSource().returnMode) throw Error('请先更新退单服务')
+    if (result.data.returnMode === 'goods' && ![result.data.selectedRefundLimit, result.data.retainedAmount].every(Number.isFinite)) throw Error('请先更新退单服务')
     returnQuote.value = result.data
     return result.data
   } catch (error) {

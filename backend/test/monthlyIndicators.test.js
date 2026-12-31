@@ -101,8 +101,34 @@ test('published targets use the stored definition and share a store overview rel
   assert.equal(ctx.body.data.overview[0].assignedPeople, 1);
 });
 
-test('category indicators include newly classified products and deduplicate parent and child selections', async t => {
+function mockReportStores(t, included=true) {
   t.mock.method(M.Store, 'findAll', async () => [store]);
+  t.mock.method(M.sequelize,'query',async (sql,{replacements})=>{
+    assert.match(sql,/NOT EXISTS/);
+    assert.equal(replacements.excludedRegion,'合作经营（虚拟）');
+    assert.deepEqual(replacements.storeIds,['A']);
+    return included ? [{storeId:'A'}] : [];
+  });
+}
+
+test('虚拟区域过滤后无门店，达成列表为空，店长也不能查看该店员工明细', async t => {
+  mockReportStores(t,false);
+  const scope=t.mock.method(M.MonthlyIndicator,'findAll',async()=>[]);
+  for (const model of [M.MonthlyIndicatorAssignment,M.MonthlyIndicatorEvidence,M.ApprovalFlowInstance,M.Staff]) {
+    t.mock.method(model,'findAll',async()=>[]);
+  }
+  const ctx=context(user(1,'distributor'),{monthKey});
+  await indicators.report(ctx);
+  assert.deepEqual(scope.mock.calls[0].arguments[0].where.store_id,[]);
+  assert.deepEqual(ctx.body.data.rows,[]);
+  await assert.rejects(indicators.report(context(user(2,'manager'),{
+    monthKey,view:'managed',storeId:'A',staffId:'4'
+  })),{status:403});
+  assert.equal(scope.mock.callCount(),1);
+});
+
+test('category indicators include newly classified products and deduplicate parent and child selections', async t => {
+  mockReportStores(t);
   t.mock.method(M.MonthlyIndicator, 'findAll', async () => [{
     indicator_id: 'I', store_id: 'A', source: 'company', metric: 'quantity', status: 1, target: 5,
     category_ids: ['root', 'child'], product_ids: []
@@ -130,7 +156,7 @@ test('category indicators include newly classified products and deduplicate pare
 });
 
 test('business achievement counts approved evidence once, preserves original target and scopes employee rows', async t => {
-  t.mock.method(M.Store, 'findAll', async () => [store]);
+  mockReportStores(t);
   t.mock.method(M.MonthlyIndicator, 'findAll', async () => [
     { indicator_id: 'I', store_id: 'A', source: 'company', metric: 'management', status: 1, target: 1 },
     { indicator_id: 'S', store_id: 'A', source: 'store', metric: 'management', status: 1, target: 1 }

@@ -607,7 +607,12 @@ async function submitPasswordChange() {
   border-radius: 4px;
   font-size: 14px;
 }
-.sidebar-menu .el-sub-menu .el-menu-item { min-width: 0; height: 30px; line-height: 30px; }
+.sidebar-menu .el-sub-menu .el-menu-item {
+  min-width: 0;
+  height: 36px;
+  line-height: 36px;
+  border-radius: 5px;
+}
 .sidebar-menu .el-menu-item.is-active {
   background: var(--erp-sidebar-hover);
   box-shadow: inset 3px 0 #88bdff;

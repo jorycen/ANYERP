@@ -165,7 +165,8 @@ async function queryProductSalesStats(where) {
     productIds.length ? ProductPrice.findAll({ where: { product_id: { [Op.in]: productIds } }, raw: true }) : [],
     ProductCategory.findAll({ attributes: ['category_id', 'parent_id', 'name'], raw: true })
   ]);
-  const settlementMap = new Map(settlementItems.map(item => [String(item.source_order_item_id), item]));
+  const effectiveItems = await require('./soldCostRevision').effective(settlementItems);
+  const settlementMap = new Map(effectiveItems.map(item => [String(item.source_order_item_id), item]));
   const priceMap = new Map(prices.map(price => [String(price.product_id), price]));
   const categoryMap = new Map(categories.map(category => [String(category.category_id), category]));
   const education = await require('../inventory/educationReward').educationIncome({ orderIds: [...new Set(items.map(item => String(item.order_id)))] });

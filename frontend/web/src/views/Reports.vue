@@ -40,6 +40,7 @@
           <el-table-column v-for="item in statementMarginCategories" :key="'margin-' + item.key" :label="item.label + '毛利率'" width="115" align="right"><template #default="{ row }">{{ formatStatementPercent(row.categoryGrossProfitRate?.[item.key]) }}</template></el-table-column>
         </el-table-column>
         <el-table-column label="销售收入" align="center">
+          <el-table-column label="仅退款" width="115" align="right"><template #default="{ row }">{{ row.refundOnlyAmount == null ? '—' : '¥' + formatMoney(row.refundOnlyAmount) }}</template></el-table-column>
           <el-table-column label="合计" width="125" align="right"><template #default="{ row }">¥{{ formatMoney(row.salesTotal) }}</template></el-table-column>
           <el-table-column v-for="item in statementCategories" :key="'sales-' + item.key" :label="item.label" align="center">
             <el-table-column label="销售额" width="125" align="right"><template #default="{ row }">¥{{ formatMoney(row.sales?.[item.key]) }}</template></el-table-column>
@@ -1152,6 +1153,7 @@ const exportSalesStatement = async () => {
     addColumn('经营分析', '费用率', row => percent(row.expenseRate), { vertical: true, percentage: true })
     statementMarginCategories.forEach(category => addColumn('经营分析', `${category.label}毛利率`, row => salesCanViewProfit.value ? percent(row.categoryGrossProfitRate?.[category.key]) : '-', { vertical: true, percentage: true }))
 
+    addColumn('销售收入', '仅退款', row => row.refundOnlyAmount ?? '—', { vertical: true, money: true })
     addColumn('销售收入', '合计', row => Number(row.salesTotal || 0), { vertical: true, money: true })
     statementCategories.forEach(category => addCategory('销售收入', category, [
       { label: '销售额', getValue: row => Number(row.sales?.[category.key] || 0), money: true },

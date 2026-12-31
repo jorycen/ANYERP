@@ -61,7 +61,10 @@ function aggregateOperatingProfit(orders, adjustments, filters = {}) {
 }
 
 async function loadOperatingEvents(filters, range, source) {
-  if (filters.storeIds?.length === 0) return { orders: [], adjustments: [] };
+  // resolveOperatingFilters uses a nonmatching ID to keep empty SQL scopes restrictive.
+  if (Array.isArray(filters.storeIds) && filters.storeIds.every(id => id === '__NO_STORE__')) {
+    return { orders: [], adjustments: [] };
+  }
   const { RealtimeSqlDashboardDataSource } = require('./dashboardDataSource');
   const dataSource = source || new RealtimeSqlDashboardDataSource();
   const [orders, adjustments] = await Promise.all([

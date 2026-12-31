@@ -870,7 +870,7 @@ async function createSalesReturnGrossProfitLedger({ returnRequest, transaction =
       const reversed = selected.reduce((sum,p,k)=>sum+Number(p.pricingAmount)*plan.lines[k].quantity/Number(p.quantity),0);
       negativeGrossProfit = roundMoney(reversed - portion(snapshotGrossProfit+total));
     } else if (gross>0) negativeGrossProfit = -portion(snapshotGrossProfit);
-    negativeGrossProfit = roundMoney(negativeGrossProfit + plan.priorConcession);
+    negativeGrossProfit = roundMoney(negativeGrossProfit + plan.priorConcession + (plan.retainedIncome ?? 0));
   }
   const participants = normalizeGrossProfitParticipants(order);
   if (!participants.length) return [];

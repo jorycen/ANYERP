@@ -153,14 +153,16 @@ async function loadFacts(filters, calculateOrder, transaction) {
       o.INVOICE_AMOUNT requestedAmount,s.DISTRIBUTOR_ID distributorId,
       o.STORE_ID storeId, s.NAME storeName, o.CUSTOMER_NAME customerName, o.TOTAL_AMOUNT totalAmount, o.DISCOUNT_AMOUNT discountAmount,
       oi.ITEM_ID itemId, oi.SN_ID stockSnId, oi.PRODUCT_ID stockProductId, oi.PRODUCT_NAME productName, oi.QUANTITY quantity, oi.SUBTOTAL subtotal, oi.ORIGINAL_INVENTORY_COST originalInventoryCost,
-      psi.PURCHASE_UNIT_COST AS purchaseUnitCost, psi.COST_STATUS AS purchaseCostStatus, psi.COST_SOURCE AS purchaseCostSource, gp.PRODUCT_PRICING_DETAILS AS frozenPricingDetails,
+      psi.PURCHASE_UNIT_COST + COALESCE(costLine.costDelta,0) AS purchaseUnitCost, psi.COST_STATUS AS purchaseCostStatus, psi.COST_SOURCE AS purchaseCostSource, gp.PRODUCT_PRICING_DETAILS AS frozenPricingDetails,
       pp.OUTPUT_TAX_RATE outputTaxRate, pp.INPUT_TAX_RATE inputTaxRate, pp.INPUT_TAX_DEDUCTIBLE inputTaxDeductible,
       pp.COST_PRICE estimatedCurrentCost, gp.GROSS_PROFIT_AMOUNT managementSalesGross,
-      pso.GROSS_PROFIT_AMOUNT managementProductBase, pso.STATUS managementProductStatus,
+      pso.GROSS_PROFIT_AMOUNT - COALESCE(costOrder.costDelta,0) managementProductBase, pso.STATUS managementProductStatus,
       CASE WHEN gp.FORMULA_VERSION IN ('ORDER_GP_V9_FREIGHT_SEPARATE','ORDER_GP_V11_PRODUCT_COST_MODE', 'ORDER_GP_V12_EXTERNAL_SHARE') THEN GREATEST(0,ROUND(gp.RECEIVABLE_AMOUNT-gp.PRODUCT_PRICING_AMOUNT-gp.PAYMENT_FEE_AMOUNT-gp.VAT_AMOUNT+gp.SUPPLEMENT_AMOUNT-gp.FREIGHT_COST_AMOUNT-gp.GROSS_PROFIT_AMOUNT,2)) ELSE 0 END managementExternal
     FROM T_ORDER o JOIN T_ORDER_ITEM oi ON oi.ORDER_ID = o.ORDER_ID JOIN T_STORE s ON s.STORE_ID = o.STORE_ID
     LEFT JOIN T_PRODUCT_SETTLEMENT_ORDER pso ON pso.SOURCE_ORDER_ID = o.ORDER_ID
     LEFT JOIN T_PRODUCT_SETTLEMENT_ITEM psi ON psi.SOURCE_ORDER_ITEM_ID = oi.ITEM_ID
+    ${require('./soldCostRevision').join('pso')}
+    ${require('./soldCostRevision').join('pso','psi')}
     LEFT JOIN T_ORDER_GROSS_PROFIT gp ON gp.ORDER_ID = o.ORDER_ID AND gp.SNAPSHOT_STATUS = 'final'
     LEFT JOIN T_PRODUCT_PRICE pp ON pp.PRODUCT_ID = oi.PRODUCT_ID
     WHERE o.IS_DELETED = 0 AND o.ORDER_STATUS IN ('completed','archived','已归档','returned','已退单','return_pending')

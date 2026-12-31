@@ -15,7 +15,10 @@ test('negative settlement validates and preserves account snapshots and other ac
   t.mock.method(M.sequelize, 'query', async () => assert.fail('No live database access'));
   t.mock.method(M.sequelize, 'transaction', async fn => fn({ LOCK: { UPDATE: 'UPDATE' } }));
   t.mock.method(M.Supplier, 'findByPk', async () => ({ name: 'Supplier' }));
-  t.mock.method(M.Payable, 'findAll', async () => [{ payable_id: 'P', supplier_id: 'SUP', distributor_id: 'D', source_type: 'purchase_return', total_amount: -50, offset_amount: 0 }]);
+  t.mock.method(M.Payable, 'findAll', async () => [{ payable_id: 'P', request_id: 'PR', supplier_id: 'SUP', distributor_id: 'D', source_type: 'purchase_return', total_amount: -50, offset_amount: 0 }]);
+  const requests=[];
+  t.mock.method(M.PurchaseRequest, 'findAll', async () => requests);
+  t.mock.method(M.PurchaseAdjustment, 'findAll', async () => []);
   t.mock.method(M.SettlementItem, 'findAll', async () => []);
   t.mock.method(M.SupplierPaymentAccount, 'findOne', async ({ where }) => {
     assert.equal(where.supplier_id, 'SUP');
@@ -26,6 +29,9 @@ test('negative settlement validates and preserves account snapshots and other ac
   t.mock.method(M.Settlement, 'create', async values => { captured = values; throw stop; });
   const body = { supplierId: 'SUP', payableIds: ['P'], allocations: [{ payableId: 'P', amount: -50 }] };
   await assert.rejects(C.createSettlement(context(body)), /请选择供应商付款账户/);
+  await assert.rejects(C.createSettlement(context({ ...body, supplierAccountId: 'A' })), /来源采购单缺失/);
+  assert.equal(captured,undefined);
+  requests.push({request_id:'PR',request_no:'PR-1',status:'approved',supplier_id:'SUP',distributor_id:'D',invoice_type:'收据'});
   await assert.rejects(C.createSettlement(context({ ...body, supplierAccountId: 'A' })), error => error === stop);
   assert.equal(captured.total_amount, -50);
   assert.equal(captured.payment_status, 'pending_refund');

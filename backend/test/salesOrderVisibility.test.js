@@ -144,32 +144,35 @@ test('订单列表的开票信息关键词同时匹配国补人和开票信息',
   }
 });
 
-test('销售审批列表只返回当前角色可审批的阶段', async () => {
-  const originalFindAll = models.Order.findAll;
-  let queryOptions;
-  models.Order.findAll = async options => {
-    queryOptions = options;
-    return [];
-  };
-
-  const ctx = {
-    state: {
-      user: { roles: ['manager'], accessibleStoreIds: ['STORE-1'] }
-    },
-    query: { scope: 'review', status: 'pending_approval' },
-    throw(status, message) {
-      const error = new Error(message);
-      error.status = status;
-      throw error;
-    }
-  };
-
-  try {
+test('销售审批候选订单按当前节点、轮次、审批人和门店过滤后返回', async t => {
+  const row={order_id:'O1',order_no:'SO1',create_staff_id:5,store_id:'STORE-1',
+    order_status:'pending_distributor_approval',toJSON(){return {...this};}};
+  const orders=t.mock.method(models.Order,'findAll',async()=>[row]);
+  t.mock.method(models.Staff,'findByPk',async()=>({staff_id:5}));
+  t.mock.method(models.Store,'findByPk',async()=>({distributor_id:'D'}));
+  t.mock.method(models.ApprovalFlowInstance,'findOne',async()=>({
+    instance_id:'I1',status:'pending',current_node_index:1,resubmit_count:2
+  }));
+  const tasks=t.mock.method(models.ApprovalTask,'findOne',async({where})=>
+    where.assignee_staff_id===7 ? {node_name:'复审'} : null);
+  async function review(staffId,accessibleStoreIds) {
+    const ctx={state:{user:{roles:['manager'],staffId,accessibleStoreIds}},
+      query:{scope:'review',status:'pending_approval'}};
     await salesController.list(ctx);
-    assert.deepEqual(queryOptions.where.order_status[Op.in], ['pending_approval', 'pending_store_approval']);
-  } finally {
-    models.Order.findAll = originalFindAll;
+    return ctx.body.data;
   }
+  assert.equal((await review(6,['STORE-1'])).total,0);
+  assert.equal((await review(7,['STORE-2'])).total,0);
+  const result=await review(7,['STORE-1']);
+  assert.equal(result.total,1);
+  assert.equal(result.list[0].approval_instance_id,'I1');
+  assert.equal(result.list[0].can_review,true);
+  assert.equal(tasks.mock.callCount(),2);
+  assert.deepEqual(tasks.mock.calls[1].arguments[0].where,{
+    instance_id:'I1',assignee_staff_id:7,status:'pending',node_index:1,round_no:2
+  });
+  assert.deepEqual(new Set(orders.mock.calls[0].arguments[0].where.order_status[Op.in]),
+    new Set(['pending_approval','pending_store_approval','pending_distributor_approval']));
 });
 
 test('店长角色可以导出授权门店订单，普通店员不能导出', () => {
@@ -181,7 +184,7 @@ test('店长角色可以导出授权门店订单，普通店员不能导出', ()
   assert.equal(_test.canExportSalesOrders({ roles: ['staff'] }), false);
 });
 
-test('销售订单导出复用订单门店范围，不引用过期门店变量', async () => {
+test('销售订单导出复用订单门店范围，不引用过期门店变量', async t => {
   const originals = {
     storeFindAll: models.Store.findAll,
     orderFindAll: models.Order.findAll,
@@ -190,8 +193,14 @@ test('销售订单导出复用订单门店范围，不引用过期门店变量',
     returnSettlementFindAll: models.SalesReturnSettlement.findAll
   };
   const calls = {};
+  t.mock.method(models.ProductCategory,'findAll',async()=>[]);
+  const scope=t.mock.method(models.sequelize,'query',async (sql,options)=>{
+    calls.scope={sql,replacements:options.replacements};
+    const ids=options.replacements.storeIds || ['STORE-1','STORE-2','VIRTUAL'];
+    return ids.filter(id=>id!=='VIRTUAL').map(storeId=>({storeId}));
+  });
 
-  models.Store.findAll = async () => [{ store_id: 'STORE-1' }, { store_id: 'STORE-2' }];
+  models.Store.findAll = async () => [{ store_id: 'STORE-1' }, { store_id: 'STORE-2' }, {store_id:'VIRTUAL'}];
   models.Order.findAll = async options => {
     calls.order = options;
     return [];
@@ -224,10 +233,33 @@ test('销售订单导出复用订单门店范围，不引用过期门店变量',
 
   try {
     await salesController.exportOrders(ctx);
-    assert.deepEqual(calls.order.where.store_id, ['STORE-1', 'STORE-2']);
-    assert.deepEqual(calls.deposit.where.store_id, ['STORE-1', 'STORE-2']);
-    assert.deepEqual(calls.returnSettlement.where.store_id, ['STORE-1', 'STORE-2']);
+    assert.equal(scope.mock.callCount(),1);
+    assert.match(calls.scope.sql,/NOT EXISTS/);
+    assert.deepEqual(calls.scope.replacements,{storeIds:['STORE-1','STORE-2','VIRTUAL'],excludedRegion:'合作经营（虚拟）'});
+    const checkScope=ids=>{
+      for(const type of ['order','deposit','returnSettlement']) {
+        assert.deepEqual(calls[type].where.store_id,{[Op.in]:ids},type);
+        delete calls[type];
+      }
+    };
+    checkScope(['STORE-1','STORE-2']);
     assert.ok(Buffer.isBuffer(ctx.body));
+    ctx.query.storeId='STORE-3';
+    await assert.rejects(salesController.exportOrders(ctx),{status:403});
+    assert.equal(scope.mock.callCount(),1);
+    for(const storeId of ['VIRTUAL','STORE-2']){
+      ctx.query={storeId};
+      await salesController.exportOrders(ctx);
+      checkScope(storeId==='VIRTUAL'?[]:['STORE-2']);
+    }
+    ctx.query={};
+    ctx.state.user={roles:['boss'],accessibleDistributorIds:['*']};
+    await salesController.exportOrders(ctx);
+    assert.equal(calls.scope.replacements.storeIds,undefined);
+    checkScope(['STORE-1','STORE-2']);
+    ctx.state.user={roles:['manager'],accessibleStoreIds:[]};
+    await salesController.exportOrders(ctx);
+    checkScope([]);
   } finally {
     models.Store.findAll = originals.storeFindAll;
     models.Order.findAll = originals.orderFindAll;
@@ -237,10 +269,13 @@ test('销售订单导出复用订单门店范围，不引用过期门店变量',
   }
 });
 
-test('订单导出字段包含国补 POS/OMO 明细列', () => {
-  assert.equal(_test.ORDER_EXPORT_HEADERS.length, 62);
+test('订单导出保留国补 POS/OMO 明细列，在商品名称后增加商品分类', () => {
+  assert.equal(_test.ORDER_EXPORT_HEADERS.length, 63);
   assert.equal(_test.ORDER_EXPORT_HEADERS[0], '订单编号');
-  assert.equal(_test.ORDER_EXPORT_HEADERS[56], '补录信息');
+  assert.deepEqual(_test.ORDER_EXPORT_HEADERS.slice(17,21),
+    ['国补POS（电脑）','国补POS（手机平板）','国补OMO（电脑）','国补OMO（手机平板）']);
+  assert.deepEqual(_test.ORDER_EXPORT_HEADERS.slice(38,41),['商品名称','商品分类','商品编码']);
+  assert.equal(_test.ORDER_EXPORT_HEADERS[57], '补录信息');
   assert.equal(_test.ORDER_EXPORT_HEADERS.at(-1), '操作人');
 });
 

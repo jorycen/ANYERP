@@ -75,8 +75,9 @@ async function eventAllocations(events, categoryByProduct) {
   const returns = events.filter(e => e.entryType === 'return' && !e.closed).map(e => e.eventKey.slice(7));
   const [items, sales, adjustments] = await Promise.all([
     ids.length ? OrderItem.findAll({ where: { item_id: { [Op.in]: ids } }, attributes: ['item_id', 'product_id', 'pn_code'], raw: true }) : [],
-    saleIds.length ? select(`SELECT h.SOURCE_ORDER_ID AS id, i.PRODUCT_ID AS productId, i.PN_CODE AS pn, i.GROSS_PROFIT_AMOUNT AS amount
+    saleIds.length ? select(`SELECT h.SOURCE_ORDER_ID AS id, i.PRODUCT_ID AS productId, i.PN_CODE AS pn, i.GROSS_PROFIT_AMOUNT - COALESCE(costLine.costDelta,0) AS amount
       FROM T_PRODUCT_SETTLEMENT_ORDER h JOIN T_PRODUCT_SETTLEMENT_ITEM i ON i.SETTLEMENT_ID = h.SETTLEMENT_ID
+      ${require('./soldCostRevision').join('h','i')}
       WHERE h.STATUS = 'posted' AND h.SOURCE_ORDER_ID IN (:ids)`, { ids: saleIds }) : [],
     returns.length ? select(`SELECT h.SOURCE_RETURN_ID AS id, i.PRODUCT_ID AS productId, i.PN_CODE AS pn, i.GROSS_PROFIT_AMOUNT AS amount
       FROM T_PRODUCT_SETTLEMENT_ADJUSTMENT h JOIN T_PRODUCT_SETTLEMENT_ADJUSTMENT_ITEM i ON i.ADJUSTMENT_ID = h.ADJUSTMENT_ID

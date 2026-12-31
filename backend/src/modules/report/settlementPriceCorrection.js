@@ -145,6 +145,7 @@ async function select(ctx, orderId, input = null, transaction = null, includeInv
   let items = settlement ? await M.ProductSettlementItem.findAll({ where: { settlement_id: settlement.settlement_id }, order: [['settlement_item_id', 'ASC']], ...options }) : [];
   const approved = await M.PerformanceProfitAdjustment.findAll({where:{order_id:orderId,status:'approved'},order:[['admin_review_time','ASC'],['create_time','ASC'],['adjustment_id','ASC']],...options});
   ({snapshot,settlement,items}=require('./correctionProjection').project({snapshot,settlement,items},approved));
+  ({snapshot,settlement,items}=await require('./soldCostRevision').project({snapshot,settlement,items},transaction));
   // Old snapshots may lack the embedded copy of an already confirmed basis.
   // Read only the canonical foundation, retaining frozen pricing and amounts.
   const frozenLines=json(snapshot.product_pricing_details,[]);

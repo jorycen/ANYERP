@@ -69,11 +69,17 @@ test('应付结算单列表返回当前审批节点和审批人', () => {
   assert.match(view, /row\.approval_progress_text/);
 });
 
-test('审批中心不重复展示需要在调拨管理处理的人工调拨任务', () => {
-  const runtime = read('backend/src/modules/approval/businessRuntime.js');
-  assert.match(runtime, /inventory_transfer:\s*\{[^}]*retired:\s*true/);
-  assert.match(runtime, /inventory_transfer_receipt:\s*\{[^}]*retired:\s*true/);
-  assert.match(runtime, /if \(d\.retired\) continue/);
+test('审批中心不重复展示需要在调拨管理处理的人工调拨任务', async t => {
+  const runtime = require('../src/modules/approval/businessRuntime');
+  const models = require('../src/models');
+  const readTransfer = t.mock.method(models.Transfer,'findAll',async()=>[]);
+  for (const type of ['inventory_transfer','inventory_transfer_receipt']) {
+    assert.equal(runtime.registry[type].retired,true);
+    const ctx={state:{user:{staffId:1,roles:['boss']}},query:{}};
+    await runtime.listBusinessTasks(ctx,type);
+    assert.deepEqual(ctx.body.data,[]);
+  }
+  assert.equal(readTransfer.mock.callCount(),0);
 });
 
 test('我的申请只返回本人发起的审批并展示当前审批进度', () => {

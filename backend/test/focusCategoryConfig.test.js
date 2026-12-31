@@ -32,17 +32,35 @@ test('focus column migration is idempotent and fails on unavailable schema', asy
   } }), /DDL denied/);
 });
 
-test('overview uses saved categories rather than request selections and reuses full product ranking results', async () => {
+test('重点分类依据销售及退货明细，独立于排行前十和临时筛选，按权限展示毛利', async () => {
   const categories = [
     { categoryId: 'root', name: 'Root', isFocusCategory: 1 },
     { categoryId: 'leaf', parentId: 'root', name: 'Leaf', isFocusCategory: 1 },
     { categoryId: 'other', name: 'Other', isFocusCategory: 0 },
     { categoryId: 'zero', name: 'Zero', isFocusCategory: 1 }
   ];
-  const source = { query: async () => categories,
-    getProductRows: async () => Array.from({ length: 12 }, (_, index) => ({ productId: String(index), categoryId: 'leaf', categoryPath: 'stale', quantity: 1, salesAmount: 10.01, grossProfit: -0.11 })),
+  const events=[
+    {order_id:'O',store_id:'S1',create_staff_id:7,sales_amount:130.13,base_gross_profit:-1.43},
+    {order_id:'R',store_id:'S1',create_staff_id:7,entry_type:'return',return_id:'R',sales_amount:-10.01,base_gross_profit:0.11}
+  ];
+  const source = { query: async (sql,params) => {
+      if (sql.includes('T_REGION')) return [{storeId:'S1'}];
+      if (sql.includes('T_PRODUCT_CATEGORY')) return categories;
+      const refund=sql.includes('T_SALES_RETURN_REQUEST_ITEM');
+      assert.ok(refund || sql.includes('FROM T_ORDER_ITEM'),sql);
+      assert.deepEqual(params.ids,[refund?'R':'O']);
+      const id=refund?'return:R':'O';
+      return [{sourceId:id,eventId:id,categoryId:'leaf',categoryPath:'stale',
+        quantity:refund?-1:13,subtotal:refund?10.01:130.13}];
+    },
+    getEmployeeOrderRows: async filters => {
+      assert.deepEqual(filters.storeIds,['S1']);
+      return events;
+    },
+    // Deliberately different from the event totals to detect a ranking-based fallback.
+    getProductRows: async () => Array.from({ length: 12 }, (_, index) => ({ productId: String(index), categoryId: 'other', categoryPath: 'Other', quantity: 3, salesAmount: 30, grossProfit: 4 })),
     getInventory: async () => ({ inventoryQuantity: 0, inventoryAmount: 0, ageStructure: [], staleProducts: [] }) };
-  for (const method of ['getTrend', 'getStoreRanking', 'getStoreProductTypeQuantities', 'getProductLineRows', 'getProductCategoryRows', 'getEmployeeOrderRows', 'getApprovedAdjustments']) source[method] = async () => [];
+  for (const method of ['getTrend', 'getStoreRanking', 'getStoreProductTypeQuantities', 'getProductLineRows', 'getProductCategoryRows', 'getApprovedAdjustments']) source[method] = async () => [];
   const service = new DashboardService(source);
   const run = (roles, staffId) => service.buildOverview({ roles, staffId, accessibleStoreIds: ['S1'] }, { focusCategoryPaths: '["Other"]' });
   const result = await run(['boss'], 'ADMIN');
@@ -52,6 +70,8 @@ test('overview uses saved categories rather than request selections and reuses f
   assert.equal(rows[0].salesAmount, 120.12);
   assert.equal(rows[0].grossProfit, -1.32);
   assert.equal(rows[1].salesAmount, rows[0].salesAmount);
+  assert.equal(rows[1].quantity,12);
+  assert.equal(rows[2].quantity,0);
   assert.equal(rows[2].grossProfit, 0);
   assert.equal(result.productAnalysis.salesTop10.length, 10);
   const hidden = await run(['sales']);

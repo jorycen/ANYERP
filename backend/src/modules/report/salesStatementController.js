@@ -56,6 +56,7 @@ function expenseBucket(value) {
 function emptyRow(store) {
   return {
     storeId: String(store.storeId), storeName: store.storeName,
+    refundOnlyAmount: 0,
     sales: Object.fromEntries(SALES_CATEGORIES.map(key => [key, 0])),
     grossProfit: Object.fromEntries(SALES_CATEGORIES.map(key => [key, 0])),
     rebate: 0,
@@ -64,7 +65,8 @@ function emptyRow(store) {
 }
 
 function finalizeRow(row, canSeeProfit) {
-  const salesTotal = money(SALES_CATEGORIES.reduce((sum, key) => sum + row.sales[key], 0));
+  const refundOnlyAmount = money(row.refundOnlyAmount);
+  const salesTotal = money(SALES_CATEGORIES.reduce((sum, key) => sum + row.sales[key], refundOnlyAmount));
   const categoryGrossProfitTotal = money(SALES_CATEGORIES.reduce((sum, key) => sum + row.grossProfit[key], 0));
   const grossProfit = row.canonicalGross === undefined ? money(categoryGrossProfitTotal + row.rebate) : money(row.canonicalGross);
   const expenseTotal = money(Object.values(row.expenses).reduce((sum, value) => sum + value, 0));
@@ -74,6 +76,7 @@ function finalizeRow(row, canSeeProfit) {
     storeId: row.storeId,
     storeName: row.storeName,
     salesTotal,
+    refundOnlyAmount,
     categoryGrossProfitTotal,
     sales: Object.fromEntries(SALES_CATEGORIES.map(key => [key, money(row.sales[key])])),
     salesShare: Object.fromEntries(SALES_CATEGORIES.map(key => [key, pct(row.sales[key], salesTotal)])),
@@ -163,16 +166,20 @@ async function getSalesStatement(ctx) {
     if (store) store.sales[categoryKey(row.categoryPath)] += Number(row.salesAmount || 0);
   });
 
-  // 已完成退货按负向销售事实计入发生月份，并依原商品分类冲减。
+  // 仅退款取结算头的负向实收，禁止再关联商品行。普通退货仍按原商品分类冲减。
   const returnRows = await sequelize.query(
     `SELECT rs.STORE_ID AS storeId, COALESCE(p.CATEGORY, '') AS categoryPath,
-            SUM(COALESCE(rsi.USER_RECEIVABLE_AMOUNT, 0)) AS salesAmount
+            SUM(COALESCE(rsi.USER_RECEIVABLE_AMOUNT, 0)) AS salesAmount,
+            SUM(CASE WHEN rr.RETURN_TYPE = 'refund_only' THEN rs.CUSTOMER_RECEIVED_AMOUNT ELSE 0 END) AS refundOnlyAmount
        FROM T_SALES_RETURN_SETTLEMENT rs
-       INNER JOIN T_SALES_RETURN_SETTLEMENT_ITEM rsi ON rsi.SETTLEMENT_ID = rs.SETTLEMENT_ID
+       LEFT JOIN T_SALES_RETURN_REQUEST rr ON rr.RETURN_ID = rs.RETURN_ID
+       LEFT JOIN T_SALES_RETURN_SETTLEMENT_ITEM rsi ON rsi.SETTLEMENT_ID = rs.SETTLEMENT_ID
+         AND COALESCE(rr.RETURN_TYPE, '') <> 'refund_only'
        LEFT JOIN T_ORDER_ITEM oi ON oi.ITEM_ID = rsi.ORDER_ITEM_ID
        LEFT JOIN T_PRODUCT p ON p.PRODUCT_ID = COALESCE(rsi.PRODUCT_ID, oi.PRODUCT_ID)
       WHERE rs.STORE_ID IN (:storeIds) AND rs.CREATE_TIME BETWEEN :startAt AND :endAt
         AND rs.SETTLEMENT_STATUS <> 'cancelled'
+        AND (rr.RETURN_TYPE = 'refund_only' OR rsi.SETTLEMENT_ID IS NOT NULL)
         AND NOT EXISTS (
           SELECT 1 FROM T_ORDER operating_order
            WHERE operating_order.ORDER_ID = rs.ORDER_ID
@@ -190,7 +197,9 @@ async function getSalesStatement(ctx) {
   );
   returnRows.forEach(row => {
     const store = rowMap.get(String(row.storeId));
-    if (store) store.sales[categoryKey(row.categoryPath)] += Number(row.salesAmount || 0);
+    if (!store) return;
+    store.sales[categoryKey(row.categoryPath)] += Number(row.salesAmount || 0);
+    store.refundOnlyAmount += Number(row.refundOnlyAmount);
   });
 
   const canProfit = canViewProfit(user);
@@ -319,10 +328,11 @@ async function getSalesStatement(ctx) {
     profitSource = canonical.source;
   }
   let rows = [...rowMap.values()].map(row => finalizeRow(row, canProfit));
-  if (selfOnly) rows = rows.filter(row => row.salesTotal !== 0);
+  if (selfOnly) rows = rows.filter(row => row.salesTotal !== 0 || row.refundOnlyAmount !== 0);
   const summaryRow = emptyRow({ storeId: '', storeName: '合计' });
   if (canProfit) summaryRow.canonicalGross = money(rows.reduce((sum, row) => sum + row.grossProfit, 0));
   rows.forEach(row => {
+    summaryRow.refundOnlyAmount += row.refundOnlyAmount;
     SALES_CATEGORIES.forEach(key => {
       summaryRow.sales[key] += Number(row.sales[key] || 0);
       if (canProfit) summaryRow.grossProfit[key] += Number(row.categoryGrossProfit[key] || 0);

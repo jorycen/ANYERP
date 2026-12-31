@@ -411,7 +411,8 @@ select { font: inherit; }
 .el-drawer__title { font-size: 18px; color: var(--erp-text); }
 .el-message { max-width: calc(100vw - 32px); box-shadow: var(--erp-overlay-shadow); }
 .el-message__content { overflow-wrap: anywhere; }
-:is(button, a, [tabindex]):focus-visible {
+/* Element Plus draws the focus border on the field wrapper. */
+:is(button, a, [tabindex]):focus-visible:not(:where(.el-input__inner, .el-select__input, .el-range-input, .el-textarea__inner, .el-select__wrapper, .el-input__wrapper)) {
   outline: 2px solid var(--erp-primary);
   outline-offset: 2px;
 }
