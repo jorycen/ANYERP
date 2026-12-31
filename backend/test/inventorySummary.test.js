@@ -262,12 +262,12 @@ test('inventory summary export keeps the category-management order supplied by i
   ]));
 
   assert.deepEqual(rows, [
-    { 产品类型: '电子产品/笔记本', 产品名称: '笔记本', PN: 'PN-N', 定价: 10, 库存: 5, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '-', 汇一库存: '-', 近7天销量: 0, 近30天销量: 0 },
-    { 产品类型: '平板', 产品名称: '平板', PN: 'PN-T', 定价: 20, 库存: 1, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '-', 汇一库存: '-', 近7天销量: 0, 近30天销量: 0 },
-    { 产品类型: '手机', 产品名称: '服务商有货手机', PN: 'PN-S', 定价: 60, 库存: 0, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '少量', 汇一库存: '8', 近7天销量: 0, 近30天销量: 0 },
-    { 产品类型: '手机', 产品名称: '手机', PN: 'PN-P', 定价: 30, 库存: 2, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '-', 汇一库存: '-', 近7天销量: 0, 近30天销量: 0 },
-    { 产品类型: '台式机', 产品名称: '台机', PN: 'PN-D', 定价: 40, 库存: 3, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '-', 汇一库存: '-', 近7天销量: 0, 近30天销量: 0 },
-    { 产品类型: '配件', 产品名称: '配件', PN: 'PN-A', 定价: 50, 库存: 4, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '-', 汇一库存: '-', 近7天销量: 0, 近30天销量: 0 }
+    { 产品类型: '电子产品/笔记本', 产品名称: '笔记本', PN: 'PN-N', 定价: 10, 库存: 5, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '-', 汇一库存: '-', 近7天销量: 0, 近7天外调数量: 0, 近30天销量: 0 },
+    { 产品类型: '平板', 产品名称: '平板', PN: 'PN-T', 定价: 20, 库存: 1, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '-', 汇一库存: '-', 近7天销量: 0, 近7天外调数量: 0, 近30天销量: 0 },
+    { 产品类型: '手机', 产品名称: '服务商有货手机', PN: 'PN-S', 定价: 60, 库存: 0, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '少量', 汇一库存: '8', 近7天销量: 0, 近7天外调数量: 0, 近30天销量: 0 },
+    { 产品类型: '手机', 产品名称: '手机', PN: 'PN-P', 定价: 30, 库存: 2, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '-', 汇一库存: '-', 近7天销量: 0, 近7天外调数量: 0, 近30天销量: 0 },
+    { 产品类型: '台式机', 产品名称: '台机', PN: 'PN-D', 定价: 40, 库存: 3, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '-', 汇一库存: '-', 近7天销量: 0, 近7天外调数量: 0, 近30天销量: 0 },
+    { 产品类型: '配件', 产品名称: '配件', PN: 'PN-A', 定价: 50, 库存: 4, 艾诺云总库存: 0, 艾诺志兴总库存: 0, 佳华库存: '-', 汇一库存: '-', 近7天销量: 0, 近7天外调数量: 0, 近30天销量: 0 }
   ]);
 });
 
@@ -356,4 +356,25 @@ test('inventory summary uses current sales-warehouse projection for SN and non-S
   assert.equal(_test.getSummaryNormalQty({ need_sn: 1 }, { normal_qty: 10 }, { total: 7 }), 7);
   // Non-SN products must also use the actual warehouse projection, not the legacy aggregate.
   assert.equal(_test.getSummaryNormalQty({ need_sn: 0 }, { normal_qty: 10 }, { total: 7 }), 7);
+});
+test('两份库存导出按门店和商品汇总采购价件数，不依赖外调费', async t => {
+  const { sequelize } = require('../src/models');
+  t.mock.method(sequelize, 'query', async (sql, { replacements }) => {
+    if (sql.includes('order_totals')) return [];
+    assert.match(sql, /price.itemId = oi.ITEM_ID/);
+    assert.match(sql, /price.costMode = 'PURCHASE_PRICE'/);
+    assert.doesNotMatch(sql, /externalAdjustmentEligible|externalAdjustmentFee/i);
+    assert.deepEqual(replacements.salesStoreIds, ['A', 'B']);
+    return [
+      { product_id: 'P', store_id: 'A', sales_7_qty: 5, sales_30_qty: 6, external_7_qty: '2' },
+      { product_id: 'P', store_id: 'B', sales_7_qty: 1, sales_30_qty: 1, external_7_qty: '1' }
+    ];
+  });
+  const { P } = await _test.buildSalesCountMap(['P'], '', ['A', 'B'], true);
+  const products = [{ product_id: 'P', category: '手机', normal_qty: 1, ...P, store_sales: P.storeSales }];
+  const stores = _test.buildStoreInventoryExportRows(products);
+  assert.deepEqual(Object.fromEntries(stores.map(r => [r.store_id, r.external_7_qty])), { A: 2, B: 1 });
+  const [summary] = _test.buildInventorySummaryExportRows(products, new Map());
+  assert.equal(summary.近7天外调数量, 3);
+  assert.equal(summary.近7天销量, 6);
 });

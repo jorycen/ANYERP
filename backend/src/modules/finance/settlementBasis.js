@@ -20,8 +20,55 @@ function describe(terms) {
   return [terms.status === 'TAX_INCLUDED' ? '含税' : '未税', terms.document,
     terms.rate == null ? '无约定税率' : terms.rate + '%', '报价' + mode];
 }
-// Closed purchases may only clear against their own completed negative adjustments.
-async function verifiedSnapshot(payables, requests, items, parse, transaction) {
+const cents = value => Math.round(Number(value) * 100);
+
+// Net each previous settlement by purchase before applying its payment ratio.
+// A positive line already cleared by its own credit is not another payment.
+async function paidCreditAvailable(request, amounts, transaction, currentId) {
+  const { getActiveSettlementState } = require('./settlementAllocation');
+  const sources = await require('../../models').Payable.findAll({
+    where: { request_id: request.request_id, supplier_id: request.supplier_id,
+      distributor_id: request.distributor_id, source_type: ['purchase', 'purchase_adjustment'] },
+    order: [['payable_id', 'ASC']],
+    ...(transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {})
+  });
+  const history = new Map();
+  let originalCount = 0;
+  for (const p of sources) {
+    if (['cancelled','voided'].includes(p.status)) continue;
+    const original = p.source_type === 'purchase';
+    if (original && String(p.source_id) !== String(request.request_id)) return 0;
+    if (!original && Number(p.total_amount) >= 0) continue;
+    if (original) originalCount++;
+    const state = await getActiveSettlementState(p.payable_id, transaction);
+    let used = 0;
+    for (const line of state.items) {
+      const id = line.settlement_id;
+      if (currentId != null && String(id) === String(currentId)) continue;
+      const settlement = state.settlementMap.get(id);
+      const total = cents(settlement.total_amount);
+      const paid = cents(state.paidMap.get(id) ?? 0);
+      const entry = history.get(id) || { net: 0, ratio: total > 0 ? Math.min(1, Math.max(0, paid / total)) : 0 };
+      entry.net += cents(line.amount);
+      history.set(id, entry);
+      used += cents(line.amount);
+    }
+    const remaining = Math.abs(cents(p.total_amount)) - cents(p.offset_amount ?? 0) - Math.abs(used);
+    const selected = Math.abs(amounts.get(String(p.payable_id)) ?? 0);
+    if (!Number.isSafeInteger(remaining) || selected > remaining) return 0;
+    if (original && remaining !== selected)
+      conflict('采购单 ' + request.request_no + ' 请先选齐原单未结算余额，与负向调整等额冲平');
+  }
+  if (!originalCount) return 0;
+  let available = 0;
+  for (const { net, ratio } of history.values()) {
+    // Credits in other active drafts already reserve the full amount.
+    available += net > 0 ? net * ratio : net;
+  }
+  return Math.round(available);
+}
+
+async function verifiedSnapshot(payables, requests, items, parse, transaction, currentId) {
   const closed = new Map(requests.filter(r => ['revoked','replaced'].includes(r.status))
     .map(r => [String(r.request_id), r]));
   if (!closed.size) return snapshot(payables, requests, parse);
@@ -55,8 +102,27 @@ async function verifiedSnapshot(payables, requests, items, parse, transaction) {
       conflict('采购单 ' + r.request_no + ' 需同时选择原应付和对应的已完成负向调整');
     totals.set(key, (totals.get(key) ?? 0) + amount);
   }
+  let credit = 0;
   for (const [key, total] of totals) {
-    if (total !== 0) conflict('采购单 ' + closed.get(key).request_no + ' 已撤单或换单，请与本单负向调整等额冲平');
+    if (!total) continue;
+    const request = closed.get(key);
+    const available = total < 0 ? await paidCreditAvailable(request, amounts, transaction, currentId) : 0;
+    if (total > 0 || !Number.isSafeInteger(available) || -total > available)
+      conflict('采购单 ' + request.request_no + ' 已撤单或换单，未付部分须等额冲平，抵扣不能超过剩余已付金额');
+    credit -= total;
+  }
+  if (credit) {
+    const reference = closed.get([...totals].find(([, total]) => total < 0)[0]);
+    const other = new Map(payables.map(p => [String(p.payable_id), p]));
+    let positive = 0;
+    for (const [id, p] of other) {
+      if (!same(p.supplier_id, reference.supplier_id) || !same(p.distributor_id, reference.distributor_id))
+        conflict('已付采购抵扣须为同供应商、同经销商');
+      if (!closed.has(String(p.request_id)) && Number(p.total_amount) > 0)
+        positive += Math.max(0, amounts.get(id) ?? 0);
+    }
+    if (!Number.isSafeInteger(positive) || positive < credit)
+      conflict('请勾选同供应商、同经销商的其他正向应付，金额须足以抵扣已付采购调整');
   }
   return snapshot(payables, requests, parse, totals);
 }
@@ -101,7 +167,7 @@ async function validate(settlement, transaction, {items, rebuild=false}={}) {
     String(p.distributor_id)!==String(settlement.distributor_id) || String(p.supplier_id)!==String(settlement.supplier_id)))
     conflict('结算来源已作废或主体、供应商不一致');
   const requests=await M.PurchaseRequest.findAll({where:{request_id:{[Op.in]:[...new Set(payables.map(p=>p.request_id))]}},...options});
-  const result=await verifiedSnapshot(payables,requests,items,require('./payableController').parsePayableInvoice,transaction);
+  const result=await verifiedSnapshot(payables,requests,items,require('./payableController').parsePayableInvoice,transaction,settlement.settlement_id);
   if (!rebuild) {
     let prev=settlement.purchase_basis;
     // Existing all-legacy settlements may predate the mode field or the entire snapshot.

@@ -1304,7 +1304,7 @@ async function buildSalesStockMap(productIds, storeId = '', scopedStoreIds = [])
   return stockMap;
 }
 
-async function buildSalesCountMap(productIds, storeId = '', scopedStoreIds = []) {
+async function buildSalesCountMap(productIds, storeId = '', scopedStoreIds = [], includeExternal = false) {
   const uniqueProductIds = [...new Set((productIds || []).filter(Boolean))];
   const salesMap = {};
   if (uniqueProductIds.length === 0) return salesMap;
@@ -1314,12 +1314,24 @@ async function buildSalesCountMap(productIds, storeId = '', scopedStoreIds = [])
   const date30 = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   const salesStoreIds = storeId ? [storeId] : [...new Set((scopedStoreIds || []).filter(Boolean))];
   const storeCondition = salesStoreIds.length ? 'AND o.STORE_ID IN (:salesStoreIds)' : '';
+  // Match the pricing snapshot by order line, independently of any order-level fee.
+  const externalColumn = includeExternal ? `
+            SUM(CASE WHEN o.CREATE_TIME >= :date7 AND EXISTS (
+              SELECT 1 FROM T_ORDER_GROSS_PROFIT gp
+              JOIN JSON_TABLE(COALESCE(gp.PRODUCT_PRICING_DETAILS, JSON_ARRAY()), '$[*]' COLUMNS (
+                itemId BIGINT PATH '$.itemId',
+                costMode VARCHAR(32) PATH '$.costModeSnapshot',
+                companyPriced VARCHAR(8) PATH '$.isCompanyPriced'
+              )) price ON TRUE
+              WHERE gp.ORDER_ID = oi.ORDER_ID AND price.itemId = oi.ITEM_ID
+                AND (price.costMode = 'PURCHASE_PRICE' OR (price.costMode IS NULL AND price.companyPriced = 'false'))
+            ) THEN oi.QUANTITY ELSE 0 END) AS external_7_qty,` : '';
   // Keep the sales quantity metrics at product-line level. A product can appear
   // in an order with several other products, so joining all order items here
   // would multiply the target product quantity by the number of order lines.
   const rows = await recordDatabaseStage('salesVolume', () => sequelize.query(
     `SELECT oi.PRODUCT_ID AS product_id, o.STORE_ID AS store_id,
-            SUM(CASE WHEN o.CREATE_TIME >= :date7 THEN oi.QUANTITY ELSE 0 END) AS sales_7_qty,
+            SUM(CASE WHEN o.CREATE_TIME >= :date7 THEN oi.QUANTITY ELSE 0 END) AS sales_7_qty,${externalColumn}
             SUM(CASE WHEN o.CREATE_TIME >= :date30 THEN oi.QUANTITY ELSE 0 END) AS sales_30_qty,
             SUM(CASE WHEN o.CREATE_TIME >= :date7 THEN oi.SUBTOTAL ELSE 0 END) AS sales_7_amount,
             SUM(CASE WHEN o.CREATE_TIME >= :date7
@@ -1391,11 +1403,13 @@ async function buildSalesCountMap(productIds, storeId = '', scopedStoreIds = [])
     const sales_7_qty = Number(row.sales_7_qty || 0);
     const sales_30_qty = Number(row.sales_30_qty || 0);
     totals.sales_7_qty += sales_7_qty;
+    const external_7_qty = Number(row.external_7_qty ?? 0);
+    if (includeExternal) totals.external_7_qty = (totals.external_7_qty ?? 0) + external_7_qty;
     totals.sales_30_qty += sales_30_qty;
     totals.sales_7_amount += Number(row.sales_7_amount || 0);
     totals.gross_profit_7 += Number(row.gross_profit_7 || 0);
-    if (sales_7_qty !== 0 || sales_30_qty !== 0) {
-      totals.storeSales.push({ store_id: row.store_id, sales_7_qty, sales_30_qty });
+    if (sales_7_qty !== 0 || sales_30_qty !== 0 || external_7_qty !== 0) {
+      totals.storeSales.push({ store_id: row.store_id, sales_7_qty, sales_30_qty, ...(includeExternal ? { external_7_qty } : {}) });
     }
   }
   Object.entries(salesMap).forEach(([productId, totals]) => {
@@ -1727,6 +1741,7 @@ function buildStoreInventoryExportRows(productRows) {
         other_store_stock_qty: totalStock - currentStock,
         total_stock_qty: totalStock,
         sales_7_qty: sales?.sales_7_qty ?? 0,
+        external_7_qty: sales?.external_7_qty ?? 0,
         sales_30_qty: sales?.sales_30_qty ?? 0,
         _store_product_index: productIndex
       });
@@ -1756,6 +1771,7 @@ function buildInventorySummaryExportRows(productRows, primaryPnMap = new Map()) 
       佳华库存: row.changhong_inventory || '-',
       汇一库存: row.tianjin_inventory || '-',
       近7天销量: Number(row.sales_7_qty ?? 0),
+      近7天外调数量: Number(row.external_7_qty ?? 0),
       近30天销量: Number(row.sales_30_qty ?? 0)
     }));
 }
@@ -1863,7 +1879,7 @@ async function getList(ctx) {
       ? allProducts.filter(product => getInventoryProductType(product.category, product.accessory_type, product.name, product.config) === productType)
       : allProducts;
     const scopedProductIds = scopedProducts.map(p => p.product_id);
-    const salesMap = storeIds.length ? await buildSalesCountMap(scopedProductIds, storeId, storeIds) : {};
+    const salesMap = storeIds.length ? await buildSalesCountMap(scopedProductIds, storeId, storeIds, exportMode || summaryExportMode) : {};
     const salesStoreNames = new Map(stores.map(store => [store.store_id, store.name]));
     const specialProductMap = await buildSpecialProductMap(
       scopedProductIds,
@@ -2142,6 +2158,7 @@ async function getList(ctx) {
         store_stock_info: storeStockMap[p.product_id]?.length ? storeStockMap[p.product_id] : (stock.stores || []),
         other_store_stock_info: stock.otherStores || [],
         sales_7_qty: sales.sales_7_qty,
+        ...(summaryExportMode ? { external_7_qty: sales.external_7_qty ?? 0 } : {}),
         sales_30_qty: sales.sales_30_qty,
         store_sales: (sales.storeSales || []).map(row => ({
           ...row, store_name: salesStoreNames.get(row.store_id)
@@ -2211,7 +2228,7 @@ async function getList(ctx) {
         if (!primaryPnMap.has(row.product_id)) primaryPnMap.set(row.product_id, row.pn_code || '');
       });
       const data = buildInventorySummaryExportRows(exportRows, primaryPnMap);
-      sendExcel(ctx, data, ['产品类型', '产品名称', 'PN', '定价', '库存', '艾诺云总库存', '艾诺志兴总库存', '佳华库存', '汇一库存', '近7天销量', '近30天销量'],
+      sendExcel(ctx, data, ['产品类型', '产品名称', 'PN', '定价', '库存', '艾诺云总库存', '艾诺志兴总库存', '佳华库存', '汇一库存', '近7天销量', '近7天外调数量', '近30天销量'],
         `库存简表_${new Date().toISOString().slice(0, 10)}.xlsx`, '库存简表');
       return;
     }
@@ -2243,6 +2260,7 @@ async function getList(ctx) {
         佳华库存: row.changhong_inventory || '-',
         汇一库存: row.tianjin_inventory || '-',
         近7天销量: Number(row.sales_7_qty || 0),
+        近7天外调数量: Number(row.external_7_qty ?? 0),
         近30天销量: Number(row.sales_30_qty || 0)
       }));
       sendExcel(ctx, data, [
@@ -2250,7 +2268,7 @@ async function getList(ctx) {
         '门店', '类别', '商品名称', '产品配置', 'PN', '销售定价',
         '销售仓', '正规货', '国补货', '纯二手货', '铺货仓库存', '样品仓库存',
         '不可售库存', '占用仓库存', '租赁样机仓库存', '当前门店库存', '其他门店库存', '总库存', '艾诺云总库存', '艾诺志兴总库存',
-        '佳华库存', '汇一库存', '近7天销量', '近30天销量'
+        '佳华库存', '汇一库存', '近7天销量', '近7天外调数量', '近30天销量'
       ], `库存汇总_${new Date().toISOString().slice(0, 10)}.xlsx`, '库存汇总');
       return;
     }
@@ -7235,6 +7253,7 @@ module.exports = {
     isSpecialPriceProduct,
     matchesInventoryModelFilter,
     compareInventoryModelRows,
+    buildSalesCountMap,
     buildStoreInventoryExportRows,
     buildInventorySummaryExportRows,
     getInventorySummaryCategoryRank,

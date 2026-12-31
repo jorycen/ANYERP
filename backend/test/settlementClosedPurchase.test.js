@@ -16,8 +16,11 @@ function setup(t,status='revoked') {
   t.mock.method(M.PurchaseAdjustment,'findAll',async()=>adjustments);
   t.mock.method(M.PurchaseRequest,'findAll',async()=>requests);
   t.mock.method(M.Payable,'findAll',async()=>payables);
+  const history = new Map();
+  t.mock.method(require('../src/modules/finance/settlementAllocation'),'getActiveSettlementState',
+    async id => history.get(id) || {items:[]});
   const check = () => basis.verifiedSnapshot(payables,requests,items,parse);
-  return {requests,adjustments,payables,items,check};
+  return {requests,adjustments,payables,items,check,history};
 }
 for (const status of ['revoked','replaced']) {
   test(status+' 原应付与对应调整冲平，后续复核重新验证调整状态',async t=>{
@@ -86,4 +89,80 @@ test('多笔调整按同一采购单合计，仍查票种和原单状态',async 
   await assert.rejects(check(),/票种/);
   requests[0].status='draft';
   await assert.rejects(check(),/未生效/);
+});
+
+function paidCase(t, allocated=370, paid=1410, status='revoked') {
+  const {requests,adjustments,payables,items,history}=setup(t,status);
+  const [original,negative]=payables;
+  original.total_amount=370;
+  negative.total_amount=adjustments[0].total_amount_delta=-370;
+  history.set('p',{items:[{settlement_id:'old',amount:allocated}],
+    settlementMap:new Map([['old',{total_amount:1410}]]),paidMap:new Map([['old',paid]])});
+  const selected=[negative];
+  items.splice(0,items.length,{payable_id:'n',amount:-370});
+  if (allocated<370) {
+    selected.push(original);
+    items.push({payable_id:'p',amount:370-allocated});
+  }
+  requests.push({...requests[0],request_id:'other',request_no:'PR2',status:'approved'});
+  selected.push({...original,request_id:'other',source_id:'other',payable_id:'other',total_amount:500});
+  items.push({payable_id:'other',amount:500});
+  const check=()=>basis.verifiedSnapshot(selected,requests,items,parse);
+  return {check,selected,items,history,requests,payables,adjustments};
+}
+test('已付370元从1410元合并付款中抵扣，复核排除本单，失效付款阻断',async t=>{
+  const {check,selected,items,history,payables}=paidCase(t);
+  const terms=await check();
+  history.set('n',{items:[{settlement_id:'now',amount:-370}],
+    settlementMap:new Map([['now',{total_amount:130}]]),paidMap:new Map()});
+  M.Payable.findAll.mock.mockImplementation(async ({where})=>where.request_id?payables:selected);
+  const validate=()=>basis.validate({...terms,settlement_id:'now',settlement_type:'supplier',supplier_id:'s',distributor_id:'d'},null,{items});
+  await validate();
+  await assert.rejects(check(),/剩余已付/);
+  history.get('p').paidMap.clear();
+  await assert.rejects(validate(),/剩余已付/);
+});
+test('换单已付100，先冲平270，再抵扣100，不能漏选未结余额',async t=>{
+  const {check,items,selected}=paidCase(t,100,1410,'replaced');
+  await check();
+  items.splice(1,1);
+  selected.splice(1,1);
+  await assert.rejects(check(),/未结算余额/);
+});
+test('历史结算仅付一半，实际抵扣上限185，差一分拦截',async t=>{
+  const {check,items}=paidCase(t,370,705);
+  items[0].amount=-185;
+  await check();
+  items[0].amount=-185.01;
+  await assert.rejects(check(),/剩余已付/);
+});
+test('已付抵扣仍限制供应商、经销商、票税及其他正应付金额',async t=>{
+  const {check,items,selected,requests}=paidCase(t);
+  for(const k of ['supplier_id','distributor_id']){
+    const old=selected[1][k];
+    selected[1][k]='x';
+    await assert.rejects(check(),/同供应商/);
+    selected[1][k]=old;
+  }
+  items[1].amount=369.99;
+  await assert.rejects(check(),/正向应付/);
+  items[1].amount=500;
+  requests[1].invoice_type='专票13%';
+  await assert.rejects(check(),/不同/);
+});
+test('多张调整共享已付额度，另一草稿抵扣100后最多再抵270',async t=>{
+  const {check,items,payables,history}=paidCase(t);
+  payables.push({...payables[1],payable_id:'previous',source_id:'previous',total_amount:-100});
+  history.set('previous',{items:[{settlement_id:'draft',amount:-100}],
+    settlementMap:new Map([['draft',{total_amount:400}]]),paidMap:new Map()});
+  items[0].amount=-270;
+  await check();
+  items[0].amount=-270.01;
+  await assert.rejects(check(),/剩余已付/);
+});
+test('同一历史结算中已经正负冲平的金额不能再次用作已付额度',async t=>{
+  const {check,payables,history}=paidCase(t);
+  payables.push({...payables[1],payable_id:'previous',source_id:'previous'});
+  history.set('previous',{...history.get('p'),items:[{settlement_id:'old',amount:-370}]});
+  await assert.rejects(check(),/剩余已付/);
 });
