@@ -27,9 +27,20 @@ function mode(body) {
       body.items.some(i=>!Number.isSafeInteger(Number(i.quantity)) || Number(i.quantity)<=0)) fail('退单商品或数量无效');
   return value;
 }
-function plan({mode, rows, pricing, original, receipt, prior, requested, choice, ratio, priorRatio, orderGross}) {
+function plan({deposit=0, mode, rows, pricing, original, receipt, prior, requested, choice, ratio, priorRatio, orderGross}) {
   const only=mode==='refund_only';
-  const remaining=original-prior.reduce((s,r)=>s+cents(r.refund_amount),0);
+  let direct=original, balance=deposit, outstandingDeposit=deposit;
+  for (const r of prior) {
+    const past=require('./refundPolicy').fromRequest(r)?.costPlan;
+    if (deposit && r.return_type!=='refund_only' && past?.depositBasis==null)
+      fail('历史退单未区分定金与实收，请先核对');
+    direct-=cents(deposit ? past?.cashBasis ?? r.refund_amount : r.refund_amount);
+    balance-=cents(past?.depositBasis || 0);
+    outstandingDeposit-=cents(past?.depositRestoreAmount || 0);
+  }
+  if (direct<0 || balance<0) fail('历史退单超过原收款，请先核对');
+  if (deposit && only && !direct) fail('没有可直接退还的实收款，定金须退货恢复后另行申请退款');
+  const remaining=direct+(only?0:balance);
   const costs=rows.map(({sourceItem:i,quantity})=>{
     const frozen=pricing.find(p=>String(p.itemId)===String(i.item_id));
     const cost=frozen?.purchasePriceKnown!==false && frozen?.purchasePrice!=null ? frozen.purchasePrice : i.original_inventory_cost;
@@ -49,15 +60,23 @@ function plan({mode, rows, pricing, original, receipt, prior, requested, choice,
   if (!Number.isSafeInteger(refund)||refund<0||refund>available) fail('退款超过剩余可退金额 ¥'+(available/100).toFixed(2));
   if (only && refund<=0) fail('仅退款金额必须大于零');
   const base={mode,orderGross,amount:refund/100,remaining:remaining/100,lines:[]};
+  if (deposit) {
+    const cashBasis=Math.min(direct,only?refund:available);
+    const depositBasis=only?0:available-cashBasis;
+    const restore=Math.min(refund,depositBasis);
+    Object.assign(base,{outstandingDeposit:outstandingDeposit/100,cashBasis:cashBasis/100,depositBasis:depositBasis/100,
+      depositRestoreAmount:restore/100,cashAmount:(refund-restore)/100});
+  }
   if (only) return base;
   base.priorGross=cents(orderGross*priorRatio)/100;
   const retained=available-refund;
   const sales=rows.map(({sourceItem,quantity})=>cents(sourceItem.sale_price)*quantity);
   const shares=split(refund,sales), deductions=split(Math.min(retained,total),costs);
+  const cashShares=deposit ? split(cents(base.cashAmount),shares) : shares;
   return {...base,available:available/100,priorConcession:applied/100,retained:retained/100,
     retainedIncome:Math.max(0,retained-total)/100,
     lines:rows.map(({sourceItem:i,quantity},k)=>({
-      itemId:String(i.item_id),quantity,originalCost:costs[k]/100,refund:shares[k]/100,
+      itemId:String(i.item_id),quantity,originalCost:costs[k]/100,refund:shares[k]/100,cashRefund:cashShares[k]/100,
       inboundCost:(costs[k]-deductions[k])/100,batches:batches(costs[k]-deductions[k],quantity)
     }))};
 }

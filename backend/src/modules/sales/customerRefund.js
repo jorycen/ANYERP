@@ -192,15 +192,25 @@ async function completeOne(ctx, type, id, accountId, transaction, expected, batc
     const actor = ctx.state.user.name || String(ctx.state.user.staffId || '');
     if (type === 'sales') {
       if (!request || request.refund_choice === 'no') ctx.throw(409, '该销售退单无需退款');
+      if (Number(source.deposit_deduction_total)>0) {
+        const plan=require('./refundPolicy').fromRequest(request)?.costPlan;
+        if (plan?.cashAmount!==Number(refund.customer_refund_amount) ||
+            plan.cashAmount!==Number(request.refund_amount) || plan.cashAmount>Number(source.actual_payment))
+          ctx.throw(409,'定金抵扣订单未核实销售实收，请先核对退单，禁止重复付款');
+      }
       await recordCustomerRefund({ order: source, returnRequest: request, amount: Number(refund.customer_refund_amount), account, transaction });
       await refund.update({ settlement_status: 'refunded', finance_confirm_user: actor, finance_confirm_time: now,
         refund_method: request.refund_method || null,
         update_time: now }, { transaction });
     } else {
       if (refund.refund_choice === 'no') ctx.throw(409, '该定金退单无需退款');
+      const {cents}=require('./returnCost');
+      if (source.amount!=null && (source.status!=='refund_pending' ||
+          cents(source.amount)-cents(source.redeemed_amount||0)-cents(source.refunded_amount||0)!==cents(refund.amount)))
+        ctx.throw(409,'定金可退余额已变化，请重新核对');
       await require('./controller').syncDepositRefundToDailyStatement(source, refund, transaction, now, account);
       await refund.update({ status: 'approved' }, { transaction });
-      await source.update({ status: 'refunded', refunded_amount: refund.amount, update_time: now }, { transaction });
+      await source.update({ status: 'refunded', refunded_amount: ((cents(source.refunded_amount||0)+cents(refund.amount))/100).toFixed(2), update_time: now }, { transaction });
     }
     await require('../../utils/businessActionLog').recordBusinessAction({ businessType: type === 'sales' ? 'sales_return' : 'deposit_refund',
       businessId: id, businessNo: refund.return_no || refund.refund_no, action: 'complete_customer_refund', user: ctx.state.user,

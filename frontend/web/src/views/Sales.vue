@@ -579,6 +579,7 @@
     <el-dialog v-model="depositRefundVisible" title="定金退款申请" width="760px" :close-on-click-modal="false" :show-close="!depositRefundBusy" :close-on-press-escape="!depositRefundBusy">
       <el-form label-width="100px" :disabled="depositRefundBusy">
         <el-form-item label="定金单号">{{ depositRefundForm.row?.deposit_no }}</el-form-item>
+        <el-form-item label="可退余额">¥{{ depositRefundForm.row?.available_amount ?? '待核实' }}</el-form-item>
         <el-form-item label="退款原因" required><el-input v-model="depositRefundForm.reason" type="textarea" placeholder="请填写实际退款原因" /></el-form-item>
         <el-form-item label="退款去向"><el-radio-group v-model="depositRefundForm.method" @change="depositRefundFiles = []">
           <el-radio label="original">原路退回</el-radio><el-radio label="specified">指定账户</el-radio><el-radio label="no">不办理退款</el-radio>
@@ -611,15 +612,15 @@
           <el-input v-model="returnForm.reason" type="textarea" :rows="4" maxlength="500" show-word-limit placeholder="请输入退单原因" />
         </el-form-item>
         <template v-if="returnDialogVisible">
-          <el-form-item label="退款方式">
+          <el-form-item v-if="returnQuote?.customerRefundAmount !== 0" label="退款方式">
             <el-radio-group v-model="returnForm.refundMethod">
               <el-radio label="original">原路退回</el-radio>
               <el-radio label="specified">指定账户</el-radio>
             </el-radio-group>
           </el-form-item>
-          <el-form-item label="退款金额" required>
-            <el-input :model-value="returnForm.refundAmount || returnQuote?.customerRefundAmount?.toFixed(2) || ''"
-              @update:model-value="returnForm.refundAmount = $event" placeholder="请输入客户实际收到的金额" />
+          <el-form-item :label="returnQuote?.totalReturnAmount != null ? '退回总额' : '退款金额'" required>
+            <el-input :model-value="returnForm.refundAmount || (returnQuote?.totalReturnAmount ?? returnQuote?.customerRefundAmount)?.toFixed(2) || ''"
+              @update:model-value="returnForm.refundAmount = $event" placeholder="请输入退回总额" />
           </el-form-item>
 
           <el-alert v-if="returnQuoteError" :title="returnQuoteError" type="error" :closable="false" />
@@ -627,16 +628,17 @@
             <el-descriptions-item v-if="returnQuote.returnMode === 'goods'" label="所选商品可退">¥{{ returnQuote.selectedRefundLimit }}</el-descriptions-item>
             <el-descriptions-item v-else label="剩余可退">¥{{ returnQuote.remainingRefund }}</el-descriptions-item>
             <el-descriptions-item v-if="returnQuote.retainedAmount > 0" label="本次折损">¥{{ returnQuote.retainedAmount }}</el-descriptions-item>
-            <el-descriptions-item label="客户收到退款">¥{{ returnQuote.customerRefundAmount }}</el-descriptions-item>
+            <el-descriptions-item v-if="returnQuote.depositRestoreAmount > 0" label="恢复定金">¥{{ returnQuote.depositRestoreAmount }}（需在原定金单另行申请退款）</el-descriptions-item>
+            <el-descriptions-item label="销售退款">¥{{ returnQuote.customerRefundAmount }}</el-descriptions-item>
             <el-descriptions-item label="手续费">¥{{ returnQuote.feeAmount }}</el-descriptions-item>
 
           </el-descriptions>
-          <el-form-item v-if="returnForm.refundMethod" :label="returnForm.refundMethod === 'original' ? '原支付截图' : '收款截图'">
+          <el-form-item v-if="returnForm.refundMethod && returnQuote?.customerRefundAmount !== 0" :label="returnForm.refundMethod === 'original' ? '原支付截图' : '收款截图'">
             <el-upload v-model:file-list="returnRefundFiles" :auto-upload="false" :disabled="returnSubmitting" accept="image/*" :limit="1">
               <el-button>选择截图</el-button>
             </el-upload>
           </el-form-item>
-          <el-form-item v-if="returnForm.refundMethod === 'specified'" label="银行卡信息">
+          <el-form-item v-if="returnForm.refundMethod === 'specified' && returnQuote?.customerRefundAmount !== 0" label="银行卡信息">
             <el-input v-model="returnForm.refundBankInfo" type="textarea" placeholder="填写收款人、开户银行和账号，或上传收款截图" />
           </el-form-item>
         </template>
@@ -1520,7 +1522,7 @@ const submitReturn = async () => {
     clearTimeout(returnTimer)
     if (!(await loadReturnQuote())) return
     const refundProofUrls = []
-    const proofFile = refundMethod ? returnRefundFiles.value[0] : null
+    const proofFile = refundMethod && returnQuote.value.customerRefundAmount > 0 ? returnRefundFiles.value[0] : null
     if (proofFile?.raw) {
       if (!proofFile.refundProofUrl) {
         const result = await api.uploadFile(proofFile.raw, 'sales-return')
@@ -1538,6 +1540,8 @@ const submitReturn = async () => {
       refundChoice,
       refundMethod,
       refundAmount: returnQuote.value.customerRefundAmount,
+      returnTotalAmount: returnQuote.value.totalReturnAmount,
+      depositRestoreAmount: returnQuote.value.depositRestoreAmount,
       refundProofUrls,
       refundBankInfo: refundMethod === 'specified' ? returnForm.refundBankInfo.trim() : '',
       refundRemark: String(returnForm.refundRemark || '').trim()
@@ -1691,7 +1695,7 @@ async function submitDepositRefund() {
       }
       proofUrls.push(file.refundProofUrl)
     }
-    const res = await api.refundDeposit(row.deposit_id, { amount: row.available_amount ?? row.amount,
+    const res = await api.refundDeposit(row.deposit_id, { amount: row.available_amount,
       reason: reason.trim(), refundChoice: method === 'no' ? 'no' : 'yes', refundMethod: method === 'no' ? '' : method,
       refundBankInfo: method === 'specified' ? bankInfo.trim() : '', refundProofUrls: proofUrls })
     if (res.code !== 0) throw new Error(res.message || '提交退款申请失败')
@@ -1839,7 +1843,7 @@ const hydrateDraftForm = (order) => {
   if (Array.isArray(depositItems) && depositItems.length) {
     const deposit = depositItems[0]
     if (!selectedPayments.value.some(isDepositPaymentName)) selectedPayments.value.push('定金')
-    paymentAmounts['定金'] = Number(deposit.amount || 0)
+    paymentAmounts['定金'] = Number(deposit.available_amount ?? deposit.amount)
     orderForm.depositId = deposit.depositId || deposit.deposit_id || ''
   }
 }

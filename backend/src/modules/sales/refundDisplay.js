@@ -37,6 +37,9 @@ async function salesApproval(record, full = false) {
   const { refund_bank_info, refundBankInfo, ...row } = policy.displayRequest(record);
   const bank = refund_bank_info || refundBankInfo;
   row.refund_destination = destination(row, bank, full);
+  const restored=policy.fromRequest(row)?.depositRestoreAmount;
+  if (restored>0) row.refund_destination=(Number(row.refund_amount)>0 ? row.refund_destination+'；' : '')+
+    '恢复定金 ¥'+restored.toFixed(2)+'，如需付款请在原定金单另行申请';
   if (row.refund_choice !== 'no' && row.refund_method === 'original') {
     row.original_receipts = (await originalSales([row.order_id])).get(row.order_id) || '未记录';
   }

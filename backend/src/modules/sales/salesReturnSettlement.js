@@ -270,7 +270,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     order_id: order.order_id,
     order_no: order.order_no,
     store_id: order.store_id,
-    user_receivable_amount: plan ? -money(customerRefundAmount + policyAmount + educationAmount) : -returnedReceivable,
+    user_receivable_amount: plan ? -money((plan.amount ?? customerRefundAmount) + policyAmount + educationAmount) : -returnedReceivable,
     customer_received_amount: -customerRefundAmount,
     policy_subsidy_receivable_amount: -policyAmount,
     education_subsidy_amount: -educationAmount,
@@ -320,7 +320,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
     const itemEducation = !eligible ? 0 : (isLastEligible ? money(educationAmount - allocatedEducation) : money(educationAmount * eligibleRatio));
     const planned = plan?.lines.find(l=>l.itemId===String(item.order_item_id));
     if (plan && !planned) throw new Error('退单商品缺少退款分摊记录');
-    const itemCustomer = planned ? planned.refund : isLast ? money(customerRefundAmount - allocatedCustomer) : money(customerRefundAmount * Math.max(0, itemUser - itemPolicy - itemEducation) / Math.max(returnedReceivable - policyAmount - educationAmount, 0.01));
+    const itemCustomer = planned ? (planned.cashRefund ?? planned.refund) : isLast ? money(customerRefundAmount - allocatedCustomer) : money(customerRefundAmount * Math.max(0, itemUser - itemPolicy - itemEducation) / Math.max(returnedReceivable - policyAmount - educationAmount, 0.01));
     allocatedUser = money(allocatedUser + itemUser);
     allocatedCustomer = money(allocatedCustomer + itemCustomer);
     allocatedPolicy = money(allocatedPolicy + itemPolicy);
@@ -334,7 +334,7 @@ async function createSalesReturnSettlement({ returnRequest, order, requestItems,
       product_name: item.product_name,
       // 申请/入库流程使用正数数量；退货结算单是会计方向的负向销售单，数量同步保存为负数。
       quantity: -Math.abs(Number(item.quantity || 0)),
-      user_receivable_amount: plan ? -money(itemCustomer + itemPolicy + itemEducation) : -itemUser,
+      user_receivable_amount: plan ? -money(planned.refund + itemPolicy + itemEducation) : -itemUser,
       customer_received_amount: -Math.max(0, itemCustomer),
       policy_subsidy_receivable_amount: -Math.max(0, itemPolicy),
       education_subsidy_amount: -Math.max(0, itemEducation),

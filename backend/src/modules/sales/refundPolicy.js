@@ -55,18 +55,26 @@ async function quote({ order, ratio = 1, priorRatio = 0, method, choice, request
   const payments = await M.OrderPayment.findAll({ where: { order_id: order.order_id }, transaction, raw: true });
   const snapshot = await M.OrderGrossProfit.findOne({ where: { order_id: order.order_id }, transaction });
   const inputs = { payments, feeDetails: snapshot?.payment_fee_details, fallbackReceipt: order.actual_payment };
+  const depositPayments=payments.filter(p=>p.deposit_id || ['定金','定金抵扣','deposit'].includes(String(p.payment_method).trim().toLowerCase()));
+  const deposit=money(order.deposit_deduction_total || 0);
+  if (!(deposit>=0) || (depositPayments.length && (!deposit || money(depositPayments.reduce((s,p)=>s+Number(p.amount),0))!==deposit))) fail('请核实原单定金抵扣');
+  if (deposit && !dynamic) fail('定金订单请更新客户端后重新测算');
+  inputs.payments=payments.filter(p=>!depositPayments.includes(p));
   if (!dynamic) return calculate({ ...inputs, ratio, priorRatio, method, choice, requestedAmount });
   const { plan, cents } = require('./returnCost');
   const original = calculate({ ...inputs, choice:'no' }).receiptAmount;
-  const receipt = calculate({ ...inputs, ratio, priorRatio, choice:'no' }).receiptAmount;
-  const costPlan = plan({ ...dynamic, original:cents(original), receipt:cents(receipt),
+  if (deposit && original>Number(order.actual_payment)) fail('原销售直接收款超过实付，请先核对');
+  const receipt = calculate({ payments:[],fallbackReceipt:money(original+deposit), ratio, priorRatio, choice:'no' }).receiptAmount;
+  const costPlan = plan({ ...dynamic, deposit:cents(deposit), original:cents(original), receipt:cents(receipt),
     pricing:parse(snapshot?.product_pricing_details || []), requested:requestedAmount, choice, ratio, priorRatio });
   const only = dynamic.mode === 'refund_only';
-  const charge = costPlan.amount > 0 && method === 'specified';
-  if (costPlan.amount && !['original','specified'].includes(method)) fail('请选择退款方式');
-  const result = calculate({ ...inputs, ratio:only ? costPlan.amount / original : ratio, priorRatio:only ? 0 : priorRatio,
-    method, choice:charge ? 'yes':'no', requestedAmount:costPlan.amount });
-  return { ...result, method:costPlan.amount ? method : '', customerRefundAmount:costPlan.amount,
+  const cash=costPlan.cashAmount ?? costPlan.amount;
+  const charge = cash > 0 && method === 'specified';
+  if (cash && !['original','specified'].includes(method)) fail('请选择退款方式');
+  const result = calculate({ ...inputs, ratio:deposit || only ? (original ? cash / original : 0) : ratio, priorRatio:deposit || only ? 0 : priorRatio,
+    method, choice:charge ? 'yes':'no', requestedAmount:cash });
+  return { ...result, method:cash ? method : '', customerRefundAmount:cash,
+    ...(deposit ? {totalReturnAmount:costPlan.amount,depositRestoreAmount:costPlan.depositRestoreAmount} : {}),
     profitDifference: result.feeAmount ? -result.feeAmount : 0, costPlan };
 }
 async function postDifference({ order, returnRequest, policy, user, transaction }) {

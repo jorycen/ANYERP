@@ -4646,7 +4646,11 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
         transaction: t,
         lock: t.LOCK.UPDATE
       });
-      await restoreDepositForCompletedSalesReturn(settlementOrder, fullyReturned, t);
+      if (Number(settlementOrder.deposit_deduction_total)>0) {
+        await require('../sales/depositReturn').restore(settlementOrder,salesReturn,t);
+      } else {
+        await restoreDepositForCompletedSalesReturn(settlementOrder, fullyReturned, t);
+      }
       await createSalesReturnSettlement({
         invoiceFacts: (await require('../sales/invoiceFacts').loadFacts([settlementOrder.order_id], t)).get(settlementOrder.order_id) || [],
         returnRequest: salesReturn,

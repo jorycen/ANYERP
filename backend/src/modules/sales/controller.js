@@ -4280,7 +4280,9 @@ async function listDeposits(ctx) {
     ...paginate({}, { page, pageSize })
   });
 
-  ctx.body = formatPaginatedResult(rows, { page, pageSize, count });
+  ctx.body = formatPaginatedResult(rows.map(row=>({
+    ...(row.toJSON ? row.toJSON() : row), available_amount:getDepositAvailableAmount(row)
+  })), { page, pageSize, count });
 }
 
 async function createDeposit(ctx) {
@@ -4430,7 +4432,7 @@ async function refundDeposit(ctx) {
       ? (previous ? money(previous.amount) : availableAmount)
       : money(amount);
     if (refundAmount <= 0) ctx.throw(400, '退款金额必须大于0');
-    if (Math.abs(refundAmount - availableAmount) > 0.01) {
+    if (refundAmount !== availableAmount) {
       ctx.throw(400, '定金当前只支持全额退款记录');
     }
 
@@ -5003,9 +5005,15 @@ async function requestSalesReturn(ctx) {
       ratio: orderGross > 0 ? Math.min(1, selectedGross / orderGross) : 0,
       priorRatio: orderGross > 0 ? completedReturns.reduce((sum, r) => sum + (r.items || []).reduce((n, i) => n + Number(i.unit_price || 0) * Number(i.quantity || 0), 0), 0) / orderGross : 0,
       dynamic: returnMode && {mode:returnMode,orderGross,prior:completedReturns,rows:uniqueSelectedItems},
-      method: refundMethodValue, choice: refundChoiceValue,
-      requestedAmount: requestedRefundAmount ?? requestedRefundAmountSnake, transaction });
+      method: refundMethodValue, choice: Number(order.deposit_deduction_total)>0 ? 'yes' : refundChoiceValue,
+      requestedAmount: ctx.request.body.returnTotalAmount ?? requestedRefundAmount ?? requestedRefundAmountSnake, transaction });
     const refundAmount = refundPolicy.customerRefundAmount;
+    const submitted=ctx.request.body;
+    if (refundPolicy.depositRestoreAmount!=null &&
+        (submitted.depositRestoreAmount!==refundPolicy.depositRestoreAmount ||
+         submitted.returnTotalAmount!==refundPolicy.totalReturnAmount ||
+         submitted.refundAmount!==refundAmount || (refundAmount>0 && refundChoiceValue!=='yes')))
+      ctx.throw(409,'实收退款或定金恢复金额变化，请更新客户端并重新测算');
     if (refundChoiceValue === 'yes' && refundAmount > 0 && !['original', 'specified'].includes(refundMethodValue)) ctx.throw(400, '请选择退款方式');
     if (refundChoiceValue === 'yes' && refundAmount > 0 && refundMethodValue === 'original' && (!Array.isArray(refundProofValues) || refundProofValues.length === 0)) ctx.throw(400, '请上传原支付单截图');
     if (refundChoiceValue === 'yes' && refundAmount > 0 && refundMethodValue === 'specified' && !refundBankInfoValue && (!Array.isArray(refundProofValues) || refundProofValues.length === 0)) ctx.throw(400, '请上传收款截图或填写银行卡信息');
@@ -5045,8 +5053,8 @@ async function requestSalesReturn(ctx) {
         : 0,
       refund_choice: returnMode && !refundAmount ? 'no' : refundChoiceValue,
       refund_method: returnMode ? refundPolicy.method : refundChoiceValue === 'yes' ? refundMethodValue : '',
-      refund_proof_urls: JSON.stringify(Array.isArray(refundProofValues) ? refundProofValues : []),
-      refund_bank_info: refundBankInfoValue,
+      refund_proof_urls: JSON.stringify(refundAmount && Array.isArray(refundProofValues) ? refundProofValues : []),
+      refund_bank_info: refundAmount ? refundBankInfoValue : '',
       resource_return_actions: JSON.stringify({
         returnGovSubsidy: effectiveReturnGovSubsidy,
         requestedPolicySubsidyRefund: effectiveReturnGovSubsidy && Number.isFinite(requestedPolicySubsidyRefund)
@@ -5773,7 +5781,7 @@ async function validateDepositReservation({ payment, user, customerPhone, payabl
   if (requestedAmount <= 0) {
     throw archiveError('定金抵扣金额必须大于0');
   }
-  if (requestedAmount - availableAmount > 0.01) {
+  if (requestedAmount > availableAmount) {
     throw archiveError('定金抵扣金额不能超过可用余额');
   }
   if (requestedAmount - payableBeforeDeposit > 0.01) {
