@@ -181,8 +181,11 @@ async function applySalesPricing(order, lines, transaction) {
     const b=line.inventoryFoundation;
     if (line.salesCostPolicy) return require('../sales/serviceCostPolicy').applySalesCostPolicy(line, b.purchaseCost);
     if(!b.basisId)return line;
-    const mode=b.costMode,price=mode==='COMPANY_PRICE'?(line.isSpecialPrice===true&&money(line.specialPrice)!==null?money(line.specialPrice):b.companyPrice):mode==='PURCHASE_PRICE'?b.purchaseCost:null;
-    return {...line,purchasePrice:b.purchaseCost,purchasePriceKnown:b.purchaseCost!==null,
+    const actual = line.pricingOrigin?.snId && Object.hasOwn(line,'snPurchaseCost') && b.status!=='conflict'
+      ? line.snPurchaseCost : Object.hasOwn(line,'averageCost') && !b.manuallyUpdated && b.status!=='conflict'
+        ? line.averageCost : b.purchaseCost;
+    const mode=b.costMode,price=mode==='COMPANY_PRICE'?(line.isSpecialPrice===true&&money(line.specialPrice)!==null?money(line.specialPrice):b.companyPrice):mode==='PURCHASE_PRICE'?actual:null;
+    return {...line,purchasePrice:actual,purchasePriceKnown:actual!==null,
       ...(mode?{isCompanyPriced:mode==='COMPANY_PRICE',costModeSnapshot:mode}:{}),
       ...(price!==null?{unitPricing:price,pricingAmount:Math.round(price*Number(line.quantity)*100)/100,
         source:'inventory_foundation',grossProfitUpliftAmount:mode==='COMPANY_PRICE'?0:line.grossProfitUpliftAmount}:{}),

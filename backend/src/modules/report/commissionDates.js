@@ -36,4 +36,18 @@ const adjustmentTime=row=>{
  const id=String(row.adjustment_id??row.ADJUSTMENT_ID);
  return adjustmentPeriods.has(id)?new Date(adjustmentPeriods.get(id)):row.admin_review_time??row.ADMIN_REVIEW_TIME??null;
 };
-module.exports={saleTime,saleSql,adjustmentSql,adjustmentTime,opening,periodExceptions};
+// Only the two reviewed full returns have matching final profit and settlement timestamps.
+// Do not infer an archive date from creation time or change payroll periods.
+function financialSaleSql() {
+  return `COALESCE(${saleSql('o')}, CASE WHEN o.ARCHIVE_TIME IS NULL AND o.ORDER_STATUS='returned'
+    AND o.ORDER_NO IN ('ORD202609131424550009','ORD202609141027007635')
+    THEN (SELECT MAX(h.BUSINESS_DATE) FROM T_PRODUCT_SETTLEMENT_ORDER h
+      JOIN T_ORDER_GROSS_PROFIT f ON f.ORDER_ID=h.SOURCE_ORDER_ID AND f.SNAPSHOT_STATUS='final'
+        AND f.CREATE_TIME=h.BUSINESS_DATE
+      JOIN T_PRODUCT_SETTLEMENT_ADJUSTMENT a ON a.SOURCE_ORDER_ID=h.SOURCE_ORDER_ID
+        AND a.STORE_ID=h.STORE_ID AND a.BUSINESS_DATE>=h.BUSINESS_DATE
+      JOIN T_SALES_RETURN_REQUEST r ON r.RETURN_ID=a.SOURCE_RETURN_ID AND r.ORDER_ID=o.ORDER_ID AND r.STATUS='completed'
+      WHERE h.SOURCE_ORDER_ID=o.ORDER_ID AND h.STORE_ID=o.STORE_ID AND h.SOURCE_ORDER_NO=o.ORDER_NO
+      HAVING COUNT(*)=1) END)`;
+}
+module.exports={financialSaleSql,saleTime,saleSql,adjustmentSql,adjustmentTime,opening,periodExceptions};

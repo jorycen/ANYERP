@@ -679,6 +679,16 @@ async function buildProductPricingDetails(orderId, transaction, pricingAt = null
     if (row.sn_id) specialPriceBySnId.set(String(row.sn_id), price);
   });
   const foundationByItem = await require('../inventory/foundation').load(items.map(item => 'order_item:'+item.item_id), transaction);
+  const average = require('../inventory/movingAverage');
+  const stock = require('./stockEvidence');
+  const projected = new Map();
+  for (const item of items) {
+    const p = productById.get(String(item.product_id));
+    if (!average.physical(p) || item.sn_id || item.sn_code || stock.hasPlan(transaction,item.item_id) ||
+        projected.has(item.product_id) || !order?.store_id || order.inventory_reserved) continue;
+    const pool = await average.project(order.store_id,item.product_id,transaction);
+    if (pool !== undefined) projected.set(item.product_id,pool?.unitCost ?? null);
+  }
   const pricingLines = items.map(item => {
     const row = item.toJSON();
     const rawInventoryBasis = foundationByItem.get('order_item:'+row.item_id);
@@ -696,7 +706,13 @@ async function buildProductPricingDetails(orderId, transaction, pricingAt = null
     const supplierId = row.supplier_id || snRow?.supplier_id || inboundSupplier?.supplier_id || '';
     const supplier = supplierId ? supplierContext.supplierMap.get(String(supplierId)) : null;
     // Unarchived order-item zeroes are defaults, not evidence of actual cost.
-    const purchasePrice = inventoryBasis?.basisId ? inventoryBasis.purchaseCost : nonSnReceiptCost ?? (toNumber(row.original_inventory_cost) > 0 ? validPrice(row.original_inventory_cost) : null)
+    const snPurchaseCost = snRow ? require('../../utils/costKnowledge').knownCost(snRow.inbound_price,
+      isNonPurchase || confirmedZeroIds.has(String(snRow.sn_id)) || inventoryBasis?.purchaseCost === 0) : null;
+    const averageCost = stock.hasPlan(transaction,row.item_id) ?
+      stock.frozenValue(transaction,row)?.unitCost ?? null : projected.get(row.product_id);
+    const useAverage = averageCost !== undefined && !isNonPurchase && average.physical(product) &&
+      !inventoryBasis?.manuallyUpdated && inventoryBasis?.status !== 'conflict';
+    const purchasePrice = useAverage ? averageCost : snRow ? snPurchaseCost : row.sn_id || row.sn_code ? null : inventoryBasis?.basisId ? inventoryBasis.purchaseCost : nonSnReceiptCost ?? (toNumber(row.original_inventory_cost) > 0 ? validPrice(row.original_inventory_cost) : null)
       ?? require('../../utils/costKnowledge').knownCost(snRow?.inbound_price,
         isNonPurchase || confirmedZeroIds.has(String(snRow?.sn_id)))
       ?? (!snRow ? require('../../utils/costKnowledge').knownCost(inboundSupplier?.inbound_price, Number(inboundSupplier?.zero_cost_confirmed) === 1) : null)
@@ -748,6 +764,7 @@ async function buildProductPricingDetails(orderId, transaction, pricingAt = null
       externalAdjustmentExempt,
       externalAdjustmentRuleVersion: 'SUPPLIER_UPLIFT_V3',
       costModeSnapshot: effectivePricing.isCompanyPriced ? 'COMPANY_PRICE' : 'PURCHASE_PRICE',
+      ...(snRow ? {snPurchaseCost} : useAverage ? {averageCost} : {}),
       pricingOrigin: snRow ? { snId: snRow.sn_id } : inboundSupplier ? { sourceType: String(inboundSupplier.source_type || '').toLowerCase(), sourceId: inboundSupplier.purchase_request_id || '', sourceNo: inboundSupplier.receipt_source_no || '', receiptItemId: inboundSupplier.receipt_item_id } : null,
       source: effectivePricing.source
     });
@@ -1233,6 +1250,21 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
     { where: { item_id: detail.itemId }, transaction }
   )));
 
+  if (final === true && !frozenInputs && transaction) {
+    const issued = new Map(values.productPricingDetails.filter(line =>
+      !line.salesCostPolicy && (Object.hasOwn(line,'snPurchaseCost') || line.purchaseTaxBasis?.valuation==='moving_average')
+    ).map(line=>[String(line.itemId),line]));
+    if (issued.size) {
+      const rows = await OrderItem.findAll({where:{order_id:orderId},transaction});
+      for (const row of rows) {
+        const line=issued.get(String(row.item_id));
+        if (!line || Number(row.cost_adjustment_amount || 0) || validPrice(line.unitPricing)===null) continue;
+        await row.update({original_inventory_cost:line.purchasePriceKnown ? validPrice(line.purchasePrice) : null,
+          sales_settlement_cost:line.unitPricing,sales_gross_profit:roundMoney(Number(row.subtotal)-line.pricingAmount)},
+          {transaction});
+      }
+    }
+  }
   if (existing) {
     await existing.update(payload, { transaction });
     return existing;

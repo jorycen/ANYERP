@@ -25,7 +25,10 @@ for (const scenario of [
     t.mock.method(models.SalesSettlementCostAdjustment, 'count', async () => 0);
     t.mock.method(models.OrderItem, 'findAll', async () => [item]);
     t.mock.method(models.Store, 'findByPk', async () => ({ distributor_id: 'D1' }));
-    t.mock.method(models.ProductPrice, 'findAll', async () => [{ product_id: 'PRODUCT1', cost_price: 1000 }]);
+    t.mock.method(models.Product,'findAll',async()=>[{product_id:'PRODUCT1',need_sn:scenario.serialized ? 1 : 0}]);
+    if (!scenario.serialized) require('../src/modules/sales/stockEvidence').remember(transaction,item,
+      [{quantity:1,unitCost:1000,invoiceType:'收据',valuation:'moving_average'}]);
+    t.mock.method(models.ProductPrice, 'findAll', async () => [{ product_id: 'PRODUCT1', cost_price: 1950 }]);
     const snLookup = t.mock.method(models.ProductSn, 'findOne', async () => ({
       sn_id: 'SN_ID', supplier_id: 'SUPPLIER1', inbound_price: 1000,
       original_pickup_price: 1000, original_inbound_time: new Date('2026-09-16T00:00:00+08:00')

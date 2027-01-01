@@ -13,7 +13,7 @@ function assertPermission(ctx) {
 // Fetch the same guard in preview and in the write transaction. Locking the
 // store first serializes confirmation against financial close and review.
 function periodGuard() {
-  const posted=require('./commissionDates').saleSql('o');
+  const posted=require('./commissionDates').financialSaleSql();
   const locked=date=>`(${date} IS NULL OR EXISTS(SELECT 1 FROM T_FINANCIAL_PROFIT_PERIOD p
         WHERE p.MONTH_KEY=DATE_FORMAT(${date},'%Y-%m')) OR EXISTS(SELECT 1 FROM T_EXPENSE_ACCOUNTING_PERIOD ep
         WHERE ep.DISTRIBUTOR_ID=s.DISTRIBUTOR_ID AND ep.MONTH_KEY=DATE_FORMAT(${date},'%Y-%m') AND ep.STATUS<>'open'))`;
@@ -70,9 +70,12 @@ function updatedItem(item, input, pricingDetail) {
   const cost = input.unitCost;
   const rawPricing = pricingDetail?.unitPricing ?? pricingDetail?.unit_pricing;
   const frozenPricingKnown = rawPricing !== null && rawPricing !== undefined && String(rawPricing).trim() !== '' && Number.isFinite(Number(rawPricing)) && Number(rawPricing) >= 0 && !String(pricingDetail?.source || '').startsWith('missing_');
-  // Only an existing frozen price can resolve a default-zero pricing ambiguity.
-  const priceKnown = Number(item.product_unit_price) > 0 || frozenPricingKnown;
-  const price = frozenPricingKnown ? money(rawPricing) : money(item.product_unit_price);
+  const pickup = item.product_price_source === 'missing_purchase_price' && cost === 0;
+  const priceKnown = frozenPricingKnown || pickup || (item.product_price_source &&
+    !item.product_price_source.startsWith('missing_') && require('../../utils/costKnowledge').costAmount(item.product_unit_price) !== null) || Number(item.product_unit_price) > 0;
+  const preservePrice = item.product_price_source && !item.product_price_source.startsWith('missing_') &&
+    require('../../utils/costKnowledge').costAmount(item.product_unit_price) !== null;
+  const price = preservePrice ? money(item.product_unit_price) : frozenPricingKnown ? money(rawPricing) : pickup ? cost : money(item.product_unit_price);
   return { ...item, purchase_unit_cost: cost, purchase_cost_amount: money(cost * Number(item.quantity)),
     product_unit_price: price, cost_status: priceKnown ? 'ready' : 'pending', cost_method: 'manual_sold_cost',
     cost_source: 'manual_sold_cost', gross_profit_amount: priceKnown ? money((price - cost) * Number(item.quantity)) : 0 };
@@ -98,7 +101,7 @@ async function selection(ctx, transaction) {
     if(item.cost_source==='sales_component_recovery_value' || detail?.nonPurchaseSource==='SALES_COMPONENT_RECOVERY' ||
        detail?.recoveryFinancialAllocationPending) ctx.throw(409,'拆机回收须在回收成本确认中分摊，不能登记外购成本');
     if(detail?.purchasePriceKnown===true && detail.purchasePrice!=null) ctx.throw(409,'原销售行已有已确认采购成本，需先查明结算差异');
-    if (item.cost_status === 'ready' || Number(item.purchase_unit_cost) > 0 || item.cost_source === 'manual_sold_cost') ctx.throw(409, '该商品已有采购成本或已补录，请刷新，不能覆盖已确认成本');
+    if (require('./zeroSettlement').resolveZero(plain(item)).cost_status === 'ready' || Number(item.purchase_unit_cost) > 0 || item.cost_source === 'manual_sold_cost') ctx.throw(409, '该商品已有采购成本或已补录，请刷新，不能覆盖已确认成本');
     return { item, before: plain(item), after: updatedItem(plain(item), incoming, pricing.get(String(item.source_order_item_id))) };
   });
   const afterItems = items.map(item => changes.find(change => change.item === item)?.after || plain(item));
@@ -168,4 +171,4 @@ async function history(ctx) {
   const settlement = await accessibleSettlement(ctx,undefined,false);
   ctx.body = { code: 0, data: await listBusinessActions('product_cost_supplement', settlement.settlement_id) };
 }
-module.exports = { preview, apply, history, validateInput, updatedItem, summaryPatch, assertPermission };
+module.exports = { periodGuard, preview, apply, history, validateInput, updatedItem, summaryPatch, assertPermission };

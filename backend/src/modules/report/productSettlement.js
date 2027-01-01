@@ -67,23 +67,22 @@ function buildProductSettlementItem({ item, product, productPrice, productPricin
     && require('../../utils/costKnowledge').costAmount(productPricingDetail.purchasePrice) !== null;
   const frozenCost = require('../../utils/costKnowledge').knownCost(productPricingDetail?.purchasePrice,
     productPricingDetail?.purchasePriceKnown === true);
-  const rawCost = unresolved ? null : frozenCost !== null ? frozenCost : confirmedNonPurchaseCost ? Number(productPricingDetail.purchasePrice) : lockedZeroCost ? 0 : isSn
-    ? toNumber(item.original_inventory_cost) || toNumber(item.original_pickup_price)
-      || toNumber(sn?.inbound_price) || toNumber(sn?.original_pickup_price)
-    : toNumber(item.original_inventory_cost);
+  const { costAmount } = require('../../utils/costKnowledge');
+  const original = costAmount(item.original_inventory_cost);
+  const rawCost = unresolved ? null : frozenCost ?? (lockedZeroCost ? 0 : original ??
+    (isSn ? costAmount(item.original_pickup_price) ?? costAmount(sn?.inbound_price) ?? costAmount(sn?.original_pickup_price) : null));
   const purchaseUnitCost = money(rawCost);
   const pricingKnown = !productPriceSource.startsWith('missing_') && require('../../utils/costKnowledge').costAmount(productPricingDetail?.unitPricing
     ?? productPricingDetail?.unit_pricing ?? productPrice?.standard_price) !== null;
-  const costStatus = !unresolved && pricingKnown && (frozenCost !== null || confirmedNonPurchaseCost || lockedZeroCost || purchaseUnitCost > 0) ? 'ready' : 'pending';
+  const costStatus = !unresolved && pricingKnown && rawCost !== null ? 'ready' : 'pending';
   const costMethod = lockedZeroCost ? 'manual_locked_cost' : isSn ? 'sn_actual_cost' : 'weighted_average';
   const costSource = productPricingDetail?.recoveryFinancialAllocationPending === true || productPricingDetail?.nonPurchaseSource === 'SALES_COMPONENT_RECOVERY'
     ? 'sales_component_recovery_value' : unresolved ? 'missing_sale_cost' : confirmedNonPurchaseCost ? 'approved_non_purchase_receipt' : frozenCost !== null ? 'frozen_purchase_cost' : lockedZeroCost ? 'locked_zero_inventory_cost' : isSn
-    ? (item.original_inventory_cost > 0 || item.original_pickup_price > 0 || sn?.inbound_price > 0
+    ? (rawCost !== null
       ? 'order_item_or_sn_inbound_cost' : 'missing_sn_cost')
-    : (item.original_inventory_cost > 0 ? 'order_item_cost_snapshot' : 'missing_sale_cost');
+    : (original !== null ? 'order_item_cost_snapshot' : 'missing_sale_cost');
   const basis = productPricingDetail?.purchaseTaxBasis;
-  const exact = basis?.source==='sale_fifo' && basis.status==='confirmed' &&
-    require('../sales/stockEvidence').summarize(basis.layers,quantity);
+  const exact = require('../sales/stockEvidence').frozenAmounts(basis,quantity);
   const productPricingAmount = exact && !productPricingDetail.isCompanyPriced
     ? money(productPricingDetail.pricingAmount) : money(productUnitPrice * quantity);
   const purchaseCostAmount = exact ? exact.purchaseAmount : money(purchaseUnitCost * quantity);
@@ -101,7 +100,7 @@ function buildProductSettlementItem({ item, product, productPrice, productPricin
     product_price_source: productPriceSource,
     purchase_unit_cost: purchaseUnitCost,
     purchase_cost_amount: purchaseCostAmount,
-    cost_method: costMethod,
+    cost_method: basis?.valuation === 'moving_average' ? 'moving_average' : costMethod,
     cost_source: costSource,
     cost_status: costStatus,
     gross_profit_amount: costStatus === 'ready'
@@ -216,7 +215,7 @@ async function createProductSettlementReturnAdjustment({ returnRequest, transact
     raw: true
   });
   const costItems = await require('./soldCostRevision').effective(sourceSettlement.items || [], transaction);
-  const sourceItems = new Map(costItems.map(item => [String(item.source_order_item_id), item]));
+  const sourceItems = new Map(costItems.map(require('./zeroSettlement').resolveZero).map(item => [String(item.source_order_item_id), item]));
   const adjustmentItems = [];
   for (const returnItem of returnItems) {
     const sourceItem = sourceItems.get(String(returnItem.order_item_id));
@@ -370,11 +369,12 @@ function buildProductSettlementEntrySql({
                  BUSINESS_DATE,
                  PRODUCT_PRICING_AMOUNT + COALESCE(costOrder.priceDelta,0) AS PRODUCT_PRICING_AMOUNT,
                  PURCHASE_COST_AMOUNT + COALESCE(costOrder.costDelta,0) AS PURCHASE_COST_AMOUNT,
-                 GROSS_PROFIT_AMOUNT + COALESCE(costOrder.priceDelta,0) - COALESCE(costOrder.costDelta,0) AS GROSS_PROFIT_AMOUNT,
-                 COST_PENDING_AMOUNT,
-                 STATUS,
+                 COALESCE(projected.zeroGross,GROSS_PROFIT_AMOUNT) + COALESCE(costOrder.priceDelta,0) - COALESCE(costOrder.costDelta,0) AS GROSS_PROFIT_AMOUNT,
+                 IF(projected.zeroId IS NULL,COST_PENDING_AMOUNT,0) AS COST_PENDING_AMOUNT,
+                 IF(projected.zeroId IS NULL,STATUS,'posted') AS STATUS,
                  FORMULA_VERSION
             FROM T_PRODUCT_SETTLEMENT_ORDER originalSale
+            ${require('./zeroSettlement').projectionJoin(false)}
             ${require('./soldCostRevision').join('originalSale')}
           UNION ALL
           SELECT 'return' AS ENTRY_TYPE,
@@ -388,11 +388,12 @@ function buildProductSettlementEntrySql({
                  BUSINESS_DATE,
                  PRODUCT_PRICING_AMOUNT,
                  PURCHASE_COST_AMOUNT,
-                 GROSS_PROFIT_AMOUNT,
-                 COST_PENDING_AMOUNT,
-                 STATUS,
+                 COALESCE(projected.zeroGross,GROSS_PROFIT_AMOUNT) AS GROSS_PROFIT_AMOUNT,
+                 IF(projected.zeroId IS NULL,COST_PENDING_AMOUNT,0) AS COST_PENDING_AMOUNT,
+                 IF(projected.zeroId IS NULL,STATUS,'posted') AS STATUS,
                  FORMULA_VERSION
-            FROM T_PRODUCT_SETTLEMENT_ADJUSTMENT
+            FROM T_PRODUCT_SETTLEMENT_ADJUSTMENT originalReturn
+            ${require('./zeroSettlement').projectionJoin(true)}
           UNION ALL
           ${policyIncomeSql()}
           UNION ALL
@@ -409,11 +410,12 @@ function buildProductSettlementEntrySql({
 }
 
 function explainSettlementItem(item) {
+  item = require('./zeroSettlement').resolveZero(item);
   const pending = item.cost_status !== 'ready';
   const reasons = [];
   if (pending) {
-    if (toNumber(item.product_unit_price) <= 0) reasons.push('产品定价快照为零或缺失，需核对是否有效零元定价');
-    if (toNumber(item.purchase_unit_cost) <= 0 && item.cost_source !== 'manual_sold_cost') reasons.push('采购成本快照为零或缺失，需核对原采购入库/SN及零成本确认依据');
+    if (item.product_unit_price == null || !item.product_price_source || item.product_price_source.startsWith('missing_')) reasons.push('缺少定价来源，请核对原单（允许零元定价）');
+    if (item.purchase_unit_cost == null || !item.cost_source || item.cost_source.startsWith('missing_')) reasons.push('缺少采购成本来源，请核对原采购入库或销售快照');
     if (!reasons.length) reasons.push('历史结算仍为待补状态，需核对原始成本证据');
   }
   const sources = {
@@ -427,7 +429,7 @@ function explainSettlementItem(item) {
     product_price_cost_price: '商品库存成本', sn_special_price: 'SN特价', product_standard_price: '产品标准定价'
   };
   return { ...item,
-    canSupplementCost: item.cost_status !== 'ready' && toNumber(item.purchase_unit_cost) <= 0 && item.cost_source !== 'manual_sold_cost',
+    canSupplementCost: pending && toNumber(item.purchase_unit_cost) <= 0 && item.cost_source !== 'manual_sold_cost',
     priceSourceLabel: sources[item.product_price_source] || item.product_price_source || '原销售结算定价',
     costSourceLabel: sources[item.cost_source] || item.cost_source || '原销售结算成本',
     pendingReason: reasons.join('；'),
@@ -493,6 +495,13 @@ async function listProductSettlementOrders({
     saleIds.length ? ProductSettlementItem.findAll({ where: { settlement_id: { [Op.in]: saleIds } }, raw: true }) : [],
     returnIds.length ? ProductSettlementAdjustmentItem.findAll({ where: { adjustment_id: { [Op.in]: returnIds } }, raw: true }) : []
   ]);
+  const sourceIds = returnItems.filter(i => i.cost_status === 'pending').map(i => i.source_order_item_id);
+  if (sourceIds.length) {
+    const originals = await ProductSettlementItem.findAll({ where:{ source_order_item_id:{ [Op.in]:sourceIds } },
+      attributes:['source_order_item_id','cost_source','product_price_source'], raw:true });
+    const byId = new Map(originals.map(i => [String(i.source_order_item_id), i]));
+    for (const line of returnItems) Object.assign(line, byId.get(String(line.source_order_item_id)));
+  }
   const details = new Map();
   const saleDetails = await require('./soldCostRevision').effective(saleItems, null, true);
   for (const [type, items, key] of [['sale', saleDetails, 'settlement_id'], ['return', returnItems, 'adjustment_id']]) {

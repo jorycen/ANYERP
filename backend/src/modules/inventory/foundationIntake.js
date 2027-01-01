@@ -91,7 +91,7 @@ async function captureInventory(value,options={}){
   const previous=options.foundationNewInventory ? null : options.previousInventory||(value.isNewRecord===false?value._previousDataValues:null);
   if(!options.transaction)return M.sequelize.transaction(transaction=>captureInventory(inv,{...options,previousInventory:previous,transaction}));
   const transaction=options.transaction,product=await M.Product.findByPk(inv.product_id,{raw:true,transaction});if(!product||Number(product.need_sn)===1)return;
-  const price=await M.ProductPrice.findOne({where:{product_id:inv.product_id,status:1},raw:true,transaction});
+
   const location=inv.location_id?await M.Location.findByPk(inv.location_id,{raw:true,transaction}):null;
   const quantities=require('../../utils/inventoryQuantities').getInventoryQuantitySnapshot(inv,location?.type);
   const oldQuantities=previous?require('../../utils/inventoryQuantities').getInventoryQuantitySnapshot(previous,location?.type):null;
@@ -123,9 +123,8 @@ async function captureInventory(value,options={}){
       ? options.remainingPendingLayers : trackCost ? changeLayers(oldView, priorQuantity, quantity, receipt && { ...receipt, invoiceType: receiptTax }) : null);
     const invoiceType = layers?.[0]?.invoiceType && layers.every(layer => layer.invoiceType === layers[0].invoiceType && layer.deductibleUnitCost === layers[0].deductibleUnitCost)
       ? layers[0].invoiceType : null;
-    const importedCost = Number(price?.cost_price) > 0 || Number(price?.cost_price_locked) === 1 ? F.money(price?.cost_price) : null;
-    const purchaseCost = layers ? combineUnitCost(layers) : importedCost;
-    const costEstimated = layers ? layers.some(layer => layer.estimated) : importedCost !== null;
+    const purchaseCost = layers ? combineUnitCost(layers) : null;
+    const costEstimated = Boolean(layers?.some(layer => layer.estimated));
     if (!existing) await M.InventoryFoundation.create({
       basis_id: basisId, identity_key: key, product_id: inv.product_id, product_name: product.name,
       entity_type: 'import_inventory', batch_no: key, purchase_cost: purchaseCost,
@@ -145,18 +144,54 @@ function install(M){
     opts.foundationNewInventory=row.isNewRecord;
     if (!row.isNewRecord && !opts.previousInventory) opts.previousInventory={...row._previousDataValues};
   });
+  async function prepareWithdrawal(row,previous,options) {
+    if (!ready || !previous || !options.transaction) return;
+    const avg = require('./movingAverage');
+    if (!avg.fields.some(f=>Number(row[f])<Number(previous[f]))) return;
+    const product = await M.Product.findByPk(row.product_id,{transaction:options.transaction,raw:true});
+    if (avg.physical(product)) await avg.rebalance(row,options.transaction);
+  }
+  M.Inventory.addHook('beforeSave','averageBeforeWithdrawal',(row,opts)=>
+    prepareWithdrawal(row,opts.previousInventory,opts));
   M.Inventory.addHook('beforeBulkCreate','inventoryFoundationNewBatch', (rows,opts)=>{opts.foundationNewInventory=true;});
   const attach=(model,capture)=>{
     model.addHook('afterSave','inventoryFoundation',capture);
     model.addHook('afterBulkCreate','inventoryFoundation',async(rows,opts)=>{for(const row of rows)await capture(row,opts);});
-    model.addHook('beforeBulkUpdate','inventoryFoundationBefore',async opts=>{if(!ready||opts.individualHooks)return;opts.foundationBefore=await model.findAll({where:opts.where,raw:true,transaction:opts.transaction});});
-    model.addHook('afterBulkUpdate','inventoryFoundation',async opts=>{if(!ready||opts.individualHooks)return;const rows=await model.findAll({where:opts.where,transaction:opts.transaction});for(const row of rows)await capture(row,{...opts,
+    model.addHook('beforeBulkUpdate','inventoryFoundationBefore',async opts=>{
+      if(!ready||opts.individualHooks)return;
+      opts.foundationBefore=await model.findAll({where:opts.where,raw:true,transaction:opts.transaction});
+      if(model===M.Inventory && opts.transaction) {
+        const avg = require('./movingAverage');
+        if (avg.fields.some(f=>Object.hasOwn(opts.attributes||{},f))) {
+          for (const row of opts.foundationBefore) {
+            const product = await M.Product.findByPk(row.product_id,{transaction:opts.transaction,raw:true});
+            if (avg.physical(product)) await avg.rebalance(row,opts.transaction);
+          }
+        }
+      }
+    });
+    model.addHook('afterBulkUpdate','inventoryFoundation',async opts=>{if(!ready||opts.individualHooks)return;const where = model===M.Inventory && opts.foundationBefore ?
+        {inventory_id:opts.foundationBefore.map(r=>r.inventory_id)} : opts.where;
+      const rows=await model.findAll({where,transaction:opts.transaction});for(const row of rows)await capture(row,{...opts,
       previousInventory:model===M.Inventory?opts.foundationBefore?.find(x=>x.inventory_id===row.inventory_id):null,
       previousSn:model===M.ProductSn?opts.foundationBefore?.find(x=>x.sn_id===row.sn_id):null});});
   };
-  attach(M.ProductSn,captureSn);attach(M.Inventory,captureInventory);
+  // Apply the same valuation to ORM single, bulk and transfer receipts. The base
+  // capture records the source first, so no sales preview has to write inventory.
+  async function receive(row, options) {
+    if (!ready) return;
+    const inv = row.toJSON ? row.toJSON() : row;
+    if (!options.transaction) return M.sequelize.transaction(transaction => receive(row,{...options,transaction}));
+    await captureInventory(row,options);
+    const avg = require('./movingAverage');
+    const old = options.foundationNewInventory ? {} : options.previousInventory || row._previousDataValues || {};
+    if (!avg.fields.some(f => Number(inv[f] || 0) > Number(old[f] || 0))) return;
+    const product = await M.Product.findByPk(inv.product_id,{transaction:options.transaction,raw:true});
+    if (avg.physical(product)) await avg.rebalance(inv,options.transaction);
+  }
+  attach(M.ProductSn,captureSn);attach(M.Inventory,receive);
   const cycle=async(log,opts)=>{if(!ready||log.action!=='stock_cycle_reentry')return;const sn=await M.ProductSn.findByPk(log.sn_id,{transaction:opts.transaction});if(sn)await captureSn(sn,opts);};
   M.SnLog.addHook('afterCreate','inventoryFoundationCycle',cycle);
   M.SnLog.addHook('afterBulkCreate','inventoryFoundationCycle',async(logs,opts)=>{if(opts.individualHooks)return;for(const log of logs)await cycle(log,opts);});
 }
-module.exports={enable,install,captureSn,captureInventory};
+module.exports={isEnabled:()=>ready,enable,install,captureSn,captureInventory};

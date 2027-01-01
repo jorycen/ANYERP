@@ -89,4 +89,13 @@ function rebates(events) {
   });
 }
 
-module.exports = { configuration, recentPeriod, inventoryMetrics, rebates };
+function estimatedRebates(records) {
+  return [['education','EDU_SUBSIDY'], ['manufacturer','MANUFACTURER_REBATE']].map(([type,code]) => {
+    const lines = records?.filter(r => r.resource_type === code && r.source_type !== 'CASH_RED_PACKET' &&
+      ['PENDING','PARTIALLY_SETTLED','SETTLED'].includes(r.status) && !r.reversed_at && !r.cancelled_at);
+    const amount = !lines || lines.some(r => r.amount == null || !Number.isFinite(Number(r.amount)))
+      ? null : lines.reduce((sum,r) => sum + cents(r.amount), 0) / 100;
+    return { type, amount };
+  });
+}
+module.exports = { estimatedRebates, configuration, recentPeriod, inventoryMetrics, rebates };

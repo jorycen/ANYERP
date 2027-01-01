@@ -20,7 +20,7 @@ function applyCostPreview(orderData, snapshot) {
         original_inventory_cost: pricing && pricing.purchasePriceKnown !== false && validPrice(pricing.purchasePrice) !== null ? Number(pricing.purchasePrice) : null,
         sales_settlement_cost: cost,
         cost_adjustment_amount: null,
-        sales_gross_profit: complete ? roundMoney(Number(item.subtotal) - cost * Number(item.quantity || 1)) : null
+        sales_gross_profit: complete ? roundMoney(Number(item.subtotal) - (pricing.purchaseTaxBasis?.valuation === 'moving_average' && validPrice(pricing.pricingAmount) !== null ? Number(pricing.pricingAmount) : cost * Number(item.quantity || 1))) : null
       };
     })
   };
@@ -42,6 +42,16 @@ function applyFrozenCostDisplay(orderData, snapshot) {
       row.subtotal = roundMoney(salePrice * quantity);
     }
     const pricing = snapshot?.snapshot_status === 'final' ? byItem.get(String(item.item_id)) : null;
+    // New snapshots carry the issue valuation. Never infer a frozen price
+    // gap from a zero, and never re-price a historical snapshot.
+    if (pricing && (Object.hasOwn(pricing,'snPurchaseCost') || pricing.purchaseTaxBasis?.valuation==='moving_average')
+        && !pricing.salesCostPolicy && !Number(item.cost_adjustment_amount || 0)) {
+      row.original_inventory_cost = pricing.purchasePriceKnown ? validPrice(pricing.purchasePrice) : null;
+      row.sales_settlement_cost = validPrice(pricing.unitPricing);
+      row.sales_gross_profit = validPrice(pricing.pricingAmount) === null ? null :
+        roundMoney(Number(row.subtotal || 0) - Number(pricing.pricingAmount));
+      return row;
+    }
     if (pricing && !String(pricing.source || '').startsWith('missing_')) {
       if (!(Number(item.original_inventory_cost) > 0) && validPrice(pricing.purchasePrice) !== null && pricing.purchasePriceKnown !== false) row.original_inventory_cost = Number(pricing.purchasePrice);
       if (validPrice(pricing.unitPricing) !== null) {

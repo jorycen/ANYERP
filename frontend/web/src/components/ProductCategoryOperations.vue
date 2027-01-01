@@ -35,9 +35,9 @@
       <el-card>
         <template #header>产品端毛利</template>
         <strong>{{ shownMoney(profit.productMargins.total) }}</strong>
-        <p>销售定价－提货价 {{ shownMoney(profit.productMargins.pricing) }}</p>
+        <p>销售贡献 {{ shownMoney(profit.productMargins.pricing) }}</p>
         <p>产品端出库毛利 {{ shownMoney(profit.productMargins.sales) }}</p>
-        <p v-for="row in profit.overview?.rebates || []" :key="row.type">{{ row.type === 'education' ? '教育优惠返利' : '厂家返利及价保' }} {{ shownMoney(row.amount) }}</p>
+        <p v-for="row in profit.overview?.rebates || []" :key="row.type">{{ row.type === 'education' ? '教育优惠（预估）' : '厂家返利（预估）' }} {{ shownMoney(row.amount) }}</p>
       </el-card>
       <el-card>
         <template #header>主销商品库存满足率</template>

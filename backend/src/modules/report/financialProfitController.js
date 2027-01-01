@@ -150,10 +150,10 @@ function calculateOrder(rows) {
     const cost = resolveFinancialCost(row);
     const basis = snapshotPricingLine(row)?.purchaseTaxBasis;
     const fifo = basis?.source === 'sale_fifo';
-    const exact = fifo && basis.status==='confirmed' && cost.unitCost !== null &&
+    const exact = fifo && cost.unitCost !== null &&
       ['frozen_purchase_cost','product_settlement'].includes(cost.source) &&
       (!row.purchaseCostSource || row.purchaseCostSource==='frozen_purchase_cost') &&
-      require('../sales/stockEvidence').summarize(basis.layers,quantity);
+      require('../sales/stockEvidence').frozenAmounts(basis,quantity);
     const beforeRecovery = exact ? exact.purchaseAmount : money((cost.unitCost ?? 0) * quantity);
     if (row.recoveryOut && (row.recoveryOut>beforeRecovery || quantity!==1)) {
       cost.unitCost=null;cost.source='recovery_allocation_conflict';
@@ -161,8 +161,10 @@ function calculateOrder(rows) {
     const itemGrossCost = cost.unitCost==null ? 0 : money(beforeRecovery-(row.recoveryOut||0));
     if (row.recoveryOut && cost.unitCost!=null) cost.unitCost=itemGrossCost;
     if (row.recoveryPending) taxPendingReasons.push('原单有拆机回收，请先在回收成本确认中核对');
-    const inputRate = rate(row.inputTaxRate);
-    const confirmedNoInput = cost.source==='allocated_recovery' || (cost.unitCost === 0 && !row.recoveryOut) || quantity === 0 ||
+    const untaxedSupplement = row.purchaseCostSource === 'manual_sold_cost' &&
+      row.purchaseCostMethod === 'manual_sold_cost_untaxed' && cost.source === 'product_settlement';
+    const inputRate = cost.unitCost === 0 || untaxedSupplement ? 0 : rate(row.inputTaxRate);
+    const confirmedNoInput = inputRate === 0 || cost.source==='allocated_recovery' || (cost.unitCost === 0 && !row.recoveryOut) || quantity === 0 ||
       (basis?.status === 'confirmed' && basis.invoiceType === '收据');
     if (!confirmedNoInput && cost.unitCost !== null) {
       taxPendingReasons.push((row.productName || row.itemId || '商品') + '：' +

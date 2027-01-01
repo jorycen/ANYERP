@@ -26,6 +26,8 @@ async function inventoryReceipt(productId, storeId, field, locationId, transacti
   const rows = await M.Inventory.findAll({ where: { product_id: productId, store_id: storeId,
     ...(locationId ? { location_id: locationId } : {}), [field]: { [Op.gt]: 0 } }, order: [[literal("CASE WHEN LOCATION_ID = '' THEN 1 ELSE 0 END"), 'ASC'], [field, 'DESC'], ['inventory_id','ASC']],
     transaction, lock: transaction?.LOCK?.UPDATE });
+  const avg = require('./movingAverage');
+  const pool = avg.fields.includes(field) ? await avg.project(storeId,productId,transaction) : undefined;
   const facts = [];
   const layers = [];
   let remaining = Number(quantity) || 0;
@@ -43,7 +45,7 @@ async function inventoryReceipt(productId, storeId, field, locationId, transacti
       const take = Math.min(held, remaining);
       const stored = matched?.source?.costLayers;
       const valid = !stored || (Array.isArray(stored) && stored.reduce((n,l)=>n+l.quantity,0)===held);
-      layers.push(...takeLayers(remainingLayers(valid ? matched : null, held), take)
+      layers.push(...takeLayers(avg.sliceBasis(pool,row,field,remainingLayers(valid ? matched : null, held),held), take)
         .map(l=>({...l,...(matched?.basisId && !l.origin ? {origin:matched.basisId}:{})})));
       remaining -= take;
     }
@@ -51,6 +53,7 @@ async function inventoryReceipt(productId, storeId, field, locationId, transacti
   const receipt = consensus(productId, facts, 'inventory_movement');
   if (quantity > 0 && remaining === 0) {
     receipt.costLayers = layers;
+    if (pool === null) return {...receipt,unitCost:null,invoiceType:null,reason:'调出门店移动均价依据不完整'};
     const exact = require('../sales/stockEvidence').summarize(layers,Number(quantity));
     if (exact) Object.assign(receipt,{invoiceType:exact.invoiceType,unitCost:Math.round(exact.purchaseAmount*100/quantity)/100,
       deductibleUnitCost:exact.invoiceType==='混合票税'?exact.deductibleUnitCost:undefined,
@@ -108,8 +111,10 @@ async function returnReceipt(inbound, item, transaction) {
       const qty = Number(row.quantity);
       const uniform = layers?.every(l=>l.unitCost===layers[0].unitCost && l.invoiceType===layers[0].invoiceType &&
         l.origin===layers[0].origin && l.basisId===layers[0].basisId && l.deductibleUnitCost===layers[0].deductibleUnitCost);
-      if (saved.purchaseTaxBasis.status!=='confirmed' || !layers?.length || qty > Number(saved.quantity) ||
-        (qty!==Number(saved.quantity) && !uniform)) return unresolved('sales_return_batch_ambiguous');
+      const averaged = saved.purchaseTaxBasis.valuation==='moving_average' &&
+        layers?.length && layers.every(l=>Number.isFinite(l.unitCost)&&!l.estimated);
+      if ((!averaged && saved.purchaseTaxBasis.status!=='confirmed') || !layers?.length || qty > Number(saved.quantity) ||
+        (qty!==Number(saved.quantity) && !uniform && !(averaged && layers.every(l=>l.unitCost===layers[0].unitCost && l.invoiceType===layers[0].invoiceType && l.deductibleUnitCost===layers[0].deductibleUnitCost)))) return unresolved('sales_return_batch_ambiguous');
       const selected = takeLayers(layers,qty);
       const exact = require('../sales/stockEvidence').summarize(selected,qty);
       receipts.push({quantity:qty,costLayers:selected,purchaseCost:exact ? exact.purchaseAmount/qty : null,

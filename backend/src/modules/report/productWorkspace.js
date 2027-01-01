@@ -37,7 +37,7 @@ async function load(input) {
   }));
   const result = build({ ...input, query: ctx.query, inventory: inventory.details, rebates,
     purchases: purchases.filter(row => canAccessDistributor(user, row.distributor)), asOf: inventory.meta.asOf });
-  return { ...result, stores: stores.map(s => ({ storeId: s.store_id, name: s.name, regionId:s.region_id })), period, asOf: inventory.meta.asOf, rebateAccess, purchaseAccess,
+  return { ...result, rebateEstimates: require('./productOverview').estimatedRebates(rebateAccess ? pool.records : null), stores: stores.map(s => ({ storeId: s.store_id, name: s.name, regionId:s.region_id })), period, asOf: inventory.meta.asOf, rebateAccess, purchaseAccess,
     quoteAccess: normalizeRoles(user).some(role => ['boss', 'admin'].includes(role)) };
 }
 

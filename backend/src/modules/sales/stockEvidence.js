@@ -38,7 +38,8 @@ function remember(transaction,item,layers) {
 }
 async function capture(operations,transaction) {
   if (!transaction?.LOCK?.UPDATE) return;
-  const offsets = new Map();
+  const offsets = new Map(), pools = new Map();
+  const avg = require('../inventory/movingAverage');
   for (const op of operations) {
     if (!op.inventoryAllocations?.length) continue;
     const layers = [];
@@ -50,7 +51,10 @@ async function capture(operations,transaction) {
       const stored = b?.source?.costLayers;
       const valid = !stored || (Array.isArray(stored) && sum(stored) === held && stored.every(l=>Number.isSafeInteger(l.quantity)&&l.quantity>0));
       // Slice by the cumulative quantity so duplicate product rows cannot reuse a layer.
-      const prefix = takeLayers(remainingLayers(valid ? b : null,held),offset+a.quantity);
+      const key = JSON.stringify([row.store_id,row.product_id]);
+      if (!pools.has(key)) pools.set(key,await avg.project(row.store_id,row.product_id,transaction));
+      const layersForStock = avg.sliceBasis(pools.get(key),row,'normal_qty',remainingLayers(valid ? b : null,held),held);
+      const prefix = takeLayers(layersForStock,offset+a.quantity);
       let skip = offset;
       a.layers = [];
       for (const l of prefix) {
@@ -63,6 +67,26 @@ async function capture(operations,transaction) {
     }
     remember(transaction,op.item,layers);
   }
+}
+// A missing tax document does not change the value already issued.
+function frozenAmounts(basis,quantity) {
+  if (basis?.source!=='sale_fifo') return null;
+  if (basis.status==='confirmed') return summarize(basis.layers,quantity);
+  if (basis.valuation!=='moving_average' || basis.missingCost!==false || !Array.isArray(basis.layers) ||
+      !basis.layers.length || sum(basis.layers)!==Number(quantity) ||
+      basis.layers.some(l=>!Number.isSafeInteger(l.quantity)||l.quantity<=0||l.estimated||!Number.isFinite(l.unitCost)||l.unitCost<0)) return null;
+  const amount=basis.layers.reduce((s,l)=>s+cents(l.unitCost)*l.quantity,0)/100;
+  return amount===basis.purchaseAmount ? {purchaseAmount:amount,deductibleAmount:0} : null;
+}
+
+function frozenValue(transaction,item) {
+  const entry = plans.get(transaction)?.get(String(item.item_id));
+  if (!entry || String(entry.productId)!==String(item.product_id)) return null;
+  const layers = entry.layers, qty = Number(item.quantity);
+  if (!layers.length || sum(layers)!==qty || qty<=0 ||
+      layers.some(l=>l.estimated || !Number.isFinite(l.unitCost) || l.unitCost<0)) return null;
+  const amount = layers.reduce((n,l)=>n+cents(l.unitCost)*l.quantity,0);
+  return {unitCost:Math.round(amount/qty)/100,amount:amount/100};
 }
 function apply(line,transaction) {
   const entry = plans.get(transaction)?.get(String(line.itemId));
@@ -78,6 +102,15 @@ function apply(line,transaction) {
     b.manuallyUpdated);
   if (manual) return line;
   const tax = {version:require('./purchaseVat').VERSION,source:'sale_fifo',service:false,layers};
+  const averaged = layers.length && layers.every(l=>l.valuation === 'moving_average');
+  if (averaged) tax.valuation='moving_average';
+  if (!facts && averaged) {
+    const cost = frozenValue(transaction,{item_id:line.itemId,product_id:line.productId,quantity:line.quantity});
+    if (cost) return {...line,purchasePrice:cost.unitCost,purchasePriceKnown:true,
+      ...(!line.isCompanyPriced && line.costModeSnapshot==='PURCHASE_PRICE' ?
+        {unitPricing:cost.unitCost,pricingAmount:cost.amount,source:'inventory_foundation'}:{}),
+      purchaseTaxBasis:{...tax,status:'pending',purchaseAmount:cost.amount,missingCost:false,reason:'采购票税依据待核实'}};
+  }
   if (!facts) {
     // Older imports often have a verified invoice classification and an
     // estimated cost. Keep the existing cost policy and freeze only that tax fact.
@@ -92,6 +125,8 @@ function apply(line,transaction) {
     const reason = layers.some(l=>!l.basisId) ? '库存档案缺失或冲突' :
       layers.some(l=>!l.invoiceType) ? '库存批次缺少采购票种' : '销售批次成本或数量待核实';
     return {...line,...(missing ? {purchasePrice:null,purchasePriceKnown:false}:{}),
+      ...(averaged && missing && line.costModeSnapshot==='PURCHASE_PRICE' ?
+        {unitPricing:null,pricingAmount:null,source:'missing_purchase_price'} : {}),
       purchaseTaxBasis:{...tax,status:'pending',missingCost:missing,reason}};
   }
   const unit = Math.round(facts.purchaseAmount * 100 / line.quantity) / 100;
@@ -134,4 +169,4 @@ async function settleReservation(item,storeId,transaction,release=false,preview=
   return true;
 }
 function hasPlan(transaction,itemId) { return plans.get(transaction)?.has(String(itemId)); }
-module.exports={hasPlan,settleReservation,summarize,capture,apply,readStock,remember};
+module.exports={frozenAmounts,frozenValue,hasPlan,settleReservation,summarize,capture,apply,readStock,remember};

@@ -83,6 +83,14 @@ async function eventAllocations(events, categoryByProduct) {
       FROM T_PRODUCT_SETTLEMENT_ADJUSTMENT h JOIN T_PRODUCT_SETTLEMENT_ADJUSTMENT_ITEM i ON i.ADJUSTMENT_ID = h.ADJUSTMENT_ID
       WHERE h.STATUS = 'posted' AND h.SOURCE_RETURN_ID IN (:ids)`, { ids: returns }) : []
   ]);
+  const zero = require('./zeroSettlement');
+  for (const [ids, rows, returned] of [[saleIds, sales, false], [returns, adjustments, true]]) {
+    const posted = new Set(rows.map(r => r.id));
+    const pending = await zero.pendingLines(select, ids.filter(id => !posted.has(id)), returned);
+    for (const lines of pending.values()) {
+      if (zero.total(lines) !== null) rows.push(...lines.map(line => ({ ...line, amount:line.gross_profit_amount })));
+    }
+  }
   const productByItem = new Map(items.map(item => [String(item.item_id), item.product_id]));
   const index = new Map();
   for (const [type, rows] of [['sale', sales], ['return', adjustments]]) {
@@ -160,9 +168,9 @@ async function profit(ctx) {
     ...range, startAt: `${range.startDate} 00:00:00.000`, endAt: `${range.endDate} 23:59:59.999`
   }, 'day') : [];
   const [current, previous, yoy, index, currentSales, previousSales, yoySales, inventory] = await Promise.all([
-    queryFinancialProfit({ ...ranges.current, storeIds: filters.storeIds }),
-    queryFinancialProfit({ ...ranges.previous, storeIds: filters.storeIds }),
-    queryFinancialProfit({ ...ranges.yoy, storeIds: filters.storeIds }), categoryIndex(),
+    queryFinancialProfit({ ...ranges.current, storeIds: filters.storeIds, showBrokenReturns: filters.showBrokenReturns }),
+    queryFinancialProfit({ ...ranges.previous, storeIds: filters.storeIds, showBrokenReturns: filters.showBrokenReturns }),
+    queryFinancialProfit({ ...ranges.yoy, storeIds: filters.storeIds, showBrokenReturns: filters.showBrokenReturns }), categoryIndex(),
     trend(ranges.current), trend(ranges.previous), trend(ranges.yoy),
     warehouses.length ? dataSource.getInventory({ storeIds: warehouses, allRootCategories: true }) : null
   ]);
@@ -196,7 +204,7 @@ async function profit(ctx) {
     try {
       const recent = overviewService.recentPeriod(today);
       const report = ranges.current.startDate === recent.startDate && ranges.current.endDate === recent.endDate
-        ? current : await queryFinancialProfit({ ...recent, storeIds });
+        ? current : await queryFinancialProfit({ ...recent, storeIds, showBrokenReturns: filters.showBrokenReturns });
       const recentEvents = report.profitDetails.filter(event => ['sale', 'return'].includes(event.entryType));
       const ids = [...new Set(recentEvents.flatMap(event => (event.detailItems || []).map(line => line.itemId)).filter(Boolean))];
       const recentItems = ids.length ? await OrderItem.findAll({ where: { item_id: ids }, attributes: ['item_id', 'product_id', 'pn_code'], raw: true }) : [];
@@ -212,7 +220,7 @@ async function profit(ctx) {
   ctx.body = { code: 0, data: { month, amounts, path, workspace, workspaceError,
     kpis: buildProductKpis(periods, inventory?.inventoryAmount ?? null),
     productMargins: { sales: ownMargin, pricing: pricingMargin, total: amounts.current.amount },
-    overview: config && { config, rebates: overviewService.rebates(current.profitDetails) },
+    overview: config && { config, rebates: workspace?.rebateEstimates ?? overviewService.estimatedRebates(null) },
     serviceTargets, taskQuarter: quarter,
     categories: distribution(allocations, path) } };
 }

@@ -6091,18 +6091,30 @@ async function calculateSalesSettlementCosts(order, transaction = null, options 
   const orderStore = await Store.findByPk(order.store_id, { attributes: ['distributor_id'], transaction });
   const distributorId = orderStore?.distributor_id || null;
   const productIds = [...new Set(items.map(item => item.product_id).filter(Boolean))];
-  const productPrices = await ProductPrice.findAll({ where: { product_id: { [Op.in]: productIds } }, transaction });
-  const priceMap = new Map(productPrices.map(price => [price.product_id, price]));
+  const products = await Product.findAll({where:{product_id:{[Op.in]:productIds}},raw:true,transaction});
+  const byProduct = new Map(products.map(p=>[p.product_id,p]));
+  const avg = require('../inventory/movingAverage');
   const saleDate = options.saleDate || new Date();
 
   for (const item of items) {
-    const snRecord = item.sn_code
-      ? await ProductSn.findOne({ where: { sn_code: item.sn_code, product_id: item.product_id, ...(item.sn_id ? { sn_id: item.sn_id } : {}), ...(item.pn_code ? { pn_code: item.pn_code } : {}) }, transaction })
+    const snRecord = item.sn_code || item.sn_id
+      ? await ProductSn.findOne({ where: { ...(item.sn_code ? {sn_code:item.sn_code} : {}), product_id: item.product_id, ...(item.sn_id ? { sn_id: item.sn_id } : {}), ...(item.pn_code ? { pn_code: item.pn_code } : {}) }, transaction })
       : null;
-    const productPrice = priceMap.get(item.product_id);
-    const originalInventoryCost = Number(productPrice?.cost_price_locked || 0) === 1
-      ? money(productPrice.cost_price)
-      : money(snRecord?.inbound_price || productPrice?.cost_price || 0);
+    const product = byProduct.get(item.product_id);
+    let originalInventoryCost = null;
+    if (options.force) {
+      // Recalculating rebates must not pull a new inventory cycle into an archived sale.
+      originalInventoryCost = require('../../utils/costKnowledge').costAmount(item.original_inventory_cost);
+    } else if (snRecord) {
+      originalInventoryCost = require('../../utils/costKnowledge').costAmount(snRecord.inbound_price);
+    } else if (!item.sn_code && !item.sn_id && avg.physical(product)) {
+      // The stock has already been deducted here. Read the pre-deduction plan, including the final unit.
+      originalInventoryCost = require('./stockEvidence').frozenValue(transaction,item)?.unitCost ?? null;
+    } else if (product && Number(product.need_sn)===0 && !avg.physical(product)) {
+      // Non-stock services keep their separate service policy.
+      const price = await ProductPrice.findOne({where:{product_id:item.product_id,status:1},transaction});
+      originalInventoryCost = money(price?.cost_price ?? 0);
+    }
     const originalPickupPrice = money(snRecord?.original_pickup_price || snRecord?.inbound_price || item.original_pickup_price || 0);
     const pickupHistory = await findCurrentManufacturerPrice({
       productId: item.product_id,
@@ -6239,8 +6251,8 @@ async function calculateSalesSettlementCosts(order, transaction = null, options 
     }
 
     totalCostAdjustment = money(totalCostAdjustment);
-    const finalSalesSettlementCost = money(Math.max(0, originalInventoryCost - totalCostAdjustment));
-    const salesGrossProfit = money(Number(item.subtotal || 0) - finalSalesSettlementCost * Number(item.quantity || 1));
+    const finalSalesSettlementCost = originalInventoryCost === null ? null : money(Math.max(0, originalInventoryCost - totalCostAdjustment));
+    const salesGrossProfit = finalSalesSettlementCost === null ? null : money(Number(item.subtotal || 0) - finalSalesSettlementCost * Number(item.quantity || 1));
 
     for (const row of pendingRows) {
       await createEstimateAndAdjustment({

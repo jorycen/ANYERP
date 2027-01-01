@@ -76,7 +76,8 @@ async function queue(ctx){
     const lines=await select(`SELECT o.SOURCE_ORDER_NO entryNo,o.STORE_ID storeId,
       DATE_FORMAT(o.BUSINESS_DATE,'%Y-%m-%d') businessDate,i.PRODUCT_NAME productName,i.COST_SOURCE src,
       DATE_FORMAT(i.CREATE_TIME,'%Y-%m-%d') createdDay,i.SOURCE_ORDER_ITEM_ID itemId FROM T_PRODUCT_SETTLEMENT_ORDER o JOIN T_PRODUCT_SETTLEMENT_ITEM i ON i.SETTLEMENT_ID=o.SETTLEMENT_ID
-      WHERE o.STATUS='cost_pending' AND COALESCE(i.COST_STATUS,'')<>'ready' AND o.STORE_ID IN (:stores)
+      WHERE o.STATUS='cost_pending' AND COALESCE(i.COST_STATUS,'')<>'ready'
+      AND NOT COALESCE(${require('../report/zeroSettlement').eligibleSql('i')},0) AND o.STORE_ID IN (:stores)
       AND o.DISTRIBUTOR_ID IN (:owners) AND DATE_FORMAT(o.BUSINESS_DATE,'%Y-%m')=:month ORDER BY o.BUSINESS_DATE`,{stores,owners,month});
     for(const r of lines) rows.push({...r,owner:'采购、产品',deadline:'成本确认前',reason:r.productName+' · '+(r.src==='manual_sold_cost'?'结算定价待核':'核实出库来源、采购成本和定价')});
   }

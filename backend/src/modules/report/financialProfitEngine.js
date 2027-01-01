@@ -49,7 +49,11 @@ function returnEvent(rows, original, calculateOrder) {
   const originalInput = original.review && original.status === 'confirmed' ? Number(original.review.amounts.deductibleInputVat || 0) : original.deductibleInputVat;
   const originalOutput = original.review && original.status === 'confirmed' ? Number(original.review.amounts.outputVat || 0) : original.outputVat;
   const outputs = allocate(originalOutput, original.detailItems, 'grossRevenue');
-  const inputs = allocate(originalInput, original.detailItems, 'grossCost');
+  // A non-deductible line must not absorb another item's VAT or rounding balance.
+  const eligible = original.detailItems.filter(item => !item.noPurchaseInput);
+  const shares = allocate(originalInput, eligible, 'grossCost');
+  let next = 0;
+  const inputs = original.detailItems.map(item => item.noPurchaseInput ? 0 : shares[next++]);
   let missing = false;
   const detailItems = rows.map(row => {
     const item = byId.get(String(row.itemId));
@@ -148,12 +152,12 @@ async function loadFacts(filters, calculateOrder, transaction) {
     WHERE sr.STORE_ID IN (:storeIds) AND sr.SETTLEMENT_STATUS <> 'cancelled' AND rr.STATUS IN ('approved','completed')) return_facts
     WHERE returnDate BETWEEN :start AND LAST_DAY(:end)`, {...p,start:filters.startDate.slice(0,7)+'-01'}, transaction);
   const returnOrders = [...new Set(returns.map(row => row.orderId))];
-  const rows = await select(`SELECT o.ORDER_ID orderId, o.ORDER_NO orderNo, DATE(${commissionDates.saleSql()}) businessDate,
+  const rows = await select(`SELECT o.ORDER_ID orderId, o.ORDER_NO orderNo, DATE(${commissionDates.financialSaleSql()}) businessDate,
       o.CREATE_TIME create_time, o.ARCHIVE_TIME archiveTime, o.CUSTOMER_SOURCE customer_source, o.INVOICE_STATUS invoiceStatus,
       o.INVOICE_AMOUNT requestedAmount,s.DISTRIBUTOR_ID distributorId,
       o.STORE_ID storeId, s.NAME storeName, o.CUSTOMER_NAME customerName, o.TOTAL_AMOUNT totalAmount, o.DISCOUNT_AMOUNT discountAmount,
       oi.ITEM_ID itemId, oi.SN_ID stockSnId, oi.PRODUCT_ID stockProductId, oi.PRODUCT_NAME productName, oi.QUANTITY quantity, oi.SUBTOTAL subtotal, oi.ORIGINAL_INVENTORY_COST originalInventoryCost,
-      psi.PURCHASE_UNIT_COST + COALESCE(costLine.costDelta,0) AS purchaseUnitCost, psi.COST_STATUS AS purchaseCostStatus, psi.COST_SOURCE AS purchaseCostSource, gp.PRODUCT_PRICING_DETAILS AS frozenPricingDetails,
+      psi.PURCHASE_UNIT_COST + COALESCE(costLine.costDelta,0) AS purchaseUnitCost, psi.COST_STATUS AS purchaseCostStatus, psi.COST_SOURCE AS purchaseCostSource, psi.COST_METHOD AS purchaseCostMethod, gp.PRODUCT_PRICING_DETAILS AS frozenPricingDetails,
       pp.OUTPUT_TAX_RATE outputTaxRate, pp.INPUT_TAX_RATE inputTaxRate, pp.INPUT_TAX_DEDUCTIBLE inputTaxDeductible,
       pp.COST_PRICE estimatedCurrentCost, gp.GROSS_PROFIT_AMOUNT managementSalesGross,
       pso.GROSS_PROFIT_AMOUNT - COALESCE(costOrder.costDelta,0) managementProductBase, pso.STATUS managementProductStatus,
@@ -166,8 +170,22 @@ async function loadFacts(filters, calculateOrder, transaction) {
     LEFT JOIN T_ORDER_GROSS_PROFIT gp ON gp.ORDER_ID = o.ORDER_ID AND gp.SNAPSHOT_STATUS = 'final'
     LEFT JOIN T_PRODUCT_PRICE pp ON pp.PRODUCT_ID = oi.PRODUCT_ID
     WHERE o.IS_DELETED = 0 AND o.ORDER_STATUS IN ('completed','archived','已归档','returned','已退单','return_pending')
-      AND o.STORE_ID IN (:storeIds) AND (DATE(${commissionDates.saleSql()}) BETWEEN :start AND :end OR o.ORDER_ID IN (:returnOrders))`,
+      AND o.STORE_ID IN (:storeIds) AND (DATE(${commissionDates.financialSaleSql()}) BETWEEN :start AND :end OR o.ORDER_ID IN (:returnOrders))`,
     { ...p, returnOrders: returnOrders.length ? returnOrders : ['__NO_ORDER__'] }, transaction);
+  const zero = require('./zeroSettlement');
+  const pendingIds = [...new Set(rows.filter(r => r.managementProductStatus === 'cost_pending').map(r => r.orderId))];
+  const resolved = await zero.pendingLines(select, pendingIds, false, transaction);
+  for (const row of rows) {
+    const lines = resolved.get(row.orderId);
+    if (!lines) continue;
+    const line = lines.find(l => String(l.itemId) === String(row.itemId));
+    if (line?.cost_status === 'ready') row.purchaseCostStatus = 'ready';
+    const amount = zero.total(lines);
+    if (amount !== null) {
+      row.managementProductBase = amount;
+      row.managementProductStatus = 'posted';
+    }
+  }
   await require('./recoveryAllocation').attach(rows,transaction);
   const expenseSummary = await summarizeAllocatedExpenses({ storeIds: filters.storeIds, startDate: filters.startDate, endDate: filters.endDate, dateMode: 'financial_period', transaction });
   const reviewKeys = [...new Set([...rows.map(row => `sale:${row.orderId}`), ...returns.map(row => `return:${row.returnId}`), ...(expenseSummary.entries || []).map(expenseEventKey)])];
@@ -190,6 +208,11 @@ async function loadFacts(filters, calculateOrder, transaction) {
   const originals = new Map(); const items = [];
   const returnManagement = returnOrders.length ? await select(`SELECT RETURN_ID, SUM(GROSS_PROFIT_AMOUNT) amount FROM T_SALES_RETURN_GROSS_PROFIT WHERE ORDER_ID IN (:ids) GROUP BY RETURN_ID`, { ids: returnOrders }, transaction) : [];
   const returnProducts = returnOrders.length ? await select('SELECT SOURCE_RETURN_ID, GROSS_PROFIT_AMOUNT, STATUS FROM T_PRODUCT_SETTLEMENT_ADJUSTMENT WHERE SOURCE_ORDER_ID IN (:ids)', { ids: returnOrders }, transaction) : [];
+  const projectedReturns = await zero.pendingLines(select, returnProducts.filter(r => r.STATUS === 'cost_pending').map(r => r.SOURCE_RETURN_ID), true, transaction);
+  for (const product of returnProducts) {
+    const amount = zero.total(projectedReturns.get(product.SOURCE_RETURN_ID));
+    if (amount !== null) Object.assign(product, { STATUS:'posted', GROSS_PROFIT_AMOUNT:amount });
+  }
   const { externalIncomeSql } = require('./productIncomeSql');
   const returnedExternal = returnOrders.length ? await select(`SELECT ENTRY_ID,GROSS_PROFIT_AMOUNT FROM (${externalIncomeSql()}) ext WHERE ENTRY_TYPE = 'external_return' AND SOURCE_ORDER_ID IN (:ids)`, { ids: returnOrders }, transaction) : [];
 
