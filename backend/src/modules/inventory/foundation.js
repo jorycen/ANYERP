@@ -290,6 +290,27 @@ async function bind(referenceKey, basisId, storeId, transaction) {
   if (existing && existing.basis_id !== basisId) fail('记录已有不同基础档案关联，不能自动覆盖');
   if (!existing) await M.InventoryFoundationRef.create({ reference_key: referenceKey, basis_id: basisId, store_id: storeId }, { transaction });
 }
+// Only the current in-stock cycle may change SN acquisition cost. Historical
+// order links and older intake cycles must never change a re-entered SN.
+async function syncCurrentSn(row,cost,user,reason,transaction) {
+  if (cost==null || (!row.sn_code && row.entity_type!=='sn_cycle')) return null;
+  const lock={transaction,lock:transaction.LOCK.UPDATE};
+  const refs=await M.InventoryFoundationRef.findAll({...lock,where:{basis_id:row.basis_id,
+    reference_key:{[Op.like]:'sn_current:%'}}});
+  if (!refs.length) return null;
+  if (refs.length!==1) fail('同一档案关联多个当前 SN，请先核实');
+  const ref=refs[0],sn=await M.ProductSn.findByPk(ref.reference_key.slice('sn_current:'.length),lock);
+  if (!sn || Number(sn.is_deleted) || sn.product_id!==row.product_id || (ref.store_id && ref.store_id!==sn.store_id)
+      || (row.sn_code && sn.sn_code!==row.sn_code)) fail('当前 SN 与档案不一致，请刷新核实');
+  const previous=money(sn.inbound_price);
+  if (previous===cost) return null;
+  if (sn.status!=='in_stock') fail('SN 非在库状态，不能覆盖占用中或已售成本');
+  await sn.update({inbound_price:cost,update_time:new Date()},{transaction,confirmedFoundationId:row.basis_id});
+  await M.SnLog.create({log_id:crypto.randomUUID().replace(/-/g,''),sn_id:sn.sn_id,sn_code:sn.sn_code,
+    product_id:sn.product_id,product_name:row.product_name,store_id:sn.store_id,action:'purchase_cost_correction',
+    remark:('采购成本 '+(previous??'空')+' → '+cost+'，'+reason).slice(0,500),create_user:user.name,create_time:new Date()},{transaction});
+  return {snId:sn.sn_id,previous,cost};
+}
 async function update(basisId, body, user, transaction, lateReceipt = null) {
   const row = await M.InventoryFoundation.findByPk(basisId, { transaction, lock: transaction.LOCK.UPDATE });
   if (!row) fail('基础档案不存在',404);
@@ -299,7 +320,7 @@ async function update(basisId, body, user, transaction, lateReceipt = null) {
   if (![null,'收据','专票13%'].includes(body.invoiceType)) fail('含税属性无效',400);
   for (const key of ['purchaseCost','companyPrice']) if (body[key] !== null &&
     (!['number','string'].includes(typeof body[key]) || !/^\d{1,12}(\.\d{1,2})?$/.test(String(body[key])) || money(body[key]) === null)) fail('金额须为非负数、最多两位小数，或明确留空',400);
-  if (body.purchaseCost === 0 && body.confirmZero !== true) fail('零采购成本须明确确认',400);
+  if (money(body.purchaseCost) === 0 && body.confirmZero !== true) fail('零采购成本须明确确认',400);
   if (![null,'COMPANY_PRICE','PURCHASE_PRICE'].includes(body.costMode)) fail('计价方式无效',400);
   if(body.costMode==='COMPANY_PRICE'&&body.companyPrice!==null&&body.purchaseCost!==null&&Number(body.companyPrice)<Number(body.purchaseCost)&&body.confirmBelowCost!==true)fail('公司定价低于采购成本，请明确确认',400);
   const before = row.toJSON();
@@ -309,8 +330,13 @@ async function update(basisId, body, user, transaction, lateReceipt = null) {
   // Only a verified internal receipt can establish this link, never a request body.
   if (lateReceipt) sourceData.lateReceipt = lateReceipt;
   else delete sourceData.lateReceipt;
-  if (money(row.purchase_cost) !== money(body.purchaseCost) || row.invoice_type !== body.invoiceType ||
-      (view(before).costEstimated && sourceData.costLayers?.some(l=>l.estimated))) {
+  const sameCost=money(row.purchase_cost)===money(body.purchaseCost);
+  if (sameCost && row.invoice_type===body.invoiceType && view(before).costEstimated && sourceData.costLayers?.some(l=>l.estimated)) {
+    if (sourceData.costLayers.some(l=>l.reservationItemId || l.unitCost==null || l.unitCost!==money(body.purchaseCost)))
+      fail('混合成本或占用中的库存请逐批核实');
+    sourceData.costLayers=sourceData.costLayers.map(l=>({...l,estimated:false}));
+  }
+  if (!sameCost || row.invoice_type !== body.invoiceType) {
     if (sourceData.costLayers?.some(l=>l.reservationItemId)) fail('库存已被订单预占，请先核实预占订单');
     delete sourceData.costLayers;
     delete sourceData.deductibleUnitCost;
@@ -319,11 +345,12 @@ async function update(basisId, body, user, transaction, lateReceipt = null) {
     status: body.invoiceType ? 'confirmed' : 'pending', reason: body.reason,
     source_data: sourceData,
     revision: Number(row.revision)+1, updated_by: user.name, update_time: new Date() }, { transaction });
-  const settlementSync = !lateReceipt && row.status==='confirmed' && row.purchase_cost!=null &&
-    (view(before).costEstimated || before.purchase_cost==null || before.status==='pending')
+  const snSync = lateReceipt ? null : await syncCurrentSn(before,money(body.purchaseCost),user,body.reason,transaction);
+  const settlementSync = !lateReceipt && row.purchase_cost!=null &&
+    (view(before).costEstimated || before.purchase_cost==null || before.status==='pending' || !sameCost || snSync)
     ? await require('../report/productCostSupplement').onConfirmation(before,row.toJSON(),user,transaction) : null;
   await recordBusinessAction({ businessType:'inventory_foundation',businessId:basisId,action:'update_foundation',user,
-    comment:body.reason,detail:{before,after:row.toJSON(),settlementSync,note:'保留原销售快照，已结算记录走纠错流程'},transaction });
+    comment:body.reason,detail:{before,after:row.toJSON(),snSync,settlementSync,note:'保留原销售快照，已结算记录走纠错流程'},transaction });
   return {...(await currentCatalog([row.toJSON()],transaction))[0],settlementSync};
 }
-module.exports = { id, money, snKey, view, mergeCandidates, currentCatalog, matchesLine, load, salesBasis, inventoryTaxConsensus, conversionInventoryTax, applySalesTaxBasis, syncStoredSalesTaxBasis, applySalesPricing, ensureSalesReferences, confirmTaxEvidence, clearScopedTax, bind, update };
+module.exports = { syncCurrentSn, id, money, snKey, view, mergeCandidates, currentCatalog, matchesLine, load, salesBasis, inventoryTaxConsensus, conversionInventoryTax, applySalesTaxBasis, syncStoredSalesTaxBasis, applySalesPricing, ensureSalesReferences, confirmTaxEvidence, clearScopedTax, bind, update };

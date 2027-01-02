@@ -24,17 +24,30 @@ async function confirm({storeId,staffId,from,to,evidence,user,transaction}){
  const record=await Assignment.create({id:generateUUID(),store_id:storeId,staff_id:staffId,effective_from:new Date(from),effective_to:new Date(to),evidence},{transaction});
  await recordBusinessAction({businessType:'store_manager_history',businessId:record.id,action:'confirm',user,detail:record.toJSON(),transaction});return record;
 }
-async function updateStore(store,values,user){
+function managerField(ctx,camel='managerStaffId',snake='manager_staff_id'){
+ const body=ctx.request.body||{};
+ const keys=[camel,snake].filter(k=>Object.hasOwn(body,k));
+ if(!keys.length)ctx.throw(400,'缺少店长字段，请刷新后重试');
+ const value=body[keys[0]];
+ if(keys.length>1 && String(value)!==String(body[keys[1]]))ctx.throw(400,'店长字段冲突');
+ if(value===null)return null;
+ if(!['number','string'].includes(typeof value)||!/^[1-9][0-9]*$/.test(String(value)))ctx.throw(400,'店长编号无效，清空请明确提交空值');
+ return String(value);
+}
+async function updateStore(store,values,user,expected){
  return M.sequelize.transaction(async transaction=>{
   const locked=await M.Store.findByPk(store.store_id,{transaction,lock:transaction.LOCK.UPDATE});
   const before=locked.manager_staff_id,after=values.manager_staff_id,now=new Date();
+  if(expected!==undefined && String(expected??'')!==String(before??''))throw Object.assign(Error('店长已变更，请刷新后重试'),{status:409});
   await locked.update(values,{transaction});
+  await locked.reload({transaction,lock:transaction.LOCK.UPDATE});
+  if(after!==undefined && String(locked.manager_staff_id??'')!==String(after??''))throw Object.assign(Error('店长写入校验失败，已撤销本次保存'),{status:409});
   if(after!==undefined&&String(before||'')!==String(after||'')){
    const rows=await Assignment.findAll({where:{store_id:store.store_id},transaction,lock:transaction.LOCK.UPDATE});
    for(const row of rows)if(!row.effective_to&&ms(row.effective_from)<=now.getTime())await row.update({effective_to:now},{transaction});
    if(rows.some(r=>ms(r.effective_from)>now.getTime()))throw Object.assign(new Error('已有未来店长任期，请先核实'),{status:409});
    await Assignment.create({id:generateUUID(),store_id:store.store_id,staff_id:after||null,effective_from:now,effective_to:null,evidence:'门店店长变更，生效时间为本次保存时间'},{transaction});
-   await recordBusinessAction({businessType:'store_manager_history',businessId:store.store_id,action:'change',user,detail:{before,after,effectiveFrom:now},transaction});
+   await recordBusinessAction({businessType:'store_manager_history',businessId:store.store_id,action:'change',user,detail:{storeId:store.store_id,before,after,effectiveFrom:now},transaction});
   }
   store.set(locked.toJSON());return store;
  });
@@ -54,4 +67,4 @@ async function createStore(values){return M.sequelize.transaction(async transact
  const store=await M.Store.create(values,{transaction});
  if(store.manager_staff_id)await Assignment.create({id:generateUUID(),store_id:store.store_id,staff_id:store.manager_staff_id,effective_from:new Date(),effective_to:null,evidence:'新建门店时指定的店长'},{transaction});return store;
 });}
-module.exports={Assignment,resolve,confirm,updateStore,initialize,createStore};
+module.exports={managerField,Assignment,resolve,confirm,updateStore,initialize,createStore};

@@ -31,6 +31,8 @@ async function list(ctx){const stores=await scope(ctx),q=ctx.query,page=Math.max
   const orderNames=new Map(orders.map(x=>[x.order_id,x.order_no])),names=new Map(items.map(x=>['order_item:'+x.item_id,'订单 '+orderNames.get(x.order_id)]));
   const current = new Map((await F.currentCatalog(result.rows)).map(x=>[x.basisId,x]));
   ctx.body={code:0,data:{list:result.rows.map(r=>({...current.get(r.basis_id),productName:r.product_name,entityType:r.entity_type,
+    canConfirmBatch:pageRefs.some(x=>x.basis_id===r.basis_id && /^(inventory:|sn_current:)/.test(x.reference_key)) &&
+      r.status!=='conflict' && [null,'专票13%','收据'].includes(r.invoice_type),
     references:pageRefs.filter(x=>x.basis_id===r.basis_id).map(x=>({referenceKey:x.reference_key,storeId:x.store_id,
       label:names.get(x.reference_key)||(x.reference_key.startsWith('sn_current:')?'当前SN库存':'导入库存批次')}))})),total:result.count,page,pageSize:size}};
 }
@@ -58,4 +60,25 @@ async function link(ctx){const stores=await scope(ctx),b=ctx.request.body||{};
     ctx.body={code:0,data:{referenceKey:b.referenceKey,basisId:target.basis_id}};
   });
 }
-module.exports={list,update,history,link};
+async function confirmBatch(ctx) {
+  const stores=await scope(ctx),items=ctx.request.body?.items;
+  if(!Array.isArray(items)||!items.length||items.length>200)ctx.throw(400,'每批须提交 1 至 200 条库存成本');
+  if(items.some(x=>!x || typeof x.basisId!=='string'||!x.basisId.trim()||x.purchaseCost==null) ||
+    new Set(items.map(x=>x.basisId)).size!==items.length)ctx.throw(400,'档案重复或缺少成本');
+  const ordered=[...items].sort((a,b)=>a.basisId.localeCompare(b.basisId));
+  const data=await M.sequelize.transaction(async transaction=>{
+    const results=[];
+    for (const item of ordered) {
+      const refs=await authorized(ctx,item.basisId,stores,transaction,true);
+      if(!refs.some(x=>/^(inventory:|sn_current:)/.test(x.reference_key)))ctx.throw(409,'仅可批量确认当前库存');
+      const before=await M.InventoryFoundation.findByPk(item.basisId,{raw:true,transaction,lock:transaction.LOCK.UPDATE});
+      if(!before || before.status==='conflict' || before.invoice_type!==item.invoiceType)
+        ctx.throw(409,'存在档案冲突或票种变化，请单独核实');
+      const row=await F.update(item.basisId,item,ctx.state.user,transaction);
+      results.push({basisId:item.basisId,revision:row.revision,settlementSync:row.settlementSync});
+    }
+    return results;
+  });
+  ctx.body={code:0,data};
+}
+module.exports={list,update,history,link,confirmBatch};

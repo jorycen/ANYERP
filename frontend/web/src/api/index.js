@@ -741,6 +741,7 @@ export default {
   getPriceList: (params) => api.get('/product/price/list', { params }),
   getInventoryPricing: (params) => api.get('/product/price/inventory-pricing', { params }),
   getInventoryFoundation: (params) => api.get('/product/price/inventory-foundation', { params }),
+  confirmInventoryCosts: (items) => api.post('/product/price/inventory-foundation/confirm-batch', {items}),
   updateInventoryFoundation: (id, data) => api.put(`/product/price/inventory-foundation/${encodeURIComponent(id)}`, data),
   getInventoryFoundationHistory: (id) => api.get(`/product/price/inventory-foundation/${encodeURIComponent(id)}/history`),
   linkInventoryFoundation: (data) => api.post('/product/price/inventory-foundation/link', data),

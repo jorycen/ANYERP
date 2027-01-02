@@ -157,11 +157,23 @@ test('历史经销商审批阶段由李燕完成最终审批', async t => {
 
 test('partial non-SN return restores only selected quantity and keeps deposit', async t => {
   const f = await fixture(t, { sn: false, partial: true });
+  const costPlan={mode:'goods',amount:20,lines:[{itemId:'OI',quantity:2,batches:[{quantity:2,unitCost:10}]}]};
+  f.request.resource_return_actions=JSON.stringify({refundPolicy:{version:'RETURN_REFUND_V2',costPlan}});
+  t.mock.method(models.OrderItem,'findByPk',async()=>({order_id:'O',product_id:'P',quantity:4,original_inventory_cost:10}));
+  t.mock.method(models.InventoryFoundationRef,'findByPk',async()=>null);
+  t.mock.method(models.OrderGrossProfit,'findOne',async()=>null);
   await sales.reviewSalesReturn(f.ctx);
   assert.equal(f.balance.normal_qty, 2);
   assert.equal(f.inboundItems[0].received_quantity, 2);
   assert.equal(f.order.order_status, '已归档');
   assert.equal(effects.some(e => e.name === 'deposit'), false);
+});
+
+test('partial return without a cost source cannot add stock', async t => {
+  const f = await fixture(t, {sn:false,partial:true});
+  t.mock.method(models.OrderItem,'findByPk',async()=>null);
+  await assert.rejects(sales.reviewSalesReturn(f.ctx), /采购成本缺失/);
+  assert.equal(f.balance.normal_qty,0);
 });
 
 test('first approval stage does not receive stock', async t => {

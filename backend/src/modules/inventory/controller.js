@@ -4224,6 +4224,8 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
         zeroCostConfirmed: await require('../purchase/zeroCost').hasReceiptEvidence(inbound, dbItem, t),
         costMode: requestedCostMode
       } : null);
+      if (isPurchaseInbound && !isTransferInbound && !isSalesReturnInbound && !nonPurchaseFoundationReceipt)
+        require('./receiptCost').requireCost(purchaseFoundationReceipt,quantity,(dbItem.product_name||product.name)+' 采购入库',item.productId);
       if (receiptBasis?.zeroCostProof && !purchaseFoundationReceipt?.zeroCostConfirmed)
         fail(409, '零元采购缺少匹配的终审依据，已停止入库，请核实采购行');
       if (isPurchaseInbound && receiptPurchaseItem && !requestedCostMode) {
@@ -4515,6 +4517,9 @@ async function executeInboundInTransaction({ inboundId, items = [], user, fail, 
 
       const foundationReceipt = purchaseFoundationReceipt || (isSalesReturnInbound ? await require('./foundationMovement').returnReceipt(inbound, dbItem, t)
         : isTransferInbound ? await require('./foundationMovement').transferReceipt(inbound, dbItem, t) : null);
+      if ((isSalesReturnInbound || isTransferInbound) && require('./movingAverage').physical(product))
+        require('./receiptCost').requireCost(foundationReceipt,quantity,(dbItem.product_name||product.name)+
+          (isSalesReturnInbound?' 退货入库':' 调拨入库'),item.productId);
       if (dbItem.sn_id && foundationReceipt) {
         const receivedSn = await ProductSn.findByPk(dbItem.sn_id, { transaction: t });
         if (receivedSn) await require('./foundationIntake').captureSn(receivedSn, { transaction: t, foundationReceipt });

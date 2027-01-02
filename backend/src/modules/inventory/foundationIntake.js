@@ -59,6 +59,11 @@ async function captureSn(value,options={}){
       invoice_type:tax.status==='confirmed'?tax.invoiceType:null,status:tax.status==='confirmed'?'confirmed':'pending',
       source_data:{source:'sn_intake',purchaseBasis:tax},reason:tax.reason||'',revision:1,updated_by:'system'}, {transaction});
   }
+  if (options.confirmedFoundationId) {
+    if (options.confirmedFoundationId!==basisId || newlyCreated || F.money(basis.purchase_cost)!==F.money(sn.inbound_price))
+      throw Object.assign(Error('SN 成本确认时库存周期发生变化，请刷新'),{status:409});
+    return;
+  }
   if(!newlyCreated&&previous&&previous.status!=='out_stock'&&basis.product_id===sn.product_id){
     const patch={};
     if (zeroConfirmed && basis.purchase_cost == null) patch.purchase_cost = 0;

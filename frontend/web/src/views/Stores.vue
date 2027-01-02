@@ -89,6 +89,7 @@ const dialogVisible = ref(false)
 const dialogTitle = ref('新增门店')
 const submitLoading = ref(false)
 const editStoreId = ref(null)
+const originalManager = ref(null)
 const managerOptions = ref([])
 
 const queryParams = reactive({
@@ -167,7 +168,8 @@ const handleEdit = (row) => {
   storeForm.regionCode = selectedRegion ? selectedRegion.region_code : ''
   storeForm.phone = row.phone || ''
   storeForm.address = row.address || ''
-  storeForm.managerStaffId = row.manager_staff_id || null
+  originalManager.value = row.manager_staff_id ?? null
+  storeForm.managerStaffId = originalManager.value
   storeForm.status = row.status
   dialogVisible.value = true
 }
@@ -220,7 +222,8 @@ const handleSubmit = async () => {
       regionCode: storeForm.regionCode,
       phone: storeForm.phone,
       address: storeForm.address,
-      managerStaffId: storeForm.managerStaffId || null,
+      managerStaffId: storeForm.managerStaffId ?? null,
+      expectedManagerStaffId: editStoreId.value ? originalManager.value : undefined,
       status: storeForm.status
     }
 
@@ -232,6 +235,12 @@ const handleSubmit = async () => {
     }
 
     if (res.code === 0) {
+      if (editStoreId.value && (res.data?.storeId !== data.storeId ||
+          res.data.managerStaffId === undefined || String(res.data.managerStaffId ?? '') !== String(data.managerStaffId ?? ''))) {
+        ElMessage.error('未能核实店长保存结果，请刷新门店列表核对')
+        await loadData()
+        return
+      }
       ElMessage.success(editStoreId.value ? '更新成功' : '创建成功')
       if (!editStoreId.value) {
         clearDraft(STORE_DRAFT_KEY)
@@ -242,7 +251,7 @@ const handleSubmit = async () => {
       ElMessage.error(res.message || '操作失败')
     }
   } catch (err) {
-    ElMessage.error('操作失败')
+    ElMessage.error(err.response?.data?.message || err.message || '操作失败')
   } finally {
     submitLoading.value = false
   }

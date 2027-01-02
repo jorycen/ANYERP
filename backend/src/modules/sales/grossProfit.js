@@ -159,6 +159,18 @@ function validPrice(value) {
   return Number.isFinite(number) && number >= 0 ? number : null;
 }
 
+function pricingIssue(item) {
+  if (!item) return '缺少计价资料';
+  if (!String(item.source||'').startsWith('missing_') && validPrice(item.unitPricing)!==null) return '';
+  if (item.inventoryFoundation?.status==='conflict') return '库存档案冲突';
+  if (item.costModeSnapshot==='COMPANY_PRICE' || item.isCompanyPriced===true) return '缺少公司定价或有效 SN 特价';
+  if (item.purchaseTaxBasis?.costEstimated || item.inventoryFoundation?.costEstimated) {
+    const estimate=validPrice(item.purchaseTaxBasis?.estimatedPurchaseAmount);
+    return estimate===null?'仅有估算成本，请核实采购价':'仅有估算成本（本行 '+estimate.toFixed(2)+' 元），请核实采购价';
+  }
+  if (item.purchaseTaxBasis?.missingCost) return item.purchaseTaxBasis.reason || '缺少实际采购成本';
+  return '缺少实际采购成本';
+}
 function pricingCompleteness(details) {
   const missingCostItems = parseJsonArray(details).filter(item =>
     String(item.source || '').startsWith('missing_') || validPrice(item.unitPricing) === null
@@ -166,8 +178,8 @@ function pricingCompleteness(details) {
   return {
     pricingComplete: missingCostItems.length === 0,
     pricingStatus: missingCostItems.length ? 'pending' : 'complete',
-    pricingMessage: missingCostItems.length ? '成本待补，毛利预估不完整' : '',
-    missingCostItems: missingCostItems.map(item => ({ itemId: item.itemId, productName: item.productName, source: item.source }))
+    pricingMessage: missingCostItems.map(item=>(item.productName||item.itemId)+'：'+pricingIssue(item)).join('；'),
+    missingCostItems: missingCostItems.map(item => ({ itemId: item.itemId, productName: item.productName, source: item.source, reason:pricingIssue(item) }))
   };
 }
 
@@ -1210,7 +1222,8 @@ async function calculateAndSaveOrderGrossProfit(orderId, {
   }
   const completeness = pricingCompleteness(productPricingDetails);
   if (!completeness.pricingComplete && (archived || requireComplete)) {
-    const error = new Error(`成本待补，不能归档：${completeness.missingCostItems.map(item => item.productName || item.itemId).join('、')}`);
+    const error = new Error('不能归档，'+completeness.pricingMessage);
+    error.pendingItems=completeness.missingCostItems;
     error.status = 400;
     error.code = 'ORDER_COST_PENDING';
     throw error;
@@ -1358,7 +1371,7 @@ module.exports = {
   calculateGrossProfitValues,
   calculateAndSaveOrderGrossProfit,
   validPrice,
-  pricingCompleteness,
+  pricingCompleteness, pricingIssue,
   createSalesReturnGrossProfitLedger,
   refreshOutdatedGrossProfitSnapshots,
   snapshotToResponse

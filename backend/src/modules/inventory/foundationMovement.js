@@ -82,7 +82,13 @@ async function save(key, productId, receipt, transaction) {
   return referenceReceipt(key, productId, transaction);
 }
 async function saveInventory(key, productId, storeId, field, locationId, transaction, quantity) {
-  return save(key, productId, await inventoryReceipt(productId, storeId, field, locationId, transaction, quantity), transaction);
+  const evidence=await inventoryReceipt(productId, storeId, field, locationId, transaction, quantity);
+  if (key.startsWith('transfer_item:') && quantity>0) {
+    const product=await M.Product.findByPk(productId,{raw:true,transaction});
+    if (require('./movingAverage').physical(product))
+      require('./receiptCost').requireCost(evidence,quantity,(product.name||productId)+' 调拨出库',productId);
+  }
+  return save(key, productId, evidence, transaction);
 }
 async function returnReceipt(inbound, item, transaction) {
   const request = await M.SalesReturnRequest.findOne({ where: { return_no: inbound.source_no }, transaction });
@@ -106,6 +112,18 @@ async function returnReceipt(inbound, item, transaction) {
       if (typeof frozen==='string') { try { frozen=JSON.parse(frozen); } catch { frozen=[]; } }
     }
     const saved = Array.isArray(frozen) && frozen.find(l=>String(l.itemId)===String(row.order_item_id) && l.productId===item.product_id);
+    if (!plan && !item.sn_code && saved &&
+        (saved.purchasePriceKnown===false || saved.purchaseTaxBasis?.missingCost || saved.purchaseTaxBasis?.costEstimated)) {
+      const corrected=await require('./receiptCost').confirmedReturnCost(original,request.order_id,transaction);
+      if (corrected && Number(row.quantity)>0 && Number(row.quantity)<=Number(original.quantity)) {
+        const quantity=Number(row.quantity);
+        const invoiceType=corrected.invoiceType || (saved.purchaseTaxBasis?.status==='confirmed' &&
+          ['收据','专票13%'].includes(saved.purchaseTaxBasis.invoiceType) ? saved.purchaseTaxBasis.invoiceType : null);
+        receipts.push({quantity,purchaseCost:corrected.unitCost,invoiceType,status:invoiceType?'confirmed':'pending',
+          costLayers:[{...corrected,quantity,invoiceType,estimated:false}]});
+        continue;
+      }
+    }
     if (saved?.purchaseTaxBasis?.source==='sale_fifo') {
       const layers = saved.purchaseTaxBasis.layers;
       const qty = Number(row.quantity);
@@ -135,12 +153,8 @@ async function returnReceipt(inbound, item, transaction) {
       // sales settlement pricing can include company pricing and adjustments.
       if (receipt.unitCost === null) {
         const savedPrice = F.money(line?.purchasePrice);
-        const originalCost = F.money(original.original_inventory_cost);
-        if (savedPrice > 0 && line.purchasePriceKnown !== false) receipt.unitCost = savedPrice;
-        else if (originalCost > 0) {
-          receipt.unitCost = originalCost;
-          receipt.costEstimated = true;
-        }
+
+        if (savedPrice > 0 && line.purchasePriceKnown !== false && !line.purchaseTaxBasis?.costEstimated) receipt.unitCost = savedPrice;
         else if (savedPrice === 0 && line.purchasePriceKnown === true) receipt.unitCost = 0;
       }
     }

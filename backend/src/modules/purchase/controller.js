@@ -1647,7 +1647,7 @@ async function createRequest(ctx) {
       const productSnapshot = productSnapshots.get(String(productId));
       const submittedCostMode = String(item.grossProfitCostMode || item.gross_profit_cost_mode || productSnapshot?.gross_profit_cost_mode || 'PURCHASE_PRICE').toUpperCase();
       if (!['COMPANY_PRICE', 'PURCHASE_PRICE'].includes(submittedCostMode)) ctx.throw(400, `第${itemIndex + 1}个商品的毛利成本口径无效`);
-      if (!isDraft && submittedCostMode === 'COMPANY_PRICE' && (!productSnapshot?.ProductPrice || Number(productSnapshot.ProductPrice.standard_price || 0) <= 0)) {
+      if (!isDraft && submittedCostMode === 'COMPANY_PRICE' && (!productSnapshot?.ProductPrice || require('../../utils/costKnowledge').costAmount(productSnapshot.ProductPrice.standard_price) === null)) {
         ctx.throw(400, `第${itemIndex + 1}个商品选择按公司定价，但商品未维护有效公司定价`);
       }
       const isUsedProduct = Boolean(item.isUsedProduct || item.is_used_product);
@@ -1799,7 +1799,7 @@ async function submitRequestDraft(ctx) {
   for (const [index, item] of (request.items || []).entries()) {
     if (Number(item.is_used_product) === 1 || item.gross_profit_cost_mode !== 'COMPANY_PRICE') continue;
     const product = draftProductSnapshots.get(String(item.product_id || ''));
-    if (!product?.ProductPrice || Number(product.ProductPrice.standard_price || 0) <= 0) {
+    if (!product?.ProductPrice || require('../../utils/costKnowledge').costAmount(product.ProductPrice.standard_price) === null) {
       ctx.throw(400, `第${index + 1}个商品选择按公司定价，但商品未维护有效公司定价`);
     }
   }
@@ -3421,5 +3421,5 @@ module.exports.draftPriceStatus = async ctx => {
   const ids = ctx.request.body.productIds;
   if (!Array.isArray(ids) || ids.some(id => !['string', 'number'].includes(typeof id))) ctx.throw(400);
   const products = await loadPurchaseProductSnapshots(ids.map(productId => ({ productId })));
-  ctx.body = ids.map(id => ({ id, available: Number(products.get(String(id))?.ProductPrice?.standard_price) > 0 }));
+  ctx.body = ids.map(id => ({ id, available: require('../../utils/costKnowledge').costAmount(products.get(String(id))?.ProductPrice?.standard_price) !== null }));
 };

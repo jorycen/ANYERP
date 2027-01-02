@@ -53,7 +53,7 @@ test('unset current manager is not automatically recorded as confirmed absence',
 });
 
 test('manager changes close and start tenure in the same store transaction',async t=>{
- const tx={LOCK:{UPDATE:'UPDATE'}},locked={manager_staff_id:1,async update(v,o){a.equal(o.transaction,tx);Object.assign(this,v)},toJSON(){return {manager_staff_id:this.manager_staff_id}}};
+ const tx={LOCK:{UPDATE:'UPDATE'}},locked={manager_staff_id:1,async reload(o){a.equal(o.transaction,tx);a.equal(o.lock,tx.LOCK.UPDATE)},async update(v,o){a.equal(o.transaction,tx);Object.assign(this,v)},toJSON(){return {manager_staff_id:this.manager_staff_id}}};
  let closed,created,display;
  t.mock.method(M.sequelize,'transaction',async fn=>fn(tx));t.mock.method(M.Store,'findByPk',async()=>locked);
  t.mock.method(H.Assignment,'findAll',async()=>[{effective_from:new Date('2026-10-01'),effective_to:null,async update(v,o){a.equal(o.transaction,tx);closed=v.effective_to}}]);

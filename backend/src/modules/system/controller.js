@@ -903,7 +903,7 @@ async function getLocations(ctx) {
 
 async function setStoreManager(ctx) {
   const { storeId } = ctx.params;
-  const staffId = ctx.request.body?.staffId || ctx.request.body?.staff_id || null;
+  const staffId = require('../report/storeManagerHistory').managerField(ctx,'staffId','staff_id');
   const store = await Store.findOne({ where: { store_id: storeId, ...manageableStoreWhere(ctx.state.user) } });
   if (!store) ctx.throw(404, '门店不存在或不在管理范围内');
   if (staffId) {

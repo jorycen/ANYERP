@@ -493,7 +493,7 @@
             <template #default="{ row }">{{ row.sales_settlement_cost === null || row.sales_settlement_cost === undefined ? '-' : `-¥${row.cost_adjustment_amount || 0}` }}</template>
           </el-table-column>
           <el-table-column v-if="orderHasSettlementCost || currentOrder.cost_preview" prop="sales_settlement_cost" :label="currentOrder.cost_preview ? '预估计价成本/件' : '毛利计价成本/件'" width="140">
-            <template #default="{ row }">{{ row.cost_status === 'pending' ? '成本待补' : row.sales_settlement_cost === null || row.sales_settlement_cost === undefined ? '-' : `¥${row.sales_settlement_cost}` }}</template>
+            <template #default="{ row }">{{ row.cost_status === 'pending' ? (row.cost_pending_reason || '计价待核实') : row.sales_settlement_cost === null || row.sales_settlement_cost === undefined ? '-' : `¥${row.sales_settlement_cost}` }}</template>
           </el-table-column>
           <el-table-column v-if="orderHasSettlementCost || currentOrder.cost_preview" prop="sales_gross_profit" :label="currentOrder.cost_preview ? '商品预估毛利' : '销售毛利'" width="120">
             <template #default="{ row }">{{ row.sales_gross_profit === null || row.sales_gross_profit === undefined ? '-' : `¥${row.sales_gross_profit || 0}` }}</template>

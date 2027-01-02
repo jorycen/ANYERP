@@ -398,23 +398,18 @@ async function updateStore(ctx) {
     }
   }
 
-  const hasManagerField = managerStaffId !== undefined || ctx.request.body.manager_staff_id !== undefined;
-  const rawManagerStaffId = managerStaffId ?? ctx.request.body.manager_staff_id;
-  const normalizedManagerStaffId = rawManagerStaffId ? String(rawManagerStaffId).trim() : '';
-  const resolvedManagerStaffId = hasManagerField
-    ? await resolveManagerStaff(ctx, normalizedManagerStaffId, store.distributor_id)
-    : undefined;
-
-  await require('../report/storeManagerHistory').updateStore(store,{
+  const history = require('../report/storeManagerHistory');
+  const resolvedManagerStaffId = await resolveManagerStaff(ctx, history.managerField(ctx), store.distributor_id);
+  await history.updateStore(store,{
     name: name || store.name,
     region_id: regionId,
     phone: phone !== undefined ? phone : store.phone,
     address: address !== undefined ? address : store.address,
     status: status !== undefined ? status : store.status,
-    ...(hasManagerField ? { manager_staff_id: resolvedManagerStaffId } : {})
-  },user);
+    manager_staff_id: resolvedManagerStaffId
+  },user,ctx.request.body.expectedManagerStaffId);
 
-  ctx.body = { code: 0, message: '更新成功' };
+  ctx.body = { code: 0, message: '更新成功', data: {storeId:store.store_id,managerStaffId:store.manager_staff_id} };
 }
 
 /**

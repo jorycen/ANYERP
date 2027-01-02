@@ -703,7 +703,8 @@ async function createSnInbound(item, application, transaction) {
   const receiptProduct = await Product.findByPk(item.product_id, { transaction });
   const pricingMode = receiptProduct?.gross_profit_cost_mode === 'COMPANY_PRICE' ? 1 : 0;
   const previousSnStatus = existing?.status;
-  const foundationReceipt = item.invoice_type ? batchFoundationReceipt(item, application) : null;
+  const foundationReceipt = require('./receiptCost').requireCost(batchFoundationReceipt(item, application),
+    item.quantity,(item.product_name||item.product_id)+' 批量入库',item.product_id);
   const sn = existing || await ProductSn.create({
     sn_id: generateUUID(),
     product_id: item.product_id,
@@ -921,6 +922,8 @@ async function executeApplicationItem(item, application, transaction) {
       }, { transaction });
     }
   } else {
+    if (item.operation_type==='INBOUND') require('./receiptCost').requireCost(batchFoundationReceipt(item,application),
+      item.quantity,(item.product_name||item.product_id)+' 批量入库',item.product_id);
     const delta = item.operation_type === 'OUTBOUND' ? -Number(item.quantity || 0) : Number(item.quantity || 0);
     inventoryResult = await updateInventoryQty(
       item.product_id,

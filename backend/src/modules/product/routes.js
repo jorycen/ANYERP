@@ -62,6 +62,7 @@ router.get('/price/inventory-foundation', foundation.list);
 router.put('/price/inventory-foundation/:basisId', foundation.update);
 router.get('/price/inventory-foundation/:basisId/history', foundation.history);
 router.post('/price/inventory-foundation/link', foundation.link);
+router.post('/price/inventory-foundation/confirm-batch', foundation.confirmBatch);
 router.get('/price/inventory-pricing', inventoryPricing.list);
 router.get('/price/inventory-pricing/:snId/history', inventoryPricing.history);
 router.post('/price/inventory-pricing/preview', inventoryPricing.preview);

@@ -163,7 +163,13 @@ async function persist(selected,user,reason,transaction,evidence={}) {
 }
 
 function matchesBasis(details,itemId,qty,before) {
-  const layers=require('./salesContribution').layersFor(details,itemId);
+  const records=typeof details==='string'?JSON.parse(details):details;
+  const line=Array.isArray(records)&&records.find(x=>String(x.itemId??x.item_id)===String(itemId));
+  const basis=line?.inventoryFoundation;
+  if (before.entity_type==='sn_cycle' && line?.snCode && line.snCode===before.sn_code &&
+    basis?.basisId===before.basis_id && Number(basis.revision)===Number(before.revision) &&
+    Number(qty)===1 && line.purchasePriceKnown===false) return true;
+  const layers=require('./salesContribution').layersFor(records,itemId);
   return layers.length>0 && layers.every(l=>l.basisId===before.basis_id && Number(l.revision)===Number(before.revision)
     && l.valuation==='moving_average' && (l.unitCost==null || l.estimated===true)
     && Number.isSafeInteger(l.quantity) && l.quantity>0) && layers.reduce((s,l)=>s+l.quantity,0)===Number(qty);
@@ -185,7 +191,11 @@ async function onConfirmation(before,after,user,transaction) {
     {type:require('sequelize').QueryTypes.SELECT,replacements:{product:before.product_id},transaction});
   const groups=new Map();
   for(const row of rows) {
-    if (!matchesBasis(row.details,row.itemId,row.qty,before)) continue;
+    if (!matchesBasis(row.details,row.itemId,row.qty,before)) {
+      if (JSON.stringify(row.details).includes(before.basis_id))
+        outcome.skipped.push({reason:'销售快照版本不一致或同一销售行存在多个来源，需逐行核实'});
+      continue;
+    }
     if(!groups.has(row.sid)) groups.set(row.sid,[]);
     groups.get(row.sid).push({itemId:row.iid,unitCost:after.purchase_cost,confirmZero:Number(after.purchase_cost)===0});
   }
@@ -196,7 +206,7 @@ async function onConfirmation(before,after,user,transaction) {
     try { selected=await selection(ctx,transaction,{before,after}); }
     catch(err) {
       if (![403,409].includes(err.status)) throw err;
-      outcome.skipped.push({settlementId,reason:err.message});
+      outcome.skipped.push(err.status===403?{reason:'关联销售超出授权范围'}:{settlementId,reason:err.message});
       continue;
     }
     if (selected.settlement.status!=='cost_pending' || selected.changes.some(c=>
