@@ -1701,7 +1701,8 @@ async function createRequest(ctx) {
       businessNo: requestNo,
       action: isDraft ? 'draft_created' : 'submitted',
       toStatus: isDraft ? 'draft' : 'pending',
-      detail: { ...basis.header, supplierId, distributorId: purchaseStore.distributor_id, pricePending: basis.incomplete },
+      detail: { ...basis.header, supplierId, distributorId: purchaseStore.distributor_id, pricePending: basis.incomplete,
+        ...(!isDraft ? {externalStock:await require('./externalStock').snapshot(requestId,transaction)} : {}) },
       user,
       transaction
     });
@@ -1851,7 +1852,7 @@ async function submitRequestDraft(ctx) {
     fromStatus: 'draft',
     toStatus: 'pending',
     user,
-    detail: purchaseBasis.storedHeader(request),
+    detail: {...purchaseBasis.storedHeader(request),externalStock:await require('./externalStock').snapshot(request.request_id,transaction)},
     transaction
   });
 

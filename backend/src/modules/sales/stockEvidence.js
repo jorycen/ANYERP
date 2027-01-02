@@ -53,7 +53,12 @@ async function capture(operations,transaction) {
       // Slice by the cumulative quantity so duplicate product rows cannot reuse a layer.
       const key = JSON.stringify([row.store_id,row.product_id]);
       if (!pools.has(key)) pools.set(key,await avg.project(row.store_id,row.product_id,transaction));
-      const layersForStock = avg.sliceBasis(pools.get(key),row,'normal_qty',remainingLayers(valid ? b : null,held),held);
+      const pool = pools.get(key);
+      const legacy = remainingLayers(valid ? b : null,held);
+      // Never use an incomplete pool as a confirmed average. Keep local evidence for estimates only.
+      const layersForStock = pool === null && valid && b
+        ? legacy.map(l=>({...l,valuation:avg.method,estimated:true,estimateSource:'inventory_foundation'}))
+        : avg.sliceBasis(pool,row,'normal_qty',legacy,held);
       const prefix = takeLayers(layersForStock,offset+a.quantity);
       let skip = offset;
       a.layers = [];
@@ -100,10 +105,20 @@ function apply(line,transaction) {
   const b = line.inventoryFoundation;
   const manual = b?.basisId && (b.status==='conflict' || b.source?.identityConflict || b.source?.taxScope ||
     b.manuallyUpdated);
-  if (manual) return line;
+  if (manual && !layers.some(l=>l.estimateSource)) return line;
   const tax = {version:require('./purchaseVat').VERSION,source:'sale_fifo',service:false,layers};
   const averaged = layers.length && layers.every(l=>l.valuation === 'moving_average');
   if (averaged) tax.valuation='moving_average';
+  if (averaged && layers.some(l=>l.estimateSource)) {
+    const complete = sum(layers) === Number(line.quantity) && layers.every(l=>Number.isFinite(l.unitCost) && l.unitCost>=0);
+    const estimate = complete ? layers.reduce((n,l)=>n+cents(l.unitCost)*l.quantity,0)/100 : null;
+    const invoiceType = layers.every(l=>l.invoiceType===layers[0].invoiceType) ? layers[0].invoiceType : null;
+    return {...line,purchasePrice:null,purchasePriceKnown:false,
+      ...(!line.isCompanyPriced && line.costModeSnapshot==='PURCHASE_PRICE' ?
+        {unitPricing:null,pricingAmount:null,source:'missing_purchase_price'}:{}),
+      purchaseTaxBasis:{...tax,status:'pending',missingCost:true,invoiceType,costEstimated:complete,
+        estimatedPurchaseAmount:estimate,reason:complete?'门店移动均价待确认，保留库存档案估算成本':'门店移动均价缺少成本依据'}};
+  }
   if (!facts && averaged) {
     const cost = frozenValue(transaction,{item_id:line.itemId,product_id:line.productId,quantity:line.quantity});
     if (cost) return {...line,purchasePrice:cost.unitCost,purchasePriceKnown:true,

@@ -35,7 +35,10 @@
       <el-card>
         <template #header>产品端毛利</template>
         <strong>{{ shownMoney(profit.productMargins.total) }}</strong>
-        <p>销售贡献 {{ shownMoney(profit.productMargins.pricing) }}</p>
+        <p>销售贡献 {{ shownMoney(profit.productMargins.pricing) }}
+          <span v-if="profit.productMargins.pricingPendingCount">（{{ profit.productMargins.pricingPendingCount }} 笔待核算）</span>
+        </p>
+        <p v-if="profit.productMargins.pricingEstimatedCount">其中 {{ profit.productMargins.pricingEstimatedCount }} 笔预估贡献 {{ shownMoney(profit.productMargins.pricingEstimated) }}</p>
         <p>产品端出库毛利 {{ shownMoney(profit.productMargins.sales) }}</p>
         <p v-for="row in profit.overview?.rebates || []" :key="row.type">{{ row.type === 'education' ? '教育优惠（预估）' : '厂家返利（预估）' }} {{ shownMoney(row.amount) }}</p>
       </el-card>
@@ -48,14 +51,35 @@
         <el-button v-else link type="primary" @click="coverageOpen = true">各价位商品及预计可售天数</el-button>
       </el-card>
       <el-card>
-        <template #header>超期／滞销库存占比</template>
-        <p>超期 {{ pct(inventoryOverview?.stock?.agedRate) }} <span v-if="inventoryOverview">（{{ inventoryOverview.stock.aged }} 台）</span></p>
-        <p>滞销 {{ pct(inventoryOverview?.stock?.slowRate) }} <span v-if="inventoryOverview">（{{ inventoryOverview.stock.slow }} 台）</span></p>
+        <template #header>超期／滞销 · 可售 SN 库存</template>
+        <template v-if="inventoryOverview?.stock">
+          <p>超期 {{ pct(inventoryOverview.stock.agedRate) }}（{{ inventoryOverview.stock.aged }} / {{ inventoryOverview.stock.ageChecked }} 台）</p>
+          <p>滞销 {{ pct(inventoryOverview.stock.slowRate) }}（{{ inventoryOverview.stock.slow }} / {{ inventoryOverview.stock.saleChecked }} 台）</p>
+          <p v-if="inventoryOverview.stock.unknownAge || inventoryOverview.stock.unknownSale">库龄待核 {{ inventoryOverview.stock.unknownAge }} 台 · 销售待核 {{ inventoryOverview.stock.unknownSale }} 台</p>
+          <p v-if="inventoryOverview.stock.excludedSn">SN 库位待核 {{ inventoryOverview.stock.excludedSn }} 台（已排除）</p>
+          <p>非 SN 可售库存 {{ inventoryOverview.stock.nonSn }} 件</p>
+        </template>
+        <p v-else>库存数据暂不可用</p>
       </el-card>
       <el-card>
         <template #header>外调率 · 商品四级分类</template>
-        <p>有货外调：待核对</p><p>无货外调：待核对</p>
-        <small>缺少外调申请时点的库存依据</small>
+        <template v-if="external">
+          <p>有货外调 {{ externalPct(external, 'withRate') }}（{{ external.withStock }} / {{ external.withNet }} 件）</p>
+          <p>手机、笔记本、台机、平板<span v-if="external.withUnknown"> · 待核对 {{ external.withUnknown }} 件</span></p>
+          <p>无货外调 {{ externalPct(external, 'withoutRate') }}（{{ external.withoutStock }} / {{ external.net }} 件）</p>
+          <p>全部实物<span v-if="external.unknown"> · 待核对 {{ external.unknown }} 件</span></p>
+          <el-popover v-if="external.categories.length" trigger="click" :width="640" placement="bottom">
+            <template #reference><el-button link type="primary">查看分类明细</el-button></template>
+            <el-table :data="external.categories" max-height="360" size="small">
+              <el-table-column prop="path" label="商品分类" min-width="175" />
+              <el-table-column prop="net" label="净销量" width="68" />
+              <el-table-column label="有货外调" width="128"><template #default="{row}"><span v-if="row.withApplicable">{{ row.withStock }} 件 · {{ externalPct(row,'withRate') }}</span><span v-else>—</span></template></el-table-column>
+              <el-table-column label="无货外调" width="128"><template #default="{row}">{{ row.withoutStock }} 件 · {{ externalPct(row,'withoutRate') }}</template></el-table-column>
+              <el-table-column prop="unknown" label="待核" width="60" />
+            </el-table>
+          </el-popover>
+        </template>
+        <p v-else>外调数据暂不可用</p>
       </el-card>
       <el-card class="target-headline">
         <template #header>厂商指标达成 · {{ profit.taskQuarter }}</template>
@@ -196,6 +220,11 @@ const lists=ref({})
 const inventorySettings = ref(false), coverageOpen = ref(false)
 const thresholds = ref({ priceBands: '3000,5000,8000', mainTop: 10, coverDays: 14, agedDays: 90, slowDays: 30 })
 const inventoryOverview = computed(() => profit.value?.workspace?.overview)
+const external = computed(() => inventoryOverview.value?.external)
+const externalPct = (row, key) => {
+  const pending = key === 'withRate' ? row.withUnknown || row.withIncomplete : row.unknown || row.incomplete
+  return row[key] == null ? (pending ? '待核对' : '无正净销量') : pct(row[key])
+}
 const shownMoney = value => value == null ? '待核算' : currency(value)
 const bandLabel = band => band.max == null ? `${band.min} 元及以上` : `${band.min}–${band.max} 元`
 const stores=computed(()=>(lists.value.stores || options.value.stores || []).filter(s=>!form.value.regionId||s.regionId===form.value.regionId))
@@ -250,7 +279,7 @@ const pct = value => value == null ? '无法计算' : value + '%'
 const financialCards = computed(() => [
   { label: '产品销售额', value: profit.value?.kpis.salesAmount.value },
   { label: '产品销售毛利', value: profit.value?.productMargins.sales },
-  { label: '产品定价毛利', value: profit.value?.productMargins.pricing },
+  { label: '销售贡献', value: profit.value?.productMargins.pricing },
   { label: '总毛利', value: profit.value?.productMargins.total }
 ])
 const providerCards = computed(() => [

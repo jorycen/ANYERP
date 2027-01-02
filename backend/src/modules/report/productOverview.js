@@ -20,13 +20,30 @@ function recentPeriod(today) {
   return { endDate: today, startDate: new Date(Date.parse(today) - 29 * DAY).toISOString().slice(0, 10) };
 }
 
-function inventoryMetrics({ config, recentEvents, recentItems, rows, asOf }) {
+async function olderSales(select,storeIds,config,recent) {
+  if (config.slow<=30 || !storeIds.length) return [];
+  const start=new Date(Date.parse(recent.endDate)-(config.slow-1)*DAY).toISOString().slice(0,10);
+  const date=require('./commissionDates').financialSaleSql();
+  return select(`SELECT UPPER(TRIM(oi.PN_CODE)) pn,DATE_FORMAT(MAX(${date}),'%Y-%m-%d') sold
+    FROM T_ORDER o JOIN T_ORDER_ITEM oi ON oi.ORDER_ID=o.ORDER_ID
+    WHERE o.IS_DELETED=0 AND o.ORDER_STATUS IN ('completed','archived','已归档','returned','已退单','return_pending')
+    AND o.STORE_ID IN (:storeIds) AND oi.QUANTITY>0 AND DATE(${date}) >= :start AND DATE(${date}) < :end
+    GROUP BY UPPER(TRIM(oi.PN_CODE))`,{storeIds,start,end:recent.startDate});
+}
+function inventoryMetrics({ config, recentEvents, recentItems, rows, asOf, priorSales }) {
+  const soldByPn=new Map((priorSales||[]).map(r=>[r.pn,r.sold]));
+  const uncertainProducts=new Set();
   const byItem = new Map(recentItems.map(row => [String(row.item_id), row]));
   const recent = new Map();
   let unmatched = 0;
   for (const event of recentEvents) {
     for (const line of event.detailItems || []) {
       const item = byItem.get(String(line.itemId));
+      if (event.entryType==='sale' && Number(line.quantity)>0) {
+        const pn=String(item?.pn_code||'').trim().toUpperCase();
+        if (!pn && item?.product_id) uncertainProducts.add(item.product_id);
+        if (pn && event.businessDate>(soldByPn.get(pn)||'')) soldByPn.set(pn,event.businessDate);
+      }
       if (!item?.product_id || !item.pn_code || line.quantity == null || line.grossRevenue == null) {
         unmatched++;
         continue;
@@ -62,23 +79,31 @@ function inventoryMetrics({ config, recentEvents, recentItems, rows, asOf }) {
     band.rate = !unmatched && checked.length && checked.length === band.products.length ? Math.round(1000 * checked.filter(row => row.meets).length / checked.length) / 10 : null;
   }
   const snapshot = Date.parse(asOf);
-  let quantity = 0, aged = 0, slow = 0, unknownAge = 0, unknownSale = 0;
+  let excludedSn = 0, nonSn = 0, quantity = 0, aged = 0, slow = 0, unknownAge = 0, unknownSale = 0;
   for (const row of rows) {
     for (const stock of row.stock) {
       if (stock.warehouse !== 'normal_qty') continue;
       const units = Number(stock.quantity);
+      if (stock.availableForSale===false) {
+        if (stock.serialized) excludedSn+=units;
+        continue;
+      }
+      if (stock.serialized===false || (stock.serialized==null && stock.sn!=null && !stock.sn)) {
+        nonSn+=units;
+        continue;
+      }
       quantity += units;
       const time = Date.parse(stock.date);
       const age = (snapshot - time) / DAY;
-      if (!Number.isFinite(age)) { unknownAge += units; unknownSale += units; continue; }
+      if (!Number.isFinite(age) || age<0) { unknownAge += units; unknownSale += units; continue; }
       if (age >= config.aged) aged += units;
-      const last = recent.get(row.key)?.lastSold;
-      if (!row.pn || unmatched || (config.slow > 30 && !last && age >= 30)) { unknownSale += units; continue; }
+      const last = soldByPn.get(String(row.pn||'').trim().toUpperCase());
+      if (!row.pn || (!last && uncertainProducts.has(row.productId)) || (config.slow > 30 && !priorSales && !last && age >= 30)) { unknownSale += units; continue; }
       if (Math.min(age, last ? (snapshot - Date.parse(last)) / DAY : Infinity) >= config.slow) slow += units;
     }
   }
-  const ratio = (n, unknown) => quantity && !unknown ? Math.round(1000 * n / quantity) / 10 : null;
-  return { bands, unmatched, stock: { quantity, aged, slow, unknownAge, unknownSale, agedRate: ratio(aged, unknownAge), slowRate: ratio(slow, unknownSale) } };
+  const ratio = (n, unknown) => quantity > unknown ? Math.round(1000 * n / (quantity-unknown)) / 10 : null;
+  return { bands, unmatched, stock: { quantity, excludedSn, nonSn, ageChecked:quantity-unknownAge, saleChecked:quantity-unknownSale, aged, slow, unknownAge, unknownSale, agedRate: ratio(aged, unknownAge), slowRate: ratio(slow, unknownSale) } };
 }
 
 function rebates(events) {
@@ -98,4 +123,4 @@ function estimatedRebates(records) {
     return { type, amount };
   });
 }
-module.exports = { estimatedRebates, configuration, recentPeriod, inventoryMetrics, rebates };
+module.exports = { olderSales, estimatedRebates, configuration, recentPeriod, inventoryMetrics, rebates };

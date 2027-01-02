@@ -35,13 +35,16 @@ async function load(input) {
     matched: r.matched_amount == null ? null : Number(r.matched_amount),
     pending: r.amount == null || r.matched_amount == null ? null : (cents(r.amount) - cents(r.matched_amount)) / 100
   }));
-  const result = build({ ...input, query: ctx.query, inventory: inventory.details, rebates,
+  const priorSales=input.config ? await require('./productOverview').olderSales(select,storeIds,input.config,input.recent) : [];
+  const stockStates=await require('./externalStockRates').load(select,
+    [...new Set(input.items.map(i=>i.item_id).filter(Boolean))]);
+  const result = build({ ...input, priorSales, stockStates, query: ctx.query, inventory: inventory.details, rebates,
     purchases: purchases.filter(row => canAccessDistributor(user, row.distributor)), asOf: inventory.meta.asOf });
   return { ...result, rebateEstimates: require('./productOverview').estimatedRebates(rebateAccess ? pool.records : null), stores: stores.map(s => ({ storeId: s.store_id, name: s.name, regionId:s.region_id })), period, asOf: inventory.meta.asOf, rebateAccess, purchaseAccess,
     quoteAccess: normalizeRoles(user).some(role => ['boss', 'admin'].includes(role)) };
 }
 
-function build({ events, items, settlementByEvent, products, categoryByProduct, inventory, purchases, rebates, query, config, recent, recentEvents, recentItems, asOf }) {
+function build({ events, items, settlementByEvent, products, categoryByProduct, inventory, purchases, rebates, query, config, recent, recentEvents, recentItems, priorSales, stockStates=new Map(), asOf }) {
   const catalog = new Map(products.map(p => [p.product_id, p]));
   const source = new Map(items.map(i => [String(i.item_id), i]));
   const groups = new Map();
@@ -68,7 +71,7 @@ function build({ events, items, settlementByEvent, products, categoryByProduct, 
       if (!original?.product_id) { missing = true; continue; }
       const g = group(original.product_id, original.pn_code, item.productName);
       touched.add(g);
-      g.sales.push({ number: base.number, date: base.date, store: base.store, type: base.type,
+      g.sales.push({ stockState:stockStates.get(String(item.itemId))||'unknown', number: base.number, date: base.date, store: base.store, type: base.type,
         quantity: item.quantity, revenue: item.grossRevenue });
     }
     const own = isProductWarehouse(e.storeId);
@@ -98,7 +101,7 @@ function build({ events, items, settlementByEvent, products, categoryByProduct, 
   for (const d of inventory) {
     const pn = String(d.pn || '').includes('、') ? '' : d.pn;
     group(d.productId, pn, d.productName).stock.push({ store: d.storeName, type: d.typeName, warehouse: d.type,
-      sn: d.sn, location: d.location, basisId: d.basisId, quantity: d.quantity, cost: d.costAmount, date: d.inboundTime, age: d.ageBucket,
+      serialized:d.serialized, availableForSale:d.availableForSale, sn: d.sn, location: d.location, basisId: d.basisId, quantity: d.quantity, cost: d.costAmount, date: d.inboundTime, age: d.ageBucket,
       number: d.sourceInboundNo, request: d.purchaseRequestNo, basis: d.costSource });
   }
   for (const d of purchases) if (d.productId) group(d.productId, d.pn, d.name).purchases.push(d);
@@ -116,11 +119,17 @@ function build({ events, items, settlementByEvent, products, categoryByProduct, 
     g.purchases = g.purchases.filter(matches);
     const sales = g.sales;
     const stock = g.stock;
+    const saleable=stock.filter(x=>x.warehouse==='normal_qty' && x.availableForSale!==false);
     const flags = [];
     if (g.earnings.some(x => x.amount == null)) flags.push('毛利待核');
     if (stock.some(x => x.cost == null)) flags.push('成本待补');
-    if (stock.some(x => x.age === 'd90_plus')) flags.push('库龄超90天');
-    if (stock.some(x => x.age === 'unknown')) flags.push('库龄未知');
+    if (stock.some(x=>x.serialized && x.warehouse==='normal_qty' && x.availableForSale===false)) flags.push('SN 库位待核');
+    if (saleable.some(x => x.age === 'd90_plus')) flags.push('库龄超90天');
+    if (saleable.some(x => x.serialized!==false && x.age === 'unknown')) flags.push('库龄未知');
+    if (saleable.some(x=>x.serialized===false)) flags.push('非 SN 可售库存');
+    if (sales.some(x=>x.stockState==='unknown')) flags.push('外调待核');
+    if (require('./externalStockRates').tracksWithStock(g.path) && sales.some(x=>x.stockState==='withStock')) flags.push('有货外调');
+    if (sales.some(x=>x.stockState==='withoutStock')) flags.push('无货外调');
     const uncertain = !!g.pn && unresolvedStock.has(g.productId);
     if (uncertain) flags.push('库存PN待核');
     if (!g.pn) flags.push('PN待核');
@@ -128,10 +137,10 @@ function build({ events, items, settlementByEvent, products, categoryByProduct, 
     if (g.rebates.some(x => x.pending > 0)) flags.push('返利待下账');
     return { ...g, flags, quantity: sum(sales,'quantity'), revenue: money(sales,'revenue'),
       amount: money(g.earnings,'amount'), pricing: money(g.earnings,'pricing'), own: money(g.earnings,'own'),
-      inventory: uncertain ? null : sum(stock,'quantity'), available: uncertain ? null : sum(stock.filter(x => x.warehouse === 'normal_qty'),'quantity'),
+      inventory: uncertain ? null : sum(stock,'quantity'), available: uncertain ? null : sum(saleable,'quantity'),
       cost: uncertain ? null : money(stock,'cost'),
-      aged: uncertain ? null : sum(stock.filter(x => x.age === 'd90_plus'),'quantity'),
-      agedCost: uncertain ? null : money(stock.filter(x => x.age === 'd90_plus'),'cost'),
+      aged: uncertain ? null : sum(saleable.filter(x => x.age === 'd90_plus'),'quantity'),
+      agedCost: uncertain ? null : money(saleable.filter(x => x.age === 'd90_plus'),'cost'),
       requested: g.purchases.reduce((n,p) => n + Number(p.quantity),0),
       supplierNames: options(g.purchases.map(p => p.supplier)).join('、'),
       pending: money(g.rebates,'pending'), matched: money(g.rebates,'matched') };
@@ -150,10 +159,10 @@ function build({ events, items, settlementByEvent, products, categoryByProduct, 
       const incomplete = visible.some(g => unresolvedStock.has(g.productId) && !included.has(g.productId));
       const stock = visible.flatMap(g => g.stock);
       totals[field] = !visible.length || incomplete ? null : field === 'cost' ? money(stock,'cost') :
-        sum(stock.filter(x => x.warehouse === 'normal_qty'),'quantity');
+        sum(stock.filter(x => x.warehouse === 'normal_qty' && x.availableForSale!==false),'quantity');
     } else totals[field] = visible.length ? money(visible,field) : null;
   }
-  const overview = config && { recent, ...require('./productOverview').inventoryMetrics({ config, recentEvents, recentItems, rows, asOf }) };
+  const overview = config && { recent, external:require('./externalStockRates').summarize(rows), ...require('./productOverview').inventoryMetrics({ config, recentEvents, recentItems, priorSales, rows, asOf }) };
   return { overview, page, total: visible.length, rows: visible.slice((page-1)*20, page*20), issues, totals, unassigned,
     lines: options(all.map(g => g.line)), categories: options(all.flatMap(g => g.path.split('/').map((_,i,a) => a.slice(0,i+1).join('/')))),
     suppliers: options(purchases.map(p => p.supplier)), goodsTypes: options(purchases.map(p => p.goodsType)) };

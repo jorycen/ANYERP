@@ -149,7 +149,11 @@ async function load(query,user,{storeIds}={}){
     tax: round(layeredTax.reduce((sum, layer) => sum + layer.tax, 0))
    } : taxEstimate(costAmount, invoice);
    const displayInvoice = invoice || (canMeasureLayers && new Set(layers.map(layer => layer.invoiceType)).size > 1 ? '混合票种' : '待核实');
-   const detail = {productId:p.product_id,productCode:p.product_code||'',productName:p.name||'未命名商品',category:category||'未分类',storeId,storeName:smap.get(storeId)?.name||storeId,location:lmap.get(locationId)?.name||locationId||'未指定库位',type,typeName:TYPES[type]||type,
+   const loc=lmap.get(locationId);
+   const availableForSale=type==='normal_qty' && loc?.store_id===storeId && Number(loc?.status)===1 &&
+     Number(loc?.is_sellable)===1 && ['normal_qty','normal'].includes(loc?.type) &&
+     Number(smap.get(storeId)?.status)===1 && !Number(smap.get(storeId)?.is_deleted);
+   const detail = {serialized:!!sn,availableForSale,productId:p.product_id,productCode:p.product_code||'',productName:p.name||'未命名商品',category:category||'未分类',storeId,storeName:smap.get(storeId)?.name||storeId,location:lmap.get(locationId)?.name||locationId||'未指定库位',type,typeName:TYPES[type]||type,
     quantity,unitCost,costAmount,estimated,costSource,sn:sn?.sn_code||'',pn,inboundTime:time||null,ageBucket:bucket(time,at),netEstimate:tax.net,estimatedTax:tax.tax,invoiceType:displayInvoice,evidenceStatus:source.status||'unlinked',evidenceStatusLabel:({manual_confirmed:'人工确认（预计测算）',linked:'已关联',unlinked:'未关联',conflict:'来源冲突',owner_pending:'经销商归属待确认',invoice_pending:'票种税率待确认',invoice_conflict:'发票口径冲突',batch_pending:'采购批次待对应'})[source.status]||'未关联',evidenceReason:source.reason||'',purchaseRequestNo:source.requestNo||'',sourceInboundNo:source.inboundNo||'',invoiceNos:source.invoiceNos||'',basisId:source.basisId||null,basisRevision:source.basisRevision||null,costMode:source.costMode||null,companyPrice:source.companyPrice??null,invoiceSource:source.evidenceSource==='inventory_foundation'?'统一库存基础资料':source.evidenceSource==='manual_review'?'人工回填确认（非发票认证）':source.evidenceSource==='registered_invoice'?'已登记采购发票':source.evidenceSource==='purchase_request'?'采购申请约定':'待关联',sourceCandidateCount:source.candidateCount||0,sourceCandidates:source.candidates||[],scopeWarning:!scopeReview&&Number(p.need_sn)!==1&&p.category==='售后'?'售后非SN项目，实物属性待核对':''};
    if (actual) details.push(...actualCostDetails(detail, layers));
    else details.push(detail);

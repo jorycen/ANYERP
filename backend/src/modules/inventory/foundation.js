@@ -309,7 +309,8 @@ async function update(basisId, body, user, transaction, lateReceipt = null) {
   // Only a verified internal receipt can establish this link, never a request body.
   if (lateReceipt) sourceData.lateReceipt = lateReceipt;
   else delete sourceData.lateReceipt;
-  if (money(row.purchase_cost) !== money(body.purchaseCost) || row.invoice_type !== body.invoiceType) {
+  if (money(row.purchase_cost) !== money(body.purchaseCost) || row.invoice_type !== body.invoiceType ||
+      (view(before).costEstimated && sourceData.costLayers?.some(l=>l.estimated))) {
     if (sourceData.costLayers?.some(l=>l.reservationItemId)) fail('库存已被订单预占，请先核实预占订单');
     delete sourceData.costLayers;
     delete sourceData.deductibleUnitCost;
@@ -318,8 +319,11 @@ async function update(basisId, body, user, transaction, lateReceipt = null) {
     status: body.invoiceType ? 'confirmed' : 'pending', reason: body.reason,
     source_data: sourceData,
     revision: Number(row.revision)+1, updated_by: user.name, update_time: new Date() }, { transaction });
+  const settlementSync = !lateReceipt && row.status==='confirmed' && row.purchase_cost!=null &&
+    (view(before).costEstimated || before.purchase_cost==null || before.status==='pending')
+    ? await require('../report/productCostSupplement').onConfirmation(before,row.toJSON(),user,transaction) : null;
   await recordBusinessAction({ businessType:'inventory_foundation',businessId:basisId,action:'update_foundation',user,
-    comment:body.reason,detail:{before,after:row.toJSON(),note:'归档金额不自动重写，需通过原有纠错流程预览审批'},transaction });
-  return (await currentCatalog([row.toJSON()],transaction))[0];
+    comment:body.reason,detail:{before,after:row.toJSON(),settlementSync,note:'保留原销售快照，已结算记录走纠错流程'},transaction });
+  return {...(await currentCatalog([row.toJSON()],transaction))[0],settlementSync};
 }
 module.exports = { id, money, snKey, view, mergeCandidates, currentCatalog, matchesLine, load, salesBasis, inventoryTaxConsensus, conversionInventoryTax, applySalesTaxBasis, syncStoredSalesTaxBasis, applySalesPricing, ensureSalesReferences, confirmTaxEvidence, clearScopedTax, bind, update };

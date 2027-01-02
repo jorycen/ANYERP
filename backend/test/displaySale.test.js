@@ -6,6 +6,9 @@ const tx={LOCK:{UPDATE:'UPDATE'}};
 const user={name:'店长',staffId:1};
 const row=values=>({...values,async update(values,options){a.equal(options.transaction,tx); Object.assign(this,values);}});
 function setup(t,types=['display_qty']) {
+  t.mock.method(require('../src/modules/purchase/externalStock'),'snapshot',async(id,transaction)=>{
+    a.equal(transaction,tx);a.ok(id);return [];
+  });
   t.mock.method(M.sequelize,'query',async()=>{throw Error('Unexpected database access');});
   t.mock.method(require('../src/modules/inventory/serializedInventoryBalance'),'syncSerializedInventoryBalance',async options=>a.equal(options.transaction,tx));
   const order=row({order_id:'O',order_no:'ORD',store_id:'S',order_status:'未归档'});

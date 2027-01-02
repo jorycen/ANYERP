@@ -83,11 +83,13 @@ async function eventAllocations(events, categoryByProduct) {
       FROM T_PRODUCT_SETTLEMENT_ADJUSTMENT h JOIN T_PRODUCT_SETTLEMENT_ADJUSTMENT_ITEM i ON i.ADJUSTMENT_ID = h.ADJUSTMENT_ID
       WHERE h.STATUS = 'posted' AND h.SOURCE_RETURN_ID IN (:ids)`, { ids: returns }) : []
   ]);
+  const pendingGroups = new Map();
   const zero = require('./zeroSettlement');
   for (const [ids, rows, returned] of [[saleIds, sales, false], [returns, adjustments, true]]) {
     const posted = new Set(rows.map(r => r.id));
     const pending = await zero.pendingLines(select, ids.filter(id => !posted.has(id)), returned);
-    for (const lines of pending.values()) {
+    for (const [id,lines] of pending) {
+      if (zero.total(lines) === null) pendingGroups.set((returned?'return:':'sale:')+id,lines);
       if (zero.total(lines) !== null) rows.push(...lines.map(line => ({ ...line, amount:line.gross_profit_amount })));
     }
   }
@@ -111,7 +113,8 @@ async function eventAllocations(events, categoryByProduct) {
     const remainder = cents(value) - split.reduce((sum, row) => sum + row.amount, 0);
     return remainder ? [...split, { path: '', amount: remainder }] : split;
   });
-  return { allocations, settlementByEvent: index, items };
+  return { allocations, settlementByEvent: index, items,
+    estimates:await require('./salesContribution').estimates(select,pendingGroups) };
 }
 
 function distribution(allocations, path) {
@@ -191,14 +194,12 @@ async function profit(ctx) {
     ? (await resolveFilters({ state: ctx.state, query: ranges.current })).storeIds : storeIds;
   const serviceTargets = await require('./serviceProviderTargets').achievement(ctx.state.user, targetStores, quarterPeriod, index, dataSource, pairs);
   const transactions = current.profitDetails.filter(event => ['sale', 'return'].includes(event.entryType));
-  const { allocations, settlementByEvent, items } = await eventAllocations(current.profitDetails, categoryByProduct);
+  const { allocations, settlementByEvent, items, estimates } = await eventAllocations(current.profitDetails, categoryByProduct);
   const ownSales = transactions.filter(event => isProductWarehouse(event.storeId));
   const settlementEvents = transactions.filter(event => !isProductWarehouse(event.storeId));
   const ownMargin = ownSales.some(row => row.productGrossProfit == null) ? null :
     ownSales.reduce((sum, row) => sum + cents(row.productGrossProfit), 0) / 100;
-  const pricingMargin = settlementEvents.some(row => row.productGrossProfit == null || !settlementByEvent.has(row.eventKey)) ? null :
-    settlementEvents.reduce((sum, row) => sum +
-      settlementByEvent.get(row.eventKey).reduce((amount, line) => amount + line.amount, 0), 0) / 100;
+  const contribution = require('./salesContribution').summarize(settlementEvents,settlementByEvent,estimates);
   let workspace, workspaceError;
   if (ctx.query.workspace === '1') {
     try {
@@ -219,7 +220,7 @@ async function profit(ctx) {
   }
   ctx.body = { code: 0, data: { month, amounts, path, workspace, workspaceError,
     kpis: buildProductKpis(periods, inventory?.inventoryAmount ?? null),
-    productMargins: { sales: ownMargin, pricing: pricingMargin, total: amounts.current.amount },
+    productMargins: { sales: ownMargin, ...contribution, total: amounts.current.amount },
     overview: config && { config, rebates: workspace?.rebateEstimates ?? overviewService.estimatedRebates(null) },
     serviceTargets, taskQuarter: quarter,
     categories: distribution(allocations, path) } };

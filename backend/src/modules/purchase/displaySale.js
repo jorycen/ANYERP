@@ -35,7 +35,7 @@ async function submit(order, link, transaction) {
       locationAllocations:[{locationId:target.location_id,locationName:target.name,quantity:1}]}])
   },{transaction});
   await recordBusinessAction({businessType:'purchase_request',businessId:requestId,businessNo:requestNo,
-    action:'submitted',toStatus:'pending',user,comment:reason,detail:{orderId:order.order_id},transaction});
+    action:'submitted',toStatus:'pending',user,comment:reason,detail:{orderId:order.order_id,externalStock:await require('./externalStock').snapshot(requestId,transaction)},transaction});
   await recordBusinessAction({businessType:'sales_order',businessId:order.order_id,businessNo:order.order_no,
     action:'display_purchase_submitted',toStatus:WAIT,user,comment:requestNo,detail:{requestId,sn:line.snCode},transaction});
   return requestNo;

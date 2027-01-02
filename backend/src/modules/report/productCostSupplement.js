@@ -85,7 +85,7 @@ function summaryPatch(items) {
   return { product_pricing_amount: summary.productPricingAmount, purchase_cost_amount: summary.purchaseCostAmount,
     gross_profit_amount: summary.grossProfitAmount, cost_pending_amount: Math.abs(summary.costPendingAmount), status: summary.status };
 }
-async function selection(ctx, transaction) {
+async function selection(ctx, transaction, confirmation) {
   const input = validateInput(ctx.request.body || {});
   const settlement = await accessibleSettlement(ctx, transaction);
   const options = { transaction, ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}) };
@@ -98,11 +98,16 @@ async function selection(ctx, transaction) {
     const item = byId.get(incoming.itemId);
     if (!item) ctx.throw(400, '补录商品不属于当前结算单');
     const detail=pricing.get(String(item.source_order_item_id));
+    if (confirmation && (item.cost_source!=='missing_sale_cost' || item.product_id!==confirmation.before.product_id ||
+        !matchesBasis([detail].filter(Boolean),item.source_order_item_id,item.quantity,confirmation.before)))
+      ctx.throw(409,'锁定后的销售成本来源不匹配');
     if(item.cost_source==='sales_component_recovery_value' || detail?.nonPurchaseSource==='SALES_COMPONENT_RECOVERY' ||
        detail?.recoveryFinancialAllocationPending) ctx.throw(409,'拆机回收须在回收成本确认中分摊，不能登记外购成本');
     if(detail?.purchasePriceKnown===true && detail.purchasePrice!=null) ctx.throw(409,'原销售行已有已确认采购成本，需先查明结算差异');
     if (require('./zeroSettlement').resolveZero(plain(item)).cost_status === 'ready' || Number(item.purchase_unit_cost) > 0 || item.cost_source === 'manual_sold_cost') ctx.throw(409, '该商品已有采购成本或已补录，请刷新，不能覆盖已确认成本');
-    return { item, before: plain(item), after: updatedItem(plain(item), incoming, pricing.get(String(item.source_order_item_id))) };
+    const after=updatedItem(plain(item),incoming,detail);
+    if (confirmation?.after.invoice_type==='收据') after.cost_method='manual_sold_cost_untaxed';
+    return {item,before:plain(item),after};
   });
   const afterItems = items.map(item => changes.find(change => change.item === item)?.after || plain(item));
   const adjustments = await M.ProductSettlementAdjustment.findAll({ where: { source_order_id: settlement.source_order_id }, order: [['adjustment_id', 'ASC']], ...options });
@@ -121,7 +126,7 @@ async function selection(ctx, transaction) {
     return { item, before: plain(item), after: { ...plain(item), purchase_unit_cost: sale.after.purchase_unit_cost,
       purchase_cost_amount: money(sale.after.purchase_unit_cost * quantity), product_unit_price: sale.after.product_unit_price,
       product_pricing_amount: money(sale.after.product_unit_price * quantity), cost_status: sale.after.cost_status,
-      cost_method: 'manual_sold_cost', gross_profit_amount: sale.after.cost_status === 'ready' ? money((sale.after.product_unit_price - sale.after.purchase_unit_cost) * quantity) : 0 } };
+      cost_method: sale.after.cost_method, gross_profit_amount: sale.after.cost_status === 'ready' ? money((sale.after.product_unit_price - sale.after.purchase_unit_cost) * quantity) : 0 } };
   });
   const result = { settlementId: settlement.settlement_id, sourceOrderNo: settlement.source_order_no,
     before: plain(settlement), after: { ...plain(settlement), ...summaryPatch(afterItems) },
@@ -139,6 +144,72 @@ async function preview(ctx) {
   const { result, previewHash } = await selection(ctx);
   ctx.body = { code: 0, data: { ...result, previewHash } };
 }
+async function persist(selected,user,reason,transaction,evidence={}) {
+  const fields = ['purchase_unit_cost','purchase_cost_amount','product_unit_price','cost_status','cost_method','cost_source','gross_profit_amount'];
+  for (const change of selected.changes) await change.item.update(Object.fromEntries(fields.map(key => [key, change.after[key]])), { transaction });
+  await selected.settlement.update({ ...summaryPatch(selected.result.items.length ? (await M.ProductSettlementItem.findAll({ where: { settlement_id: selected.settlement.settlement_id }, transaction, raw: true })) : []), update_time: new Date() }, { transaction });
+  for (const change of selected.returnChanges) {
+    if (JSON.stringify(change.before) === JSON.stringify(change.after)) continue;
+    const returnFields = fields.filter(key => key !== 'cost_source').concat('product_pricing_amount');
+    await change.item.update(Object.fromEntries(returnFields.map(key => [key, change.after[key]])), { transaction });
+  }
+  for (const adjustment of selected.adjustments) {
+    const row = selected.result.returns.find(row => row.adjustmentId === adjustment.adjustment_id);
+    await adjustment.update(Object.fromEntries(['product_pricing_amount','purchase_cost_amount','gross_profit_amount','cost_pending_amount','status'].map(key => [key, row.after[key]])), { transaction });
+  }
+  await recordBusinessAction({ businessType: 'product_cost_supplement', businessId: selected.settlement.settlement_id,
+    businessNo: selected.settlement.settlement_no, action: 'supplement_sold_purchase_cost', user,
+    comment: reason, detail: { ...selected.result, ...evidence }, transaction });
+}
+
+function matchesBasis(details,itemId,qty,before) {
+  const layers=require('./salesContribution').layersFor(details,itemId);
+  return layers.length>0 && layers.every(l=>l.basisId===before.basis_id && Number(l.revision)===Number(before.revision)
+    && l.valuation==='moving_average' && (l.unitCost==null || l.estimated===true)
+    && Number.isSafeInteger(l.quantity) && l.quantity>0) && layers.reduce((s,l)=>s+l.quantity,0)===Number(qty);
+}
+
+// Called inside the inventory confirmation transaction. The locked sale snapshot must
+// identify exactly the version being confirmed. Current SKU prices are never evidence.
+async function onConfirmation(before,after,user,transaction) {
+  const outcome={updated:[],skipped:[]};
+  if (!getUserRoles(user).some(role=>['boss','admin','finance'].includes(role)))
+    return {...outcome,reason:'需财务权限复核'};
+  const rows=await M.sequelize.query(`SELECT h.SETTLEMENT_ID sid,i.SETTLEMENT_ITEM_ID iid,
+    i.SOURCE_ORDER_ITEM_ID itemId,i.QUANTITY qty,g.PRODUCT_PRICING_DETAILS details
+    FROM T_PRODUCT_SETTLEMENT_ITEM i JOIN T_PRODUCT_SETTLEMENT_ORDER h ON h.SETTLEMENT_ID=i.SETTLEMENT_ID
+    JOIN T_ORDER_GROSS_PROFIT g ON g.ORDER_ID=h.SOURCE_ORDER_ID AND g.SNAPSHOT_STATUS='final'
+    WHERE h.STATUS='cost_pending' AND i.COST_STATUS='pending' AND i.COST_SOURCE='missing_sale_cost'
+    AND i.PRODUCT_ID=:product AND i.PRODUCT_PRICE_SOURCE NOT LIKE 'missing%'
+    ORDER BY h.SETTLEMENT_ID,i.SETTLEMENT_ITEM_ID`,
+    {type:require('sequelize').QueryTypes.SELECT,replacements:{product:before.product_id},transaction});
+  const groups=new Map();
+  for(const row of rows) {
+    if (!matchesBasis(row.details,row.itemId,row.qty,before)) continue;
+    if(!groups.has(row.sid)) groups.set(row.sid,[]);
+    groups.get(row.sid).push({itemId:row.iid,unitCost:after.purchase_cost,confirmZero:Number(after.purchase_cost)===0});
+  }
+  for (const [settlementId,items] of groups) {
+    const ctx={params:{settlementId},state:{user},request:{body:{items}},
+      throw(status,message){throw Object.assign(new Error(message),{status});}};
+    let selected;
+    try { selected=await selection(ctx,transaction,{before,after}); }
+    catch(err) {
+      if (![403,409].includes(err.status)) throw err;
+      outcome.skipped.push({settlementId,reason:err.message});
+      continue;
+    }
+    if (selected.settlement.status!=='cost_pending' || selected.changes.some(c=>
+        c.before.product_id!==before.product_id || c.after.cost_status!=='ready')) {
+      outcome.skipped.push({settlementId,reason:'结算状态或商品已变化'});
+      continue;
+    }
+    await persist(selected,user,'库存档案确认联动：'+after.reason,transaction,
+      {basisId:before.basis_id,fromRevision:before.revision,toRevision:after.revision});
+    outcome.updated.push(settlementId);
+  }
+  return outcome;
+}
 async function apply(ctx) {
   assertPermission(ctx);
   const body = ctx.request.body || {}, reason = String(body.reason || '').trim();
@@ -147,21 +218,7 @@ async function apply(ctx) {
   await M.sequelize.transaction(async transaction => {
     const selected = await selection(ctx, transaction);
     if (!body.previewHash || selected.previewHash !== body.previewHash) ctx.throw(409, '单据或退货记录已变化，请重新预览后保存');
-    const fields = ['purchase_unit_cost','purchase_cost_amount','product_unit_price','cost_status','cost_method','cost_source','gross_profit_amount'];
-    for (const change of selected.changes) await change.item.update(Object.fromEntries(fields.map(key => [key, change.after[key]])), { transaction });
-    await selected.settlement.update({ ...summaryPatch(selected.result.items.length ? (await M.ProductSettlementItem.findAll({ where: { settlement_id: selected.settlement.settlement_id }, transaction, raw: true })) : []), update_time: new Date() }, { transaction });
-    for (const change of selected.returnChanges) {
-      if (JSON.stringify(change.before) === JSON.stringify(change.after)) continue;
-      const returnFields = fields.filter(key => key !== 'cost_source').concat('product_pricing_amount');
-      await change.item.update(Object.fromEntries(returnFields.map(key => [key, change.after[key]])), { transaction });
-    }
-    for (const adjustment of selected.adjustments) {
-      const row = selected.result.returns.find(row => row.adjustmentId === adjustment.adjustment_id);
-      await adjustment.update(Object.fromEntries(['product_pricing_amount','purchase_cost_amount','gross_profit_amount','cost_pending_amount','status'].map(key => [key, row.after[key]])), { transaction });
-    }
-    await recordBusinessAction({ businessType: 'product_cost_supplement', businessId: selected.settlement.settlement_id,
-      businessNo: selected.settlement.settlement_no, action: 'supplement_sold_purchase_cost', user: ctx.state.user,
-      comment: reason, detail: selected.result, transaction });
+    await persist(selected,ctx.state.user,reason,transaction);
     result = selected.result;
   });
   ctx.body = { code: 0, data: result, message: '采购成本已补录，产品端结算及对应退货已同步，补录记录已保存' };
@@ -171,4 +228,4 @@ async function history(ctx) {
   const settlement = await accessibleSettlement(ctx,undefined,false);
   ctx.body = { code: 0, data: await listBusinessActions('product_cost_supplement', settlement.settlement_id) };
 }
-module.exports = { periodGuard, preview, apply, history, validateInput, updatedItem, summaryPatch, assertPermission };
+module.exports = { matchesBasis, onConfirmation, periodGuard, preview, apply, history, validateInput, updatedItem, summaryPatch, assertPermission };
