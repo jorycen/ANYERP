@@ -1,0 +1,125 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const M=require('../src/models');
+const T=require('../src/modules/sales/taskTemplates');
+const {taskPeriod}=require('../src/modules/sales/taskPeriod');
+const store={store_id:'A',name:'门店',manager_staff_id:2,distributor_id:'D'};
+const definition={definition_id:'d',source:'company',distributor_id:'D',status:1,name:'毛利',config:{
+  kind:'operating',roleCodes:['staff'],metrics:['profit'],categoryIds:[],productIds:['sku']
+}};
+const period=taskPeriod('week');
+const ctx=(body,staffId=1)=>({state:{user:{staffId,roles:['boss'],distributorId:'D'}},request:{body},query:{},
+  throw(status,message){throw Object.assign(new Error(message),{status});}});
+function fixture(t) {
+  const templates=new Map(),rows=[],people=[];
+  const mock=(model,name,fn)=>t.mock.method(model,name,fn);
+  mock(M.sequelize,'transaction',async fn=>fn({LOCK:{UPDATE:'UPDATE'}}));
+  mock(M.BusinessActionLog,'create',async()=>{});
+  mock(M.Store,'findAll',async()=>[store]);
+  mock(M.MonthlyIndicatorDefinition,'findByPk',async()=>definition);
+  mock(M.MonthlyIndicator,'findByPk',async()=>({...store,definition_id:'d',metric:'profit',role_codes:['staff']}));
+  mock(M.MonthlyIndicator,'findAll',async()=>rows);
+  mock(M.MonthlyIndicator,'findOne',async()=>null);
+  mock(M.MonthlyIndicator,'bulkCreate',async items=>rows.push(...items));
+  mock(M.MonthlyIndicatorPlan,'findOne',async()=>null);
+  mock(M.MonthlyIndicatorPlan,'create',async()=>{});
+  mock(M.Staff,'findByPk',async id=>({...store,staff_id:Number(id),status:1,role_code:'staff'}));
+  mock(M.Product,'count',async()=>1);
+  mock(M.Role,'count',async()=>1);
+  mock(M.TaskTemplate,'upsert',async row=>templates.set(row.template_id,row));
+  mock(M.TaskTemplate,'findByPk',async id=>templates.get(id));
+  mock(M.MonthlyIndicatorAssignment,'create',async row=>people.push(row));
+  templates.set('d:week',{enabled:true,owner:'1',cycle:'week',definition_id:'d',template_id:'d:week',
+    payload:{storeTargets:[{storeId:'A',profit:123.45}]}});
+  return {templates,rows,people};
+}
+const request={id:'d:week',periodKey:period.key};
+const staffRule={cycle:'week',indicatorId:'i',entries:[{staffId:'3',percent:true,value:130},{staffId:'4',value:20}]};
+test('only designated manager sets staff templates, fixed plus over 100% with cent rounding',async t=>{
+  const {rows,people}=fixture(t);
+  await assert.rejects(T.save(ctx(staffRule)),{status:403});
+  await T.save(ctx(staffRule,2));
+  const c=ctx(request);
+  await T.generate(c);
+  assert.equal(c.body.data.count,1);
+  assert.deepEqual(rows[0].product_ids,['sku']);
+  assert.equal(rows[0].month_key,period.key);
+  assert.deepEqual(people.map(r=>r.target),[160.49,20]);
+  await T.generate(c);
+  assert.equal(c.body.data.count,0);
+  assert.equal(rows.length,1);
+  assert.equal(people.length,2);
+});
+test('reject wrong period, expired period and disabled templates',async t=>{
+  const {templates}=fixture(t);
+  for(const periodKey of ['2026-02','W2020-01-06','bad'])await assert.rejects(T.generate(ctx({...request,periodKey})),{status:400});
+  templates.get('d:week').enabled=false;
+  await assert.rejects(T.generate(ctx(request)),{status:400});
+});
+test('extract prior month targets without retaining live references',async t=>{
+  const {templates,rows}=fixture(t);
+  rows.push({store_id:'A',metric:'profit',target:'600.00'});
+  await T.save(ctx({definitionId:'d',sourceKey:'2026-12',cycle:'quarter'}));
+  rows[0].target=1;
+  assert.equal(templates.get('d:quarter').payload.storeTargets[0].profit,600);
+});
+test('manager change blocks stale assignments',async t=>{
+  const {templates}=fixture(t);
+  await T.save(ctx(staffRule,2));
+  templates.get('d:week:A:profit').owner='9';
+  await assert.rejects(T.generate(ctx(request)),{status:409});
+});
+test('batch adjustment previews then rejects a changed target',async t=>{
+  const {rows}=fixture(t);
+  const row={indicator_id:'i',store_id:'A',target:100,update:async fields=>Object.assign(row,fields)};
+  rows.push(row);
+  const c=ctx({definitionId:'d',periodKey:period.key,metric:'profit',storeIds:['A'],percent:15});
+  await T.adjust(c);
+  assert.equal(row.target,100);
+  assert.equal(c.body.data[0].after,115);
+  c.request.body.preview=c.body.data;
+  row.target=120;
+  await assert.rejects(T.adjust(c),{status:409});
+  row.target=100;
+  await T.adjust(c);
+  assert.equal(row.target,115);
+});
+test('copy into a custom period once without changing recurring templates',async t=>{
+  const {templates,rows}=fixture(t);
+  rows.push({store_id:'A',metric:'profit',target:100});
+  const c=ctx({definitionId:'d',sourceKey:'2026-12',periodKey:'C2090-01-01~2090-02-12'});
+  await T.copy(c);
+  assert.equal(c.body.data.count,0);
+  assert.equal(templates.size,1);
+});
+test('scheduler rechecks active owner, generates once and records completed period',async t=>{
+  const {templates,rows}=fixture(t);
+  const rule=templates.get('d:week');
+  rule.template_id='d:week';
+  t.mock.method(M.TaskTemplate,'findAll',async()=>[rule]);
+  t.mock.method(M.TaskTemplate,'update',async fields=>Object.assign(rule,fields));
+  M.Staff.findByPk.mock.mockImplementation(async()=>({staff_id:1,status:1,role_code:'boss',distributor_id:'D'}));
+  await T.tick();
+  await T.tick();
+  assert.equal(rule.last_key,period.key);
+  assert.equal(rows.length,1);
+});
+test('current report includes current custom and calendar cycles but no expired custom tasks',async t=>{
+  fixture(t);
+  const I=require('../src/modules/sales/monthlyIndicators');
+  const {today}=require('../src/modules/sales/taskPeriod');
+  const current=taskPeriod('custom',today(),today()).key;
+  const seen=[];
+  M.MonthlyIndicator.findAll.mock.mockImplementation(async ({where,group})=>{
+    if(group)return [{month_key:current},{month_key:'C2020-01-02~2020-01-03'}];
+    seen.push(where.month_key);return [];
+  });
+  for(const model of [M.MonthlyIndicatorAssignment,M.MonthlyIndicatorEvidence,M.ApprovalFlowInstance,M.Staff])
+    t.mock.method(model,'findAll',async()=>[]);
+  t.mock.method(require('../src/utils/reportStoreScope'),'excludeVirtualReportStores',async ids=>ids);
+  t.mock.method(require('../src/modules/report/monthlyTaskAchievement'),'loadActuals',async()=>new Map());
+  const c=ctx({});
+  c.query.monthKey='current';
+  await I.report(c);
+  assert.deepEqual(seen,[period.key,taskPeriod('month').key,taskPeriod('quarter').key,current]);
+});

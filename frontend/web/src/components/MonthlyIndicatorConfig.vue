@@ -1,6 +1,6 @@
 <template>
   <div class="toolbar">
-    <el-date-picker v-model="monthKey" type="month" value-format="YYYY-MM" :clearable="false" @change="load" />
+    <TaskPeriodPicker v-model="monthKey" @change="load" />
     <el-select v-model="filters.source" clearable placeholder="全部来源">
       <el-option v-for="(label, value) in sources" :key="value" :label="label" :value="value" />
     </el-select>
@@ -15,12 +15,13 @@
     </el-select>
     <el-button @click="load">查询</el-button>
     <div v-if="data.stores.length" class="toolbar-actions">
+      <el-button @click="openTemplates()">任务模板</el-button>
       <el-button @click="showDefinitions">指标配置</el-button>
-      <el-button type="primary" :disabled="monthKey < currentMonth" @click="openPublish">下发指标</el-button>
+      <el-button type="primary" :disabled="closed" @click="openPublish">下发指标</el-button>
     </div>
   </div>
-  <el-alert v-if="monthKey < currentMonth" title="历史月份只读" type="info" :closable="false" style="margin-bottom: 12px" />
-  <el-table :data="data.groupedOverview" stripe border v-loading="loading" row-key="id" empty-text="所选月份没有匹配的下发指标">
+  <el-alert v-if="closed" title="已结束周期只读" type="info" :closable="false" style="margin-bottom: 12px" />
+  <el-table :data="data.groupedOverview" stripe border v-loading="loading" row-key="id" empty-text="所选周期没有匹配的下发指标">
     <el-table-column prop="name" label="指标" min-width="155" />
     <el-table-column label="所属公司" min-width="130"><template #default="{ row }">{{ distributorName(row.distributorId) }}</template></el-table-column>
     <el-table-column label="来源" width="100"><template #default="{ row }">{{ sources[row.source] }}</template></el-table-column>
@@ -33,17 +34,19 @@
     </template></el-table-column>
     <el-table-column label="操作" width="240"><template #default="{ row }">
       <el-button link type="primary" @click="openStores(row)">查看分解</el-button>
-      <el-button v-if="row.canDelete && row.definitionId && monthKey >= currentMonth" link type="primary" @click="editTotal(row)">调整总目标</el-button>
-      <el-button v-if="row.canDelete && monthKey >= currentMonth" link type="danger" @click="deleteTarget({ metrics: [{ indicator_id: row.anchorId }] }, 'indicator')">删除指标</el-button>
+      <el-button v-if="row.canDelete && row.definitionId" link type="primary" @click="openTemplates(row)">提取 / 复制</el-button>
+      <el-button v-if="row.canDelete && row.definitionId && !closed" link type="primary" @click="editTotal(row)">调整总目标</el-button>
+      <el-button v-if="row.canDelete && !closed" link type="danger" @click="deleteTarget({ metrics: [{ indicator_id: row.anchorId }] }, 'indicator')">删除指标</el-button>
     </template></el-table-column>
   </el-table>
 
-  <el-dialog v-model="storesVisible" :title="storeGroup?.name + ' · 门店分解'" width="1100px">
+  <el-dialog v-model="storesVisible" :title="storeGroup?.name + ' · 门店分解'" class="operating-task-dialog" align-center width="800px">
+    <el-button v-if="storeGroup?.canDelete && storeGroup?.definitionId && !closed" @click="startAdjust">批量调整门店目标</el-button>
     <el-table :data="storeGroup?.stores || []" border stripe>
       <el-table-column prop="storeName" label="门店" min-width="130" />
       <el-table-column label="门店目标" min-width="170"><template #default="{ row }">
         <div v-for="metric in row.metrics" :key="metric.indicator_id">{{ labels[metric.metric] }} {{ metric.target }} / 已分解 {{ metric.allocated }}
-          <el-button v-if="monthKey >= currentMonth && storeById(row.storeId)?.[row.source === 'company' ? 'company' : 'manager']" link type="primary" @click="editStoreTarget(metric)">调整</el-button>
+          <el-button v-if="!closed && storeById(row.storeId)?.[row.source === 'company' ? 'company' : 'manager']" link type="primary" @click="editStoreTarget(metric)">调整</el-button>
           <el-button v-if="canDeleteStore(row)" link type="danger" @click="deleteTarget(row,'metric',metric.indicator_id)">删除</el-button>
         </div>
       </template></el-table-column>
@@ -55,14 +58,14 @@
       </template></el-table-column>
     </el-table>
   </el-dialog>
-  <el-dialog v-model="totalVisible" title="调整总目标" width="550px">
+  <el-dialog v-model="totalVisible" title="调整总目标" class="operating-task-dialog" align-center width="440px">
     <el-form label-width="100px"><el-form-item v-for="metric in totalGroup?.metrics || []" :key="metric.metric" label-position="top" :label="labels[metric.metric]">
       <el-input-number v-model="totalTargets[metric.metric]" :min="precision(metric.metric) ? 0.01 : 1" :precision="precision(metric.metric)" />
     </el-form-item></el-form>
     <template #footer><el-button @click="totalVisible=false">取消</el-button><el-button type="primary" :loading="saving" @click="saveTotal">保存</el-button></template>
   </el-dialog>
 
-  <el-dialog v-model="definitionsVisible" title="指标配置" width="1100px">
+  <el-dialog v-model="definitionsVisible" title="指标配置" class="operating-task-dialog" align-center width="780px">
     <el-alert title="门店和目标值在下发任务时填写。" type="info" :closable="false" />
     <el-button type="primary" style="margin: 12px 0" @click="openDefinition()">新增指标定义</el-button>
     <el-table :data="data.definitions" stripe border>
@@ -78,7 +81,7 @@
     </el-table>
   </el-dialog>
 
-  <el-dialog v-model="definitionVisible" :title="definition.id ? '编辑指标定义' : '新增指标定义'" width="1100px" append-to-body>
+  <el-dialog v-model="definitionVisible" :title="definition.id ? '编辑指标定义' : '新增指标定义'" class="operating-task-dialog" align-center width="600px" append-to-body>
     <el-form label-width="100px">
       <el-form-item label="来源">
         <el-select v-model="definition.source" :disabled="!!definition.id" @change="chooseScope">
@@ -106,9 +109,17 @@
         <el-option label="经营指标" value="operating" /><el-option label="管理指标" value="management" /><el-option label="销售能力指标" value="ability" />
       </el-select></el-form-item>
       <template v-if="definition.kind !== 'management'">
-        <el-form-item v-if="definition.kind === 'operating'" label="商品分类">
+        <el-form-item v-if="definition.kind === 'operating'" label="商品范围">
           <span v-if="definition.allProducts">全部商品（迁移的毛利目标）</span>
+          <template v-else>
+            <el-radio-group v-model="byProduct" @change="definition.categoryIds=[];definition.productIds=[]">
+              <el-radio :value="false">商品分类</el-radio><el-radio :value="true">指定商品</el-radio>
+            </el-radio-group>
+            <el-select v-if="byProduct" v-model="definition.productIds" multiple filterable remote :remote-method="searchProducts" placeholder="输入商品名称或编码">
+              <el-option v-for="p in products" :key="p.product_id" :label="p.product_code+' '+p.name" :value="p.product_id"/>
+            </el-select>
           <el-cascader v-else v-model="definition.categoryIds" :options="categories" :props="categoryProps" filterable collapse-tags collapse-tags-tooltip placeholder="可多选任意层级" style="width: 100%" />
+          </template>
         </el-form-item>
         <el-form-item v-if="definition.kind === 'ability'" label="能力范围">
           <el-select v-model="definition.abilityType"><el-option label="超龄库存（与首页一致）" value="overdue" /><el-option label="SN特价" value="special" /><el-option label="客户来源" value="source" /></el-select>
@@ -132,9 +143,9 @@
     <template #footer><el-button @click="definitionVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveDefinition">保存定义</el-button></template>
   </el-dialog>
 
-  <el-dialog v-model="publishVisible" title="下发指标" width="1100px">
+  <el-dialog v-model="publishVisible" title="下发指标" class="operating-task-dialog" align-center width="740px">
     <el-form label-width="100px">
-      <el-form-item label="月份">{{ monthKey }}</el-form-item>
+      <el-form-item label="周期">{{ monthKey }}</el-form-item>
       <el-form-item label="选择指标">
         <el-select v-model="publication.definitionId" filterable placeholder="选择已启用的指标定义" @change="resetPublicationStores">
           <el-option v-for="item in data.definitions.filter(row => row.status)" :key="item.definition_id" :value="item.definition_id"
@@ -166,19 +177,19 @@
     <template #footer><el-button @click="publishVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="publish">发布</el-button></template>
   </el-dialog>
 
-  <el-dialog v-model="allocationVisible" :title="allocationGroup ? allocationGroup.name + ' · ' + allocationGroup.storeName : '人员分解'" width="1100px">
+  <el-dialog v-model="allocationVisible" :title="allocationGroup ? allocationGroup.name + ' · ' + allocationGroup.storeName : '人员分解'" class="operating-task-dialog" align-center width="620px">
     <el-select v-model="metricId" @change="readAssignments">
       <el-option v-for="metric in allocationGroup?.metrics || []" :key="metric.indicator_id" :value="metric.indicator_id" :label="labels[metric.metric]" />
     </el-select>
     <el-alert v-if="currentMetric" :title="'门店目标 ' + currentMetric.target + '，已保存分解 ' + currentMetric.allocated" type="info" :closable="false" style="margin-top: 12px" />
     <el-table :data="allocationRows" empty-text="尚未分解到个人" style="margin: 12px 0">
-      <el-table-column label="人员"><template #default="{ row }">
+      <el-table-column label="人员" min-width="140"><template #default="{ row }">
         <el-select v-if="canAllocate" v-model="row.staffId" filterable>
           <el-option v-for="person in eligible" :key="person.staff_id" :value="String(person.staff_id)" :label="person.name" />
         </el-select>
         <span v-else>{{ staffName(row.staffId) }}</span>
       </template></el-table-column>
-      <el-table-column label="个人目标"><template #default="{ row }">
+      <el-table-column label="个人目标" min-width="190"><template #default="{ row }">
         <el-input-number v-if="canAllocate" v-model="row.target" :min="precision(currentMetric?.metric) ? 0.01 : 1" :precision="precision(currentMetric?.metric)" />
         <span v-else>{{ row.target }}</span>
       </template></el-table-column>
@@ -186,6 +197,7 @@
         <el-button link type="danger" @click="allocationRows.splice($index, 1)">移除</el-button>
       </template></el-table-column>
     </el-table>
+    <el-button v-if="canAllocate && currentMetric.definition_id" @click="openStaffRule">员工分解模板</el-button>
     <el-button v-if="canAllocate" plain @click="allocationRows.push({ staffId: '', target: 1 })">添加人员</el-button>
     <template #footer>
       <el-button v-if="canStopMetric" type="danger" plain :disabled="saving" @click="stopMetric">停用当前考核项</el-button>
@@ -193,16 +205,75 @@
       <el-button v-if="canAllocate" type="primary" :loading="saving" @click="saveAssignments">保存当前考核项</el-button>
     </template>
   </el-dialog>
+
+  <el-dialog v-model="adjustVisible" title="批量调整门店目标" class="operating-task-dialog" align-center width="600px">
+    <el-form label-width="110px">
+      <el-form-item label="考核项"><el-select v-model="batch.metric" @change="selectStores">
+        <el-option v-for="m in storeGroup?.metrics" :key="m.metric" :value="m.metric" :label="labels[m.metric]"/>
+      </el-select></el-form-item>
+      <el-form-item label="门店"><el-select v-model="batch.storeIds" multiple collapse-tags @change="preview=[]">
+        <el-option v-for="s in matchingStores" :key="s.storeId" :value="s.storeId" :label="s.storeName"/>
+      </el-select></el-form-item>
+      <el-form-item label="增减幅度 %"><el-input-number v-model="batch.percent" :precision="2" :min="-99.99" @change="preview=[]"/></el-form-item>
+    </el-form>
+    <el-table :data="preview" max-height="320" empty-text="请选择调整范围并预览">
+      <el-table-column prop="store" label="门店"/><el-table-column prop="before" label="原目标"/><el-table-column prop="after" label="调整后"/>
+    </el-table>
+    <template #footer><el-button @click="adjust(false)">预览</el-button><el-button type="primary" :disabled="!preview.length" @click="adjust(true)">确认调整</el-button></template>
+  </el-dialog>
+  <el-dialog v-model="templatesVisible" title="任务模板" class="operating-task-dialog" align-center width="820px">
+    <div v-if="extract" class="filter-bar">
+      <span>{{extract.name}} · {{monthKey}}</span>
+      <el-select v-model="cycle" style="width:120px"><el-option v-for="(label,k) in cycleNames" :key="k" :value="k" :label="label"/></el-select>
+      <el-button type="primary" @click="capture">提取并启用</el-button>
+    </div>
+    <div v-if="extract" class="filter-bar">
+      <span>一次性复制至</span><TaskPeriodPicker v-model="copyKey"/>
+      <el-button :disabled="copyKey===monthKey" @click="copyOnce">复制门店目标</el-button>
+    </div>
+    <el-table :data="templates" empty-text="可从下发总览提取模板">
+      <el-table-column prop="name" label="指标"/>
+      <el-table-column label="周期" width="80"><template #default="{row}">{{cycleNames[row.cycle]}}</template></el-table-column>
+      <el-table-column label="自动生成"><template #default="{row}">{{row.enabled ? row.last_key || '已启用' : '已停用'}} {{row.message}}</template></el-table-column>
+      <el-table-column label="操作" width="280"><template #default="{row}">
+        <el-button link @click="draft=JSON.parse(JSON.stringify(row))">调整模板</el-button>
+        <el-button link @click="saveRule(row,!row.enabled)">{{row.enabled?'停用':'启用'}}</el-button>
+        <el-button link type="primary" :disabled="!row.enabled || closed || row.cycle!==data.period?.type" @click="generate(row)">生成至 {{monthKey}}</el-button>
+      </template></el-table-column>
+    </el-table>
+    <template v-if="draft">
+      <h4>{{draft.name}} · {{cycleNames[draft.cycle]}}</h4>
+      <el-table :data="[draft.payload.companyTargets,...draft.payload.storeTargets]" max-height="340">
+        <el-table-column label="对象" min-width="120"><template #default="{row}">{{row.storeId ? storeById(row.storeId)?.name || '门店已失效' : '总目标'}}</template></el-table-column>
+        <el-table-column v-for="k in templateMetrics" :key="k" :label="labels[k]" min-width="155"><template #default="{row}">
+          <el-input-number v-if="row[k]!=null" v-model="row[k]" :precision="precision(k)" :min="precision(k)?0.01:1" :controls="false" style="width:100%"/>
+        </template></el-table-column>
+      </el-table>
+      <el-button type="primary" @click="saveRule(draft,!!draft.enabled,true)">保存模板</el-button>
+    </template>
+  </el-dialog>
+  <el-dialog v-model="ruleVisible" title="员工分解模板" class="operating-task-dialog" align-center width="660px">
+    <el-select v-model="cycle" style="width:120px" @change="loadRule"><el-option v-for="(label,k) in cycleNames" :key="k" :value="k" :label="label"/></el-select>
+    <el-button @click="ruleRows.push({staffId:'',percent:false,value:1})">添加员工</el-button>
+    <el-table :data="ruleRows">
+      <el-table-column label="员工" min-width="135"><template #default="{row}"><el-select v-model="row.staffId"><el-option v-for="p in eligible" :key="p.staff_id" :value="String(p.staff_id)" :label="p.name"/></el-select></template></el-table-column>
+      <el-table-column v-if="currentMetric?.metric==='profit'" label="方式" min-width="170"><template #default="{row}"><el-switch v-model="row.percent" active-text="比例 %" inactive-text="金额" @change="row.value=undefined"/></template></el-table-column>
+      <el-table-column label="目标" min-width="158"><template #default="{row}"><el-input-number v-model="row.value" :precision="precision(currentMetric?.metric)" :controls="false" style="width:130px"/></template></el-table-column>
+      <el-table-column width="75"><template #default="{$index}"><el-button link @click="ruleRows.splice($index,1)">移除</el-button></template></el-table-column>
+    </el-table>
+    <template #footer><el-button type="primary" @click="saveStaffRule">{{ruleRows.length?'保存员工模板':'清空员工模板'}}</el-button></template>
+  </el-dialog>
 </template>
 
 <script setup>
+import TaskPeriodPicker from './TaskPeriodPicker.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api'
 
 const monthKey = defineModel('monthKey', { type: String })
-const currentMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7)
+const closed = computed(() => data.value.period?.closed ?? true)
 const router = useRouter()
 const sources = { company: '公司下发', store: '门店自建' }
 const kindLabels={operating:'经营指标',management:'管理指标',ability:'销售能力指标'}
@@ -227,10 +298,10 @@ const managedStores = computed(() => data.value.stores.filter(store => store.man
 const selectedDefinition = computed(() => data.value.definitions.find(item => item.definition_id === publication.value.definitionId))
 const existingPlan=computed(()=>data.value.plans?.find(p=>p.definition_id===publication.value.definitionId&&p.status===1))
 const currentMetric = computed(() => allocationGroup.value?.metrics.find(metric => metric.indicator_id === metricId.value))
-const canAllocate = computed(() => currentMetric.value?.status && storeById(allocationGroup.value.storeId)?.manager && monthKey.value >= currentMonth)
+const canAllocate = computed(() => currentMetric.value?.status && storeById(allocationGroup.value.storeId)?.manager && !closed.value)
 const canStopMetric = computed(() => {
   const metric = currentMetric.value
-  return metric?.status && monthKey.value >= currentMonth &&
+  return metric?.status && !closed.value &&
     storeById(metric.store_id)?.[metric.source === 'company' ? 'company' : 'manager']
 })
 const eligible = computed(() => {
@@ -285,11 +356,19 @@ async function openDefinition(row) {
       kind: 'operating', roleCodes: [], categoryIds: [], metrics: [], abilityType:'overdue',customerSources:[],checkMethod: 'photo', requirements: '' }
     chooseScope()
   }
+  byProduct.value=!!definition.value.productIds?.length
   definitionVisible.value = true
   if (!categories.value.length) {
     try { categories.value = (await api.getCategoryTree()).data || [] }
     catch (error) { ElMessage.error(errorText(error)) }
   }
+}
+const byProduct=ref(false),products=ref([])
+let productSeq=0
+async function searchProducts(keyword){
+  const seq=++productSeq
+  const result=await api.getProductList({keyword,page:1,pageSize:50,activeOnly:1})
+  if(seq===productSeq)products.value=result.data.list
 }
 function saveDefinition() {
   const form = definition.value
@@ -331,9 +410,9 @@ async function editStoreTarget(metric){
  let value;try{value=(await ElMessageBox.prompt('填写'+labels[metric.metric]+'目标','调整门店目标',{inputValue:String(metric.target)})).value}catch{return}
  return apply(()=>api.updateMonthlyIndicator(metric.indicator_id,{target:value}),null,'门店目标已更新')
 }
-function canDeleteStore(row){const s=storeById(row.storeId);return monthKey.value>=currentMonth&&(s?.company||s?.manager)}
+function canDeleteStore(row){const s=storeById(row.storeId);return !closed.value&&(s?.company||s?.manager)}
 async function deleteTarget(row,scope,id){
- try{await ElMessageBox.confirm(scope==='indicator'?'删除本月整个指标及门店、员工分解，保留已有证明和审批记录。':scope==='store'?'删除本门店及其员工分解，保留证明和审批记录。':'删除本门店当前考核项及其员工分解，保留证明和审批记录。','确认删除')}catch{return}
+ try{await ElMessageBox.confirm(scope==='indicator'?'删除本周期整个指标及门店、员工分解，保留已有证明和审批记录。':scope==='store'?'删除本门店及其员工分解，保留证明和审批记录。':'删除本门店当前考核项及其员工分解，保留证明和审批记录。','确认删除')}catch{return}
  await apply(()=>api.updateMonthlyIndicator(id||row.metrics[0].indicator_id,{deleteScope:scope}),null,'已删除')
 }
 function openAllocation(row) {
@@ -358,6 +437,76 @@ function openReport(row) {
   router.push({ path: '/reports/achievement', query: { monthKey: monthKey.value, storeId: row.storeId,
     ...(row.metrics[0]?.definition_id ? { definitionId: row.metrics[0].definition_id } : { indicatorId: row.indicatorId }) } })
 }
+
+const adjustVisible=ref(false),batch=reactive({metric:'',storeIds:[],percent:0}),preview=ref([])
+const matchingStores=computed(()=>(storeGroup.value?.stores||[]).filter(s=>s.metrics.some(m=>m.metric===batch.metric&&m.status===1)))
+function selectStores(){batch.storeIds=matchingStores.value.map(s=>s.storeId);preview.value=[]}
+function startAdjust(){
+  batch.metric=storeGroup.value.metrics[0]?.metric
+  batch.percent=0
+  selectStores()
+  adjustVisible.value=true
+}
+async function adjust(confirm){
+  const result=await api.adjustTasks({...batch,periodKey:monthKey.value,definitionId:storeGroup.value.definitionId,preview:confirm?preview.value:undefined})
+  if(!confirm){preview.value=result.data;return}
+  adjustVisible.value=false
+  await load()
+}
+const copyKey=ref('')
+async function copyOnce(){
+  await ElMessageBox.confirm('将按当前指标定义复制全部授权门店目标，跳过已有任务，员工按目标周期的店长模板分解。','复制目标')
+  const result=await api.copyTasks({sourceKey:monthKey.value,definitionId:extract.value.definitionId,periodKey:copyKey.value})
+  ElMessage.success('新增 '+result.data.count+' 家')
+  templatesVisible.value=false
+}
+const cycleNames={week:'每周',month:'每月',quarter:'每季度'}
+const cycle=ref('month'),templates=ref([]),draft=ref(null),extract=ref(null),templatesVisible=ref(false)
+const templateMetrics = computed(() => {
+  const payload = draft.value?.payload
+  if (!payload) return []
+  return Object.keys(labels).filter(key =>
+    payload.companyTargets[key] != null || payload.storeTargets.some(row => row[key] != null))
+})
+const ruleRows=ref([]),ruleVisible=ref(false)
+async function openTemplates(row){
+  draft.value=null
+  copyKey.value=monthKey.value
+  extract.value=row
+  cycle.value=cycleNames[data.value.period?.type]?data.value.period.type:'month'
+  templates.value=(await api.taskTemplates()).data
+  templatesVisible.value=true
+}
+async function capture(){
+  await ElMessageBox.confirm('将提取该指标全部授权门店目标，替换同周期模板并自动补齐本期缺失任务。已有任务保持不变。','启用模板')
+  await api.saveTaskTemplate({definitionId:extract.value.definitionId,sourceKey:monthKey.value,cycle:cycle.value})
+  await openTemplates()
+}
+async function saveRule(row,enabled,edit=false){
+  await api.saveTaskTemplate({definitionId:row.definition_id,cycle:row.cycle,enabled,...(edit?row.payload:{}) ,sourceKey:undefined})
+  await openTemplates()
+}
+async function generate(row){
+  const result=await api.generateTasks({id:row.template_id,periodKey:monthKey.value})
+  ElMessage.success('新增 '+result.data.count+' 家，已有任务已跳过')
+  templatesVisible.value=false
+  await load()
+}
+async function openStaffRule(){
+  cycle.value=cycleNames[data.value.period?.type]?data.value.period.type:'month'
+  await loadRule()
+  ruleVisible.value=true
+}
+async function loadRule(){
+  const selected=cycle.value
+  const res=await api.taskTemplates({indicatorId:metricId.value,cycle:selected})
+  if(selected===cycle.value)ruleRows.value=res.data.entries??allocationRows.value.map(r=>({staffId:r.staffId,value:r.target,percent:false}))
+}
+async function saveStaffRule(){
+  await api.saveTaskTemplate({indicatorId:metricId.value,cycle:cycle.value,entries:ruleRows.value})
+  ruleVisible.value=false
+  ElMessage.success('员工模板已保存')
+}
 </script>
 
 <style scoped>
@@ -365,4 +514,36 @@ function openReport(row) {
 .toolbar :deep(.el-select) { width: 130px; }
 .toolbar-actions { margin-left: auto; }
 .muted { color: var(--el-text-color-secondary); }
+</style>
+
+<style>
+.el-dialog.operating-task-dialog {
+  display: flex;
+  flex-direction: column;
+  max-width: 78vw;
+  max-height: 86dvh;
+}
+.operating-task-dialog > .el-dialog__body {
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px;
+}
+.operating-task-dialog > :is(.el-dialog__header, .el-dialog__footer) {
+  flex: none;
+}
+.operating-task-dialog .filter-bar,
+.operating-task-dialog > .el-dialog__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.operating-task-dialog .filter-bar { margin-bottom: 12px; }
+.operating-task-dialog > .el-dialog__footer { justify-content: flex-end; }
+.operating-task-dialog .el-table .el-input-number { max-width: 100%; }
+@media (max-width: 860px) {
+  .el-dialog.operating-task-dialog:not(.is-fullscreen) { max-width: calc(100vw - 32px); }
+  .operating-task-dialog > .el-dialog__body { padding: 14px; }
+  .operating-task-dialog .el-date-editor { max-width: 100%; }
+}
 </style>

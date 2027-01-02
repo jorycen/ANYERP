@@ -13,9 +13,15 @@ const nowMonth = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0,
 const result = (ctx, data) => { ctx.body = { code: 0, data }; };
 const {groupedOverview,groupKey}=require('./monthlyIndicatorOverview');
 
+const { parsePeriod, today } = require('./taskPeriod');
 function month(ctx, value = nowMonth()) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) ctx.throw(400, '请选择有效月份');
-  return value;
+  try { return parsePeriod(value).key; }
+  catch { ctx.throw(400, '请选择有效任务周期'); }
+}
+function periodState(value) {
+  const {from,to,type} = parsePeriod(value);
+  const date = today();
+  return { from, to, type, closed: to < date, active: from <= date && date <= to };
 }
 
 function target(ctx, value, metric, label = '目标值') {
@@ -65,6 +71,10 @@ async function saveDefinition(ctx) {
     const name = key(body.name).trim();
     const roleCodes = idsFrom(body.roleCodes);
     const categoryIds = idsFrom(body.categoryIds);
+    const productIds = body.kind==='operating' ? idsFrom(body.productIds) : [];
+    if(productIds.length && (categoryIds.length || current?.config?.allProducts ||
+       await M.Product.count({where:{product_id:productIds},transaction})!==productIds.length))
+      ctx.throw(400,'请单独选择有效商品');
     const requirements = key(body.requirements).trim();
     const kind = body.kind;
     if(current?.config?.legacyGrossProfit&&(kind!=='operating'||categoryIds.length||idsFrom(body.metrics).join(',')!=='profit'))ctx.throw(400,'迁移的主毛利指标保持全商品毛利口径，请另建其他范围指标');
@@ -74,7 +84,7 @@ async function saveDefinition(ctx) {
     const allowed = idsFrom(body.metrics);
     if (['operating','ability'].includes(kind)) {
       if (!allowed.length || allowed.some(metric => !metrics.slice(0, 3).includes(metric))) ctx.throw(400, '请选择至少一个经营考核项');
-      if (kind==='operating' && !current?.config?.allProducts && (!categoryIds.length || await M.ProductCategory.count({ where: { category_id: categoryIds, status: 1 }, transaction }) !== categoryIds.length)) {
+      if (kind==='operating' && !productIds.length && !current?.config?.allProducts && (!categoryIds.length || await M.ProductCategory.count({ where: { category_id: categoryIds, status: 1 }, transaction }) !== categoryIds.length)) {
         ctx.throw(400, '请选择有效的商品分类');
       }
     } else if (kind !== 'management' || !['photo', 'text'].includes(body.checkMethod) || requirements.length > 1000) {
@@ -83,7 +93,7 @@ async function saveDefinition(ctx) {
     if(kind==='ability'&&(!['overdue','special','source'].includes(body.abilityType)||
       (body.abilityType==='source'&&!idsFrom(body.customerSources).length)))ctx.throw(400,'请选择销售能力范围及客户来源');
     if(kind==='ability'&&body.abilityType==='source'&&await M.CustomerSource.count({where:{status:1,level:1,name:idsFrom(body.customerSources)},transaction})!==idsFrom(body.customerSources).length)ctx.throw(400,'客户来源无效，请重新选择');
-    const config = { kind, roleCodes, categoryIds: kind === 'operating' ? categoryIds : [],allProducts:!!current?.config?.allProducts,legacyGrossProfit:!!current?.config?.legacyGrossProfit,
+    const config = { kind, roleCodes, ...(productIds.length?{productIds}:{}), categoryIds: kind === 'operating' ? categoryIds : [],allProducts:!!current?.config?.allProducts,legacyGrossProfit:!!current?.config?.legacyGrossProfit,
       abilityType:kind==='ability'?body.abilityType:null,customerSources:kind==='ability'?idsFrom(body.customerSources):[],
       metrics: kind !== 'management' ? allowed : ['management'],
       checkMethod: kind === 'management' ? body.checkMethod : null, requirements: kind === 'management' ? requirements : '' };
@@ -150,13 +160,13 @@ async function setup(ctx) {
   const overview=indicatorOverview(indicators, assignments, stores, ctx.query);
   let grouped=groupedOverview(overview,plans,stores,definitions,indicators);
   grouped=grouped.filter(g=>(!ctx.query.source||g.source===ctx.query.source)&&(!ctx.query.kind||g.kind===ctx.query.kind)&&(!ctx.query.storeId||g.stores.some(s=>s.storeId===ctx.query.storeId))&&(!ctx.query.allocationStatus||g.stores.length));
-  result(ctx, { stores, staff, roles, indicators:indicators.filter(r=>r.status>=0), assignments, distributors,customerSources,plans:plans.filter(p=>definitions.some(d=>d.definition_id===p.definition_id&&definitionStores(d,stores).length)),overview,groupedOverview:grouped,
+  result(ctx, { period: periodState(monthKey), stores, staff, roles, indicators:indicators.filter(r=>r.status>=0), assignments, distributors,customerSources,plans:plans.filter(p=>definitions.some(d=>d.definition_id===p.definition_id&&definitionStores(d,stores).length)),overview,groupedOverview:grouped,
     definitions: definitions.map(definition => ({
       ...definition, publishStoreIds: definitionStores(definition, stores).map(store => store.store_id)
     })).filter(definition => definition.publishStoreIds.length) });
 }
 
-async function create(ctx) {
+async function create(ctx, next, generation) {
   const body = ctx.request.body || {};
   if (!body.definitionId) return createTargets(ctx, body);
   await M.sequelize.transaction(async transaction => {
@@ -164,19 +174,30 @@ async function create(ctx) {
     if (!definition?.status) ctx.throw(404, '指标定义不存在或已停用');
     const stores = (await storesFor(ctx.state.user)).map(store => ({ ...store, ...permissions(ctx.state.user, store) }));
     const allowedStores = new Set(definitionStores(definition, stores).map(store => key(store.store_id)));
-    const storeTargets = Array.isArray(body.storeTargets) ? body.storeTargets : [];
+    let storeTargets = Array.isArray(body.storeTargets) ? body.storeTargets : [];
     if (!storeTargets.length || storeTargets.some(row => !allowedStores.has(key(row?.storeId)))) ctx.throw(403, '请选择指标允许下发的门店');
     const monthKey = month(ctx, body.monthKey);
+    if (generation) {
+      if (generation.id) {
+      const locked = await M.TaskTemplate.findByPk(generation.id, {transaction,lock:transaction.LOCK.UPDATE});
+      if (!locked?.enabled || locked.owner !== generation.owner ||
+          JSON.stringify(locked.payload) !== generation.snapshot) ctx.throw(409,'模板已变更，请重试');
+      }
+      const taken = await M.MonthlyIndicator.findAll({where:{month_key:monthKey,definition_id:definition.definition_id},transaction});
+      storeTargets = storeTargets.filter(t=>!taken.some(r=>key(r.store_id)===key(t.storeId)));
+      generation.count = storeTargets.length;
+      if (!storeTargets.length) return;
+    }
     const duplicate = await M.MonthlyIndicator.findOne({ where: { month_key: monthKey, definition_id: definition.definition_id,
       store_id: storeTargets.map(row => row.storeId), status: 1 }, transaction });
-    if (duplicate) ctx.throw(409, '所选门店本月已有此指标，请在总览查看');
+    if (duplicate) ctx.throw(409, '所选门店本周期已有此指标，请在总览查看');
     const published=await M.MonthlyIndicator.findAll({where:{month_key:monthKey,definition_id:definition.definition_id,status:1},transaction});
     const sorted=values=>JSON.stringify([...(values||[])].sort());
-    if(published.some(r=>sorted(r.category_ids)!==sorted(definition.config.categoryIds)||
+    if(published.some(r=>sorted(r.product_ids)!==sorted(definition.config.productIds)||sorted(r.category_ids)!==sorted(definition.config.categoryIds)||
       sorted(r.role_codes||[r.role_code])!==sorted(definition.config.roleCodes)||
       (r.scope_config?.kind||(r.metric==='management'?'management':'operating'))!==definition.config.kind||
       (r.scope_config?.abilityType||null)!==(definition.config.abilityType||null)||
-      sorted(r.scope_config?.customerSources)!==sorted(definition.config.customerSources)))ctx.throw(409,'本月指标口径已冻结，新增门店须沿用原口径，或新建指标定义');
+      sorted(r.scope_config?.customerSources)!==sorted(definition.config.customerSources)))ctx.throw(409,'本周期指标口径已冻结，新增门店须沿用原口径，或新建指标定义');
     const plan=await M.MonthlyIndicatorPlan.findOne({where:{definition_id:definition.definition_id,month_key:monthKey},transaction,lock:transaction.LOCK.UPDATE});
     if(!plan||!plan.status){
       const companyTargets={};
@@ -187,8 +208,9 @@ async function create(ctx) {
       if(plan)await plan.update({company_targets:companyTargets,status:1},{transaction});
       else await M.MonthlyIndicatorPlan.create({plan_id:randomUUID(),month_key:monthKey,definition_id:definition.definition_id,company_targets:companyTargets},{transaction});
     }
-    await createTargets(ctx, { ...definition.config, monthKey, storeTargets, source: definition.source,
+    const created = await createTargets(ctx, { ...definition.config, monthKey, storeTargets, source: definition.source,
       name: definition.name, definitionId: definition.definition_id }, transaction, stores);
+    if (generation) await generation.allocate(ctx, created, stores, transaction);
   });
 }
 
@@ -207,7 +229,7 @@ async function createTargets(ctx, body, transaction, availableStores) {
   const allowedMetrics = body.definitionId ? body.metrics : bundled
     ? ['operating','ability'].includes(body.kind) ? metrics.slice(0, 3) : body.kind === 'management' ? ['management'] : []
     : metrics.includes(body.metric) ? [body.metric] : [];
-  if (monthKey < nowMonth()) ctx.throw(400, '历史月份不能新增指标，请选择当前月或之后的月份');
+  if (periodState(monthKey).closed) ctx.throw(400, '已结束周期不能新增指标');
   if (!['company', 'store'].includes(body.source)) ctx.throw(400, '请选择指标来源');
   if (!name || name.length > 128) ctx.throw(400, '请填写指标名称，最多 128 字');
   if (!roleCodes.length) ctx.throw(400, '请选择至少一个适用岗位');
@@ -224,11 +246,11 @@ async function createTargets(ctx, body, transaction, availableStores) {
   if (requirements.length > 1000) ctx.throw(400, '检查要求不能超过 1000 字');
   if (stores.some(store => !permissions(user, store)[body.source === 'company' ? 'company' : 'manager'])) ctx.throw(403, '无权在所选门店配置此指标');
   if (bundled && await M.Role.count({ where: { role_code: roleCodes, status: 1 } }) !== roleCodes.length) ctx.throw(400, '适用岗位无效');
-  if (categoryIds && !body.allProducts && (!categoryIds.length || await M.ProductCategory.count({ where: { category_id: categoryIds, status: 1 } }) !== categoryIds.length)) {
+  if (categoryIds && !idsFrom(body.productIds).length && !body.allProducts && (!categoryIds.length || await M.ProductCategory.count({ where: { category_id: categoryIds, status: 1 } }) !== categoryIds.length)) {
     ctx.throw(400, '请选择有效的商品分类');
   }
   if (bundled && body.kind === 'management' && !['photo', 'text'].includes(checkMethod)) ctx.throw(400, '请选择检查方式');
-  const productIds = bundled || body.metric === 'management' ? [] : idsFrom(body.productIds);
+  const productIds = (bundled && body.kind!=='operating') || body.metric === 'management' ? [] : idsFrom(body.productIds);
   if (productIds.length && await M.Product.count({ where: { product_id: productIds } }) !== productIds.length) ctx.throw(400, '商品范围无效');
   const releaseId = body.definitionId ? randomUUID() : null;
   const rows = plans.flatMap(plan => {
@@ -249,6 +271,7 @@ async function createTargets(ctx, body, transaction, availableStores) {
   if (transaction) await M.MonthlyIndicator.bulkCreate(rows, { transaction });
   else await M.sequelize.transaction(tx => M.MonthlyIndicator.bulkCreate(rows, { transaction: tx }));
   result(ctx, {});
+  return rows;
 }
 
 async function update(ctx) {
@@ -256,7 +279,7 @@ async function update(ctx) {
   const body = ctx.request.body || {};
   await M.sequelize.transaction(async transaction => {
     const row = await M.MonthlyIndicator.findByPk(ctx.params.indicatorId, { transaction, lock: transaction.LOCK.UPDATE });
-    if (!row || row.month_key < nowMonth() || (row.status<0&&body.deleteScope!=='indicator'&&!body.companyTargets)) ctx.throw(409, '指标不存在或已删除');
+    if (!row || periodState(row.month_key).closed || (row.status<0&&body.deleteScope!=='indicator'&&!body.companyTargets)) ctx.throw(409, '指标不存在或已删除');
     if(row.status<0&&!await M.MonthlyIndicatorPlan.findOne({where:{definition_id:row.definition_id,month_key:row.month_key,status:1},transaction}))ctx.throw(409,'指标已删除');
     const store = await M.Store.findByPk(row.store_id, { transaction });
     if (!store || !canAccessDistributor(user, store.distributor_id)) ctx.throw(403, '无权操作该门店');
@@ -350,7 +373,7 @@ async function submit(ctx) {
     const assignment = await M.MonthlyIndicatorAssignment.findByPk(ctx.params.assignmentId, { transaction });
     if (!assignment || key(assignment.staff_id) !== key(user.staffId)) ctx.throw(403, '只能提交自己的任务');
     const indicator = await M.MonthlyIndicator.findByPk(assignment.indicator_id, { transaction, lock: transaction.LOCK.UPDATE });
-    if (indicator?.status!==1 || indicator.metric !== 'management' || indicator.month_key !== nowMonth()) ctx.throw(409, '该任务当前不可提交');
+    if (indicator?.status!==1 || indicator.metric !== 'management' || !periodState(indicator.month_key).active) ctx.throw(409, '该任务当前不可提交');
     if (submissionKey && await M.MonthlyIndicatorEvidence.findByPk(id, { attributes: ['evidence_id'], transaction, lock: transaction.LOCK.UPDATE })) return;
     const textMode = indicator.check_method === 'text';
     if (textMode) {
@@ -428,7 +451,7 @@ async function categoryProductScopes(indicators) {
   return scopes;
 }
 
-async function report(ctx) {
+async function reportPeriod(ctx) {
   const user = ctx.state.user;
   const monthKey = month(ctx, ctx.query.monthKey);
   const own = ctx.query.view === 'mine';
@@ -477,8 +500,7 @@ async function report(ctx) {
   const staff = await M.Staff.findAll({ where: { staff_id: related.map(row => row.staff_id) }, attributes: ['staff_id', 'name'], raw: true });
   const staffNames = new Map(staff.map(row => [key(row.staff_id), row.name]));
   const performance = require('../report/monthlyTaskAchievement');
-  const start = new Date(monthKey + '-01T00:00:00+08:00');
-  const endAt = new Date(Date.UTC(Number(monthKey.slice(0, 4)), Number(monthKey.slice(5, 7)), 1) - 8 * 3600000);
+  const { startAt: start, endAt } = parsePeriod(monthKey);
   const canProfit = require('../report/dashboardService').canViewProfit(user);
   const operatingStoreIds = [...new Set(visible.filter(row => !own && row.metric !== 'management').map(row => row.store_id))];
   const [actuals, categoryScopes] = await Promise.all([
@@ -513,7 +535,7 @@ async function report(ctx) {
         const mine = item && key(item.staff_id) === key(user.staffId);
         const submissions = item ? evidence.filter(ev => ev.assignment_id === item.assignment_id) :
           evidence.filter(ev => people.some(person => person.assignment_id === ev.assignment_id));
-        const scopeLabel=row.scope_config?.abilityType==='overdue'?`超龄库存（至少${require('../../utils/inventoryAgePolicy').OVERDUE_MIN_DAYS}天）`:row.scope_config?.abilityType==='special'?'销售时采用SN特价':row.scope_config?.abilityType==='source'?(row.scope_config.customerSources||[]).join('、'):row.category_ids?.length?'指定商品分类及下级':'全部商品';
+        const scopeLabel=row.scope_config?.abilityType==='overdue'?`超龄库存（至少${require('../../utils/inventoryAgePolicy').OVERDUE_MIN_DAYS}天）`:row.scope_config?.abilityType==='special'?'销售时采用SN特价':row.scope_config?.abilityType==='source'?(row.scope_config.customerSources||[]).join('、'):row.category_ids?.length?'指定商品分类及下级':row.product_ids?.length?'指定商品（'+row.product_ids.length+'种）':'全部商品';
         return { id: item?.assignment_id || row.indicator_id, name: row.name, metric: row.metric, source: row.source,kind:row.scope_config?.kind||(row.metric==='management'?'management':'operating'),scopeLabel:row.metric==='management'?'管理次数':scopeLabel,
           store: store.name, employee: item ? staffNames.get(key(item.staff_id)) : '', requirements: row.requirements,
           checkMethod: row.check_method || 'attachment',
@@ -521,7 +543,7 @@ async function report(ctx) {
           actualStatus: !showGoal ? 'hidden' : actual === null ? 'pending' : 'available',
           allocated: item || !showGoal ? null : people.reduce((sum, person) => sum + Number(person.target), 0),
           pendingCount: submissions.filter(ev => statusById.get(ev.instance_id) === 'pending').length,
-          active: !!row.status, canSubmit: !managed && !!mine && !!row.status && row.metric === 'management' && monthKey === nowMonth(),
+          active: !!row.status, canSubmit: !managed && !!mine && !!row.status && row.metric === 'management' && periodState(monthKey).active,
           submissions: item && own ? submissions.map(ev => ({
             id: ev.evidence_id, name: ev.original_name, mimeType: ev.mime_type, resultText: ev.result_text,
             status: statusById.get(ev.instance_id), createdAt: ev.create_time
@@ -534,6 +556,38 @@ async function report(ctx) {
       }
     }
   }
+  return {rows,team};
+}
+
+async function report(ctx) {
+  const monthKey = ctx.query.monthKey || nowMonth();
+  const own = ctx.query.view === 'mine';
+  let keys = [monthKey];
+  if (monthKey === 'current') {
+    const date = today();
+    const stores = await storesFor(ctx.state.user);
+    const candidates = await M.MonthlyIndicator.findAll({
+      attributes: ['month_key'], group: ['month_key'], raw: true,
+      where: { store_id: stores.map(s => s.store_id), status: 1,
+        month_key: { [Op.like]: 'C%' } }
+    });
+    const { taskPeriod } = require('./taskPeriod');
+    keys = ['week','month','quarter'].map(type => taskPeriod(type,date).key)
+      .concat(candidates.map(r => r.month_key).filter(k => periodState(k).active).sort());
+  }
+  const rows = [];
+  let team = [];
+  for (const periodKey of keys) {
+    const part = await reportPeriod({ state: ctx.state, throw: (...args) => ctx.throw(...args),
+      query: { ...ctx.query, monthKey: periodKey } });
+    team = part.team;
+    const period = parsePeriod(periodKey);
+    const label = ({week:'本周',month:'本月',quarter:'本季度',custom:period.from+' 至 '+period.to})[period.type];
+    for (const row of part.rows) {
+      if (monthKey === 'current' && !row.active) continue;
+      rows.push(monthKey === 'current' ? {...row, periodKey, name:'【'+label+'】'+row.name} : row);
+    }
+  }
   if (ctx.query.format === 'xlsx') {
     const { sendExcel } = require('../../utils/excelExport');
     const labels = { sales: '销售额', profit: '销售毛利', quantity: '销售数量', management: '管理次数' };
@@ -544,9 +598,9 @@ async function report(ctx) {
       类型: labels[row.metric], 目标: row.target, 已分解: row.allocated,
       实际: row.actualStatus === 'pending' ? '待核算' : row.actual, 达成率百分比: row.rate,
       待审次数: row.metric === 'management' ? row.pendingCount : null
-    })), headers, `月度指标达成_${monthKey}.xlsx`, '业务达成');
+    })), headers, `经营任务达成_${monthKey}.xlsx`, '业务达成');
   }
   result(ctx, own && ctx.query.includeTeam === '1' ? { rows, team } : { rows });
 }
 
-module.exports = { setup, create, saveDefinition, update, report, submit, download };
+module.exports = { storesFor, permissions, definitionStores, target, setup, create, saveDefinition, update, report, submit, download };

@@ -376,9 +376,19 @@ async function runSchemaMigrations() {
   await ensureDepositProductSchema();
   await ensureInventoryFoundationSchema();
   const indicatorModels = require('../models');
+  await indicatorModels.TaskTemplate.sync();
   await indicatorModels.MonthlyIndicatorDefinition.sync();
   await indicatorModels.MonthlyIndicatorPlan.sync();
   await indicatorModels.MonthlyIndicator.sync();
+  // Preserve existing month keys and indexes while allowing CYYYY-MM-DD~YYYY-MM-DD.
+  for (const table of ['T_MONTHLY_INDICATOR', 'T_MONTHLY_INDICATOR_PLAN']) {
+    const [columns] = await sequelize.query(
+      "SELECT CHARACTER_MAXIMUM_LENGTH AS capacity FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name='month_key'",
+      { replacements: [table] });
+    if (Number(columns[0]?.capacity) < 22) {
+      await sequelize.query('ALTER TABLE ' + table + ' MODIFY COLUMN month_key VARCHAR(22) NOT NULL');
+    }
+  }
   await indicatorModels.MonthlyIndicatorAssignment.sync();
   await indicatorModels.MonthlyIndicatorEvidence.sync();
   await checkAndAddColumn('T_MONTHLY_INDICATOR', 'role_codes', 'JSON NULL');

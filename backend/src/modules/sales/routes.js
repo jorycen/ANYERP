@@ -118,6 +118,20 @@ router.post('/orders/:orderId/care-credit/cancel', staffCareCredit.cancelOrderCa
 router.get('/auxiliary-staff', auxiliaryStaff);
 const indicators = require('./monthlyIndicators');
 const indicatorUpload = require('@koa/multer')({ limits: { files: 1, fileSize: 5 * 1024 * 1024 } });
+const templates = require('./taskTemplates');
+router.get('/task-templates', templates.list);
+router.post('/task-templates', templates.save);
+router.post('/task-templates/copy', templates.copy);
+router.post('/task-templates/adjust', templates.adjust);
+router.post('/task-templates/generate', templates.generate);
+router.get('/task-period', ctx => {
+  const { taskPeriod, today, parsePeriod } = require('./taskPeriod');
+  const { type, from, to } = ctx.query;
+  try {
+    const date = type === 'month' && from ? from + '-01' : from || today();
+    ctx.body = { code: 0, data: ctx.query.key ? parsePeriod(ctx.query.key) : taskPeriod(type, date, to || date) };
+  } catch { ctx.throw(400, '请选择有效任务周期'); }
+});
 router.get('/monthly-indicators', indicators.setup);
 router.post('/monthly-indicators', indicators.create);
 router.post('/monthly-indicator-definitions', indicators.saveDefinition);

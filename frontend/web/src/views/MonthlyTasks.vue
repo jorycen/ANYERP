@@ -1,9 +1,9 @@
 <template>
   <el-card>
     <template #header>
-      <div class="page-header"><span>月度任务</span><el-button text @click="showLegacy = !showLegacy">{{ showLegacy ? '返回下发总览' : '查看旧版任务' }}</el-button></div>
+      <div class="page-header"><span>经营任务管理</span><el-button text @click="showLegacy = !showLegacy">{{ showLegacy ? '返回下发总览' : '查看旧版任务' }}</el-button></div>
     </template>
-    <MonthlyIndicatorConfig v-if="!showLegacy" v-model:month-key="monthKey" />
+    <MonthlyIndicatorConfig v-if="!showLegacy" v-model:month-key="periodKey" />
     <template v-else>
       <div class="legacy-toolbar">
         <el-date-picker v-model="monthKey" type="month" value-format="YYYY-MM" :clearable="false" @change="loadLegacy" />
@@ -35,6 +35,7 @@ import { ElMessage } from 'element-plus'
 import api from '../api'
 import MonthlyIndicatorConfig from '../components/MonthlyIndicatorConfig.vue'
 
+const periodKey = ref(new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7))
 const monthKey = ref(new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7))
 const showLegacy = ref(false), legacyRows = ref([]), loading = ref(false)
 let request = 0

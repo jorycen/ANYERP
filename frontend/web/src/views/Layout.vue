@@ -240,7 +240,7 @@ const pageTitles = {
   '/reports/care-credit': 'CARE卡可用金',
   '/reports/achievement': '业务达成',
   '/reports/finance': '财务报表',
-  '/sales/monthly-tasks': '月度任务',
+  '/sales/monthly-tasks': '经营任务管理',
   '/approval/tasks': '待我审批',
   '/approval/instances': '我的申请',
   '/approval/handled': '我的审批',
@@ -311,7 +311,7 @@ function getManagerMirrorMenus() {
       { menuCode: 'sales_mall_query', name: '商场销量查询', path: '/sales/mall-query' },
       { menuCode: 'sales_sn_bonus', name:'销售红包发放明细', path:'/sales/sn-bonus' },
       { menuCode: 'sales_subsidy_photos', name: '国补照片', path: '/sales/subsidy-photos' },
-      { menuCode: 'sales_monthly_tasks', name: '月度任务', path: '/sales/monthly-tasks' }
+      { menuCode: 'sales_monthly_tasks', name: '经营任务管理', path: '/sales/monthly-tasks' }
     ] },
     { menuCode: 'inventory', name: '库存管理', icon: 'Box', children: [
       { menuCode: 'inventory_summary', name: '库存汇总', path: '/inventory/summary' },

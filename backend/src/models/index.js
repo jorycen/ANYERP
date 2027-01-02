@@ -2902,6 +2902,17 @@ const InventoryFoundationRef = sequelize.define('InventoryFoundationRef', {
   indexes: [{ fields: ['basis_id'] }, { fields: ['store_id'] }] });
 
 
+const TaskTemplate = sequelize.define('TaskTemplate', {
+  template_id: {type: DataTypes.STRING(150), primaryKey: true},
+  definition_id: {type: DataTypes.STRING(36), allowNull:false},
+  cycle: {type: DataTypes.STRING(12), allowNull:false},
+  owner: {type: DataTypes.STRING(36), allowNull:false},
+  payload: {type: DataTypes.JSON, allowNull:false},
+  last_key: DataTypes.STRING(22),
+  message: DataTypes.STRING(255),
+  enabled: {type: DataTypes.BOOLEAN, defaultValue:true}
+}, {tableName:'T_OPERATING_TASK_TEMPLATE', timestamps:true, underscored:true});
+
 const MonthlyIndicatorDefinition = sequelize.define('MonthlyIndicatorDefinition', {
   definition_id: { type: DataTypes.STRING(36), primaryKey: true },
   distributor_id: { type: DataTypes.STRING(32), allowNull: false },
@@ -2917,7 +2928,7 @@ const MonthlyIndicator = sequelize.define('MonthlyIndicator', {
   indicator_id: { type: DataTypes.STRING(36), primaryKey: true },
   definition_id: { type: DataTypes.STRING(36) },
   release_id: { type: DataTypes.STRING(36) },
-  month_key: { type: DataTypes.STRING(7), allowNull: false },
+  month_key: { type: DataTypes.STRING(22), allowNull: false },
   store_id: { type: DataTypes.STRING(32), allowNull: false },
   source: { type: DataTypes.STRING(16), allowNull: false },
   name: { type: DataTypes.STRING(128), allowNull: false },
@@ -2936,7 +2947,7 @@ const MonthlyIndicator = sequelize.define('MonthlyIndicator', {
 
 const MonthlyIndicatorPlan = sequelize.define('MonthlyIndicatorPlan', {
   plan_id: { type: DataTypes.STRING(36), primaryKey: true },
-  month_key: { type: DataTypes.STRING(7), allowNull: false },
+  month_key: { type: DataTypes.STRING(22), allowNull: false },
   definition_id: { type: DataTypes.STRING(36), allowNull: false },
   company_targets: { type: DataTypes.JSON, allowNull: false },
   status: { type: DataTypes.TINYINT, defaultValue: 1 }
@@ -2972,7 +2983,7 @@ const MonthlyIndicatorEvidence = sequelize.define('MonthlyIndicatorEvidence', {
   ] });
 
 module.exports = {
-  MonthlyIndicatorPlan, MonthlyIndicatorDefinition, MonthlyIndicator, MonthlyIndicatorAssignment, MonthlyIndicatorEvidence,
+  TaskTemplate, MonthlyIndicatorPlan, MonthlyIndicatorDefinition, MonthlyIndicator, MonthlyIndicatorAssignment, MonthlyIndicatorEvidence,
   InventoryFoundation,
   InventoryFoundationRef,
   sequelize,

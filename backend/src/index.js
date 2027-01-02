@@ -213,6 +213,7 @@ function startServer() {
   try {
     require('./modules/approval/businessRuntime').installHooks();
     app.listen(PORT, () => {
+      require('./modules/sales/taskTemplates').schedule();
       console.log(`ANY-ERP server started: http://localhost:${PORT}`);
       console.log(`API: http://localhost:${PORT}/api/v1`);
     });
