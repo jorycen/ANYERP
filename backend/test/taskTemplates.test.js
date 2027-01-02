@@ -121,5 +121,62 @@ test('current report includes current custom and calendar cycles but no expired 
   const c=ctx({});
   c.query.monthKey='current';
   await I.report(c);
-  assert.deepEqual(seen,[period.key,taskPeriod('month').key,taskPeriod('quarter').key,current]);
+  assert.deepEqual(seen,[period.key,taskPeriod('month').key,taskPeriod('quarter').key,taskPeriod('year').key,current]);
+});
+test('definition, cycle and targets saved together, revisions defer to next year',async t=>{
+  const {templates}=fixture(t);
+  const I=require('../src/modules/sales/monthlyIndicators');
+  let saved;
+  t.mock.method(M.MonthlyIndicatorDefinition,'create',async d=>{saved=d});
+  t.mock.method(M.TaskTemplate,'findAll',async ({where})=>[...templates.values()].filter(t=>t.definition_id===where.definition_id));
+  const c=ctx({name:'年度销售',kind:'operating',source:'company',distributorId:'D',cycle:'year',
+    roleCodes:['staff'],productIds:['sku'],metrics:['quantity'],
+    defaults:{companyTargets:{quantity:100},storeTargets:[{storeId:'A',quantity:120}]}});
+  c.params={};
+  await I.saveDefinition(c);
+  assert.equal(saved.config.cycle,'year');
+  const id=saved.definition_id+':year';
+  assert.equal(templates.get(id).last_key,null);
+  assert.equal(templates.get(id).payload.allocated.quantity,120);
+  assert.equal(templates.get(id).payload.companyTargets.quantity,100);
+  c.params.definitionId=saved.definition_id;
+  M.MonthlyIndicatorDefinition.findByPk.mock.mockImplementation(async()=>({...saved,update:async()=>{}}));
+  c.request.body.defaults.companyTargets.quantity=130;
+  await I.saveDefinition(c);
+  assert.equal(templates.get(id).last_key,taskPeriod('year').key);
+  c.request.body.defaults.storeTargets[0].storeId='B';
+  await assert.rejects(I.saveDefinition(c),{status:403});
+  c.request.body.defaults.storeTargets[0].storeId='A';
+  c.request.body.defaults.companyTargets.quantity=1.5;
+  await assert.rejects(I.saveDefinition(c),{status:400});
+});
+test('monthly API includes the same cross-month assignment twice but counts its Sunday only once',async t=>{
+  fixture(t);
+  const I=require('../src/modules/sales/monthlyIndicators');
+  const keys=['W2026-03-30','2026-04','2026-Q2','Y2026'];
+  M.MonthlyIndicator.findAll.mock.mockImplementation(async ({where})=>keys.includes(where.month_key)?[{
+    indicator_id:where.month_key,definition_id:'d',month_key:where.month_key,store_id:'A',
+    metric:'management',name:'巡检',source:'company',target:1,status:1
+  }]:[]);
+  t.mock.method(M.MonthlyIndicatorAssignment,'findAll',async({where})=>[{
+    indicator_id:where.indicator_id[0],assignment_id:'employee-'+where.indicator_id[0],staff_id:3,target:1
+  }]);
+  t.mock.method(M.MonthlyIndicatorEvidence,'findAll',async({where})=>[{assignment_id:where.assignment_id[0],instance_id:'proof'}]);
+  t.mock.method(M.ApprovalFlowInstance,'findAll',async()=>[{instance_id:'proof',status:'approved'}]);
+  t.mock.method(M.Staff,'findAll',async()=>[{staff_id:3,name:'员工'}]);
+  t.mock.method(require('../src/utils/reportStoreScope'),'excludeVirtualReportStores',async ids=>ids);
+  const c=ctx({});
+  c.query={overview:'month',monthKey:'2026-03',staffId:'3'};
+  await I.report(c);
+  const march=c.body.data;
+  assert.equal(march.weekly.length,1);
+  assert.equal(march.weekly[0].weeks.at(-1).counted,false);
+  assert.equal(march.weekly[0].total,0);
+  c.query.monthKey='2026-04';
+  await I.report(c);
+  const april=c.body.data;
+  assert.equal(april.weekly[0].weeks[0].id,march.weekly[0].weeks.at(-1).id);
+  assert.equal(april.weekly[0].summary,'1/1');
+  assert.equal(april.weekly[0].weeks[1].status,'未下发');
+  assert.deepEqual(april.otherPeriods.map(r=>r.cycle),['month','quarter','year']);
 });

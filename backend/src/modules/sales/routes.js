@@ -128,7 +128,7 @@ router.get('/task-period', ctx => {
   const { taskPeriod, today, parsePeriod } = require('./taskPeriod');
   const { type, from, to } = ctx.query;
   try {
-    const date = type === 'month' && from ? from + '-01' : from || today();
+    const date = type === 'year' && from ? from+'-01-01' : type === 'month' && from ? from + '-01' : from || today();
     ctx.body = { code: 0, data: ctx.query.key ? parsePeriod(ctx.query.key) : taskPeriod(type, date, to || date) };
   } catch { ctx.throw(400, '请选择有效任务周期'); }
 });

@@ -5,7 +5,7 @@ const {recordBusinessAction}=require('../../utils/businessActionLog');
 const I = require('./monthlyIndicators');
 const {taskPeriod,parsePeriod,today} = require('./taskPeriod');
 const {resolveStaffDistributorIds} = require('../../utils/distributorScope');
-const cycles = ['week','month','quarter'];
+const {cycles}=require('./taskDefaults');
 const ok = (ctx,data) => {ctx.body={code:0,data};};
 const templateId = (id,cycle) => id+':'+cycle;
 
@@ -26,7 +26,19 @@ async function list(ctx) {
   const definitions = await M.MonthlyIndicatorDefinition.findAll({where:{status:1,
     distributor_id:[...new Set(stores.map(s=>s.distributor_id))]},raw:true});
   const allowed = definitions.filter(d=>I.definitionStores(d,stores).length);
+  if(ctx.query.sourceKey){
+    const d=allowed.find(d=>d.definition_id===ctx.query.definitionId);
+    if(!d)ctx.throw(403,'无权提取指标');
+    return ok(ctx,await sourceTargets(ctx,d,I.definitionStores(d,stores),ctx.query.sourceKey));
+  }
   const rows = await M.TaskTemplate.findAll({where:{definition_id:allowed.map(d=>d.definition_id)},raw:true});
+  for(const r of rows.filter(t=>t.payload.storeTargets)){
+    const sums={};
+    for(const store of r.payload.storeTargets){
+      for(const k of ['profit','sales','quantity','management'])if(store[k]!=null)sums[k]=(sums[k]||0)+Math.round(store[k]*100);
+    }
+    r.allocated=Object.fromEntries(Object.entries(sums).map(([k,v])=>[k,v/100]));
+  }
   ok(ctx,rows.filter(r=>r.payload.storeTargets).map(r=>({...r,name:allowed.find(d=>d.definition_id===r.definition_id).name})));
 }
 
@@ -66,6 +78,8 @@ async function save(ctx) {
     const indicator = indicatorId && await M.MonthlyIndicator.findByPk(indicatorId,{transaction});
     const d = await M.MonthlyIndicatorDefinition.findByPk(indicatorId?indicator?.definition_id:definitionId,{transaction,lock:transaction.LOCK.UPDATE});
     if (!d?.status) ctx.throw(404,'指标定义不可用');
+    if(d.config.cycle && !indicatorId)ctx.throw(409,'请在指标配置中维护默认目标');
+    if(d.config.cycle && cycle!==d.config.cycle)ctx.throw(409,'请使用指标配置的周期');
     let id = templateId(d.definition_id,cycle);
     let payload;
     if (indicatorId) {

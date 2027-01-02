@@ -97,8 +97,13 @@ async function saveDefinition(ctx) {
       abilityType:kind==='ability'?body.abilityType:null,customerSources:kind==='ability'?idsFrom(body.customerSources):[],
       metrics: kind !== 'management' ? allowed : ['management'],
       checkMethod: kind === 'management' ? body.checkMethod : null, requirements: kind === 'management' ? requirements : '' };
-    if (current) await current.update({ name, config, status: 1 }, { transaction });
-    else await M.MonthlyIndicatorDefinition.create({ ...scope, definition_id: randomUUID(), name, config }, { transaction });
+    const definitionId=current?.definition_id || randomUUID();
+    if (body.defaults) config.cycle=body.cycle;
+    else if(current?.config?.cycle)ctx.throw(409,'请在新版指标配置中维护默认目标');
+    if(current)await current.update({name,config,status:1},{transaction});
+    else await M.MonthlyIndicatorDefinition.create({ ...scope, definition_id: definitionId, name, config }, { transaction });
+    if(body.defaults)await require('./taskDefaults').saveDefaults(ctx,{definition_id:definitionId,config},
+      definitionStores(scope,stores),body.defaults,transaction,target);
   });
   result(ctx, {});
 }
@@ -188,6 +193,8 @@ async function create(ctx, next, generation) {
       generation.count = storeTargets.length;
       if (!storeTargets.length) return;
     }
+    if(definition.config.cycle && !['custom',definition.config.cycle].includes(parsePeriod(monthKey).type))
+      ctx.throw(400,'请选择与指标配置一致的考核周期');
     const duplicate = await M.MonthlyIndicator.findOne({ where: { month_key: monthKey, definition_id: definition.definition_id,
       store_id: storeTargets.map(row => row.storeId), status: 1 }, transaction });
     if (duplicate) ctx.throw(409, '所选门店本周期已有此指标，请在总览查看');
@@ -451,14 +458,14 @@ async function categoryProductScopes(indicators) {
   return scopes;
 }
 
-async function reportPeriod(ctx) {
+async function reportPeriod(ctx, scopeCache) {
   const user = ctx.state.user;
   const monthKey = month(ctx, ctx.query.monthKey);
   const own = ctx.query.view === 'mine';
   const managed = ctx.query.view === 'managed';
-  const readable = await storesFor(user);
+  const readable = scopeCache.readable ??= await storesFor(user);
   const { excludeVirtualReportStores } = require('../../utils/reportStoreScope');
-  const visibleStoreIds = new Set(await excludeVirtualReportStores(readable.map(store => String(store.store_id))));
+  const visibleStoreIds = scopeCache.visible ??= new Set(await excludeVirtualReportStores(readable.map(store => String(store.store_id))));
   const stores = readable.filter(store => visibleStoreIds.has(String(store.store_id)) &&
     (!ctx.query.storeId || key(store.store_id) === key(ctx.query.storeId)) && (!managed || permissions(user, store).manager));
   if (managed) {
@@ -487,6 +494,7 @@ async function reportPeriod(ctx) {
     ...(managed ? { metric: 'management' } : {}),
     ...(ctx.query.releaseId ? { release_id: ctx.query.releaseId } : ctx.query.indicatorId ? { indicator_id: ctx.query.indicatorId } : {}),
     ...(['company', 'store'].includes(ctx.query.source) ? { source: ctx.query.source } : {}) }, raw: true });
+  if(!indicators.length)return {rows:[],team};
   const assignments = await M.MonthlyIndicatorAssignment.findAll({ where: { indicator_id: indicators.map(row => row.indicator_id) }, raw: true });
   const visible = indicators.filter(row => assignments.some(item => item.indicator_id === row.indicator_id && key(item.staff_id) === key(user.staffId)) ||
     (!own && Object.values(permissions(user, stores.find(store => store.store_id === row.store_id))).some(Boolean)));
@@ -536,7 +544,7 @@ async function reportPeriod(ctx) {
         const submissions = item ? evidence.filter(ev => ev.assignment_id === item.assignment_id) :
           evidence.filter(ev => people.some(person => person.assignment_id === ev.assignment_id));
         const scopeLabel=row.scope_config?.abilityType==='overdue'?`超龄库存（至少${require('../../utils/inventoryAgePolicy').OVERDUE_MIN_DAYS}天）`:row.scope_config?.abilityType==='special'?'销售时采用SN特价':row.scope_config?.abilityType==='source'?(row.scope_config.customerSources||[]).join('、'):row.category_ids?.length?'指定商品分类及下级':row.product_ids?.length?'指定商品（'+row.product_ids.length+'种）':'全部商品';
-        return { id: item?.assignment_id || row.indicator_id, name: row.name, metric: row.metric, source: row.source,kind:row.scope_config?.kind||(row.metric==='management'?'management':'operating'),scopeLabel:row.metric==='management'?'管理次数':scopeLabel,
+        return { definitionId:row.definition_id, storeId:row.store_id, staffId:item?key(item.staff_id):null, id: item?.assignment_id || row.indicator_id, name: row.name, metric: row.metric, source: row.source,kind:row.scope_config?.kind||(row.metric==='management'?'management':'operating'),scopeLabel:row.metric==='management'?'管理次数':scopeLabel,
           store: store.name, employee: item ? staffNames.get(key(item.staff_id)) : '', requirements: row.requirements,
           checkMethod: row.check_method || 'attachment',
           target: showGoal ? Number(goal) : null, actual, rate: actual === null ? null : Number((actual / Number(goal) * 100).toFixed(2)),
@@ -562,7 +570,12 @@ async function reportPeriod(ctx) {
 async function report(ctx) {
   const monthKey = ctx.query.monthKey || nowMonth();
   const own = ctx.query.view === 'mine';
+  const {monthPeriods,describe,weeklySummary}=require('./taskOverview');
+  const overview=ctx.query.overview==='month';
   let keys = [monthKey];
+  if(overview){
+    try{keys=monthPeriods(monthKey).map(p=>p.key);}catch{ctx.throw(400,'请选择自然月');}
+  }
   if (monthKey === 'current') {
     const date = today();
     const stores = await storesFor(ctx.state.user);
@@ -572,33 +585,47 @@ async function report(ctx) {
         month_key: { [Op.like]: 'C%' } }
     });
     const { taskPeriod } = require('./taskPeriod');
-    keys = ['week','month','quarter'].map(type => taskPeriod(type,date).key)
+    keys = ['week','month','quarter','year'].map(type => taskPeriod(type,date).key)
       .concat(candidates.map(r => r.month_key).filter(k => periodState(k).active).sort());
   }
   const rows = [];
   let team = [];
+  const scopeCache={};
   for (const periodKey of keys) {
     const part = await reportPeriod({ state: ctx.state, throw: (...args) => ctx.throw(...args),
-      query: { ...ctx.query, monthKey: periodKey } });
+      query: { ...ctx.query, monthKey: periodKey } },scopeCache);
     team = part.team;
     const period = parsePeriod(periodKey);
-    const label = ({week:'本周',month:'本月',quarter:'本季度',custom:period.from+' 至 '+period.to})[period.type];
+    const label = ({week:'本周',month:'本月',quarter:'本季度',year:'本年',custom:period.from+' 至 '+period.to})[period.type];
     for (const row of part.rows) {
       if (monthKey === 'current' && !row.active) continue;
-      rows.push(monthKey === 'current' ? {...row, periodKey, name:'【'+label+'】'+row.name} : row);
+      if(overview && !row.active)continue;
+      const detail=describe(row,period);
+      rows.push(monthKey === 'current' ? {...detail, name:'【'+label+'】'+row.name} : detail);
     }
   }
+  const weekly=overview?weeklySummary(rows,monthKey):[];
   if (ctx.query.format === 'xlsx') {
+    const counts=new Map(weekly.flatMap(g=>g.weeks.map(r=>[r.id,{summary:g.summary,counted:r.counted}])));
     const { sendExcel } = require('../../utils/excelExport');
     const labels = { sales: '销售额', profit: '销售毛利', quantity: '销售数量', management: '管理次数' };
-    const headers = ['门店', '员工', '指标', '来源', '指标类型', '考核范围', '类型', '目标', '已分解', '实际', '达成率百分比', '待审次数'];
+    const headers = ['周期起日','周期截止','达标状态','计入本月周数','达标周数','门店', '员工', '指标', '来源', '指标类型', '考核范围', '类型', '目标', '已分解', '实际', '达成率百分比', '待审次数'];
     return sendExcel(ctx, rows.map(row => ({
+      周期起日:row.from,周期截止:row.to,达标状态:row.status,计入本月周数:counts.has(row.id)?(counts.get(row.id).counted?'是':'否'):'',达标周数:counts.get(row.id)?.summary||'',
       门店: row.store, 员工: row.employee, 指标: row.name, 来源: row.source === 'company' ? '公司下发' : '门店自建',
       指标类型:row.kind==='ability'?'销售能力指标':row.kind==='management'?'管理指标':'经营指标',考核范围:row.scopeLabel,
       类型: labels[row.metric], 目标: row.target, 已分解: row.allocated,
       实际: row.actualStatus === 'pending' ? '待核算' : row.actual, 达成率百分比: row.rate,
       待审次数: row.metric === 'management' ? row.pendingCount : null
     })), headers, `经营任务达成_${monthKey}.xlsx`, '业务达成');
+  }
+  if(overview){
+    const columns=monthPeriods(monthKey).filter(p=>p.type==='week').map(p=>({
+      key:p.key,label:p.from.slice(5)+' 至 '+p.to.slice(5),counted:p.to.slice(0,7)===monthKey
+    }));
+    for(const group of weekly)group.weeks=columns.map(col=>group.weeks.find(w=>w.periodKey===col.key)||
+      {periodKey:col.key,periodLabel:col.label,status:'未下发',counted:col.counted});
+    return result(ctx,{rows,weekly,columns,otherPeriods:rows.filter(r=>r.cycle!=='week')});
   }
   result(ctx, own && ctx.query.includeTeam === '1' ? { rows, team } : { rows });
 }

@@ -3,8 +3,8 @@
     <el-option v-for="(label,id) in labels" :key="id" :label="label" :value="id"/>
   </el-select>
   <el-date-picker v-if="type!=='current'" :key="type" v-model="date" :clearable="false"
-    :type="type==='custom'?'daterange':type==='month'?'month':'date'"
-    :value-format="type==='month'?'YYYY-MM':'YYYY-MM-DD'"
+    :type="type==='custom'?'daterange':type==='month'?'month':type==='year'?'year':'date'"
+    :value-format="type==='month'?'YYYY-MM':type==='year'?'YYYY':'YYYY-MM-DD'"
     start-placeholder="开始日期" end-placeholder="结束日期" @change="resolve"/>
   <el-tag v-if="type==='week'||type==='quarter'">{{ range }}</el-tag>
 </template>
@@ -13,12 +13,13 @@ import { ref, watch, nextTick } from 'vue'
 import api from '../api'
 const props=defineProps({modelValue:String,report:Boolean})
 const emit=defineEmits(['update:modelValue','change'])
-const labels={...(props.report?{current:'当前全部'}:{}),week:'周度',month:'月度',quarter:'季度',custom:'自定义'}
+const labels={...(props.report?{current:'当前全部'}:{}),week:'周度',month:'月度',quarter:'季度',year:'年度',custom:'自定义'}
 const range=ref('')
 const type=ref('month'),date=ref('')
 let request=0
 async function sync(key){
   if(!key)return
+  if(key.startsWith('Y')){type.value='year';date.value=key.slice(1);return}
   if(key==='current'){type.value='current';return}
   type.value=key.startsWith('W')?'week':key.startsWith('C')?'custom':key.includes('-Q')?'quarter':'month'
   if(type.value==='week'||type.value==='quarter'){

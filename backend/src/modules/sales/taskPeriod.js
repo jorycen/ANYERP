@@ -20,8 +20,8 @@ function taskPeriod(type, date = today(), until) {
   if (type === 'week') {
     start -= ((d.getUTCDay() + 6) % 7) * day;
     end = start + 7 * day;
-  } else if (type === 'month' || type === 'quarter') {
-    const step = type === 'month' ? 1 : 3;
+  } else if (['month','quarter','year'].includes(type)) {
+    const step = type === 'month' ? 1 : type === 'year' ? 12 : 3;
     d.setUTCMonth(Math.floor(d.getUTCMonth() / step) * step, 1);
     start = d.getTime();
     end = d.setUTCMonth(d.getUTCMonth() + step);
@@ -30,7 +30,7 @@ function taskPeriod(type, date = today(), until) {
     if (end <= start) throw new RangeError('结束日期不能早于开始日期');
   } else throw new RangeError('任务周期无效');
   const from = iso(start), to = iso(end - day);
-  const key = type === 'month' ? from.slice(0, 7) : type === 'quarter'
+  const key = type === 'year' ? 'Y'+from.slice(0,4) : type === 'month' ? from.slice(0, 7) : type === 'quarter'
     ? from.slice(0, 4) + '-Q' + Math.ceil(Number(from.slice(5, 7)) / 3)
     : type === 'week' ? 'W' + from : 'C' + from + '~' + to;
   return { type, key, from, to, startAt: new Date(start - offset), endAt: new Date(end - offset) };
@@ -38,7 +38,8 @@ function taskPeriod(type, date = today(), until) {
 
 function parsePeriod(key) {
   let p;
-  if (/^\d{4}-\d{2}$/.test(key)) p = taskPeriod('month', key + '-01');
+  if (/^Y\d{4}$/.test(key)) p = taskPeriod('year', key.slice(1)+'-01-01');
+  else if (/^\d{4}-\d{2}$/.test(key)) p = taskPeriod('month', key + '-01');
   else if (/^\d{4}-Q[1-4]$/.test(key))
     p = taskPeriod('quarter', key.slice(0,5) + String(key[6]*3-2).padStart(2,'0') + '-01');
   else if (/^W/.test(key)) p = taskPeriod('week', key.slice(1));

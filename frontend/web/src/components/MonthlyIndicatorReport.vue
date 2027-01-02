@@ -9,8 +9,35 @@
       <el-button type="success" :loading="exporting" @click="exportReport">导出 Excel</el-button>
       <el-tag v-if="scope.definitionId || scope.releaseId || scope.indicatorId" closable @close="clearIndicatorScope">从经营任务筛选</el-tag>
     </div>
+    <el-table v-if="weekly.length" :data="weekly" border stripe v-loading="loading" style="margin-top:14px">
+      <el-table-column label="周度指标" min-width="180" fixed>
+        <template #default="{row}"><b>{{row.name}} · {{labels[row.metric]}}</b><div>{{row.store}} · {{row.employee||'全店'}}</div></template>
+      </el-table-column>
+      <el-table-column v-for="(col,i) in columns" :key="col.key" :label="col.label" width="158" align="center">
+        <template #header>{{col.label}}<div v-if="!col.counted" class="week-note">计入下月</div></template>
+        <template #default="{row}">
+          <el-button v-if="row.weeks[i].id" link :type="tone(row.weeks[i].status)" @click="detail=row.weeks[i]">
+            {{row.weeks[i].status}} {{row.weeks[i].rate==null?'':row.weeks[i].rate+'%'}}
+          </el-button>
+          <span v-else class="week-note">未下发</span>
+        </template>
+      </el-table-column>
+      <el-table-column prop="summary" label="达标周数" width="125" fixed="right"/>
+    </el-table>
+    <el-dialog :model-value="!!detail" title="周任务详情" width="440px" align-center @close="detail=null">
+      <el-descriptions v-if="detail" :column="1" border>
+        <el-descriptions-item label="指标">{{detail.name}} · {{labels[detail.metric]}}</el-descriptions-item>
+        <el-descriptions-item label="考核周">{{detail.from}} 至 {{detail.to}}</el-descriptions-item>
+        <el-descriptions-item label="对象">{{detail.store}} · {{detail.employee||'全店'}}</el-descriptions-item>
+        <el-descriptions-item label="目标">{{detail.target??'—'}}</el-descriptions-item>
+        <el-descriptions-item label="实际">{{detail.actual??'—'}}</el-descriptions-item>
+        <el-descriptions-item label="达成">{{detail.status}} {{detail.rate==null?'':detail.rate+'%'}}</el-descriptions-item>
+      </el-descriptions>
+    </el-dialog>
     <el-table v-for="group in groups" :key="group.title" :data="group.rows" stripe border v-loading="loading" style="margin-top: 14px">
       <el-table-column :label="group.title">
+        <el-table-column prop="periodLabel" label="周期" min-width="112"/>
+        <el-table-column prop="status" label="状态" min-width="90"/>
         <el-table-column prop="name" label="指标" min-width="150" />
         <el-table-column prop="scopeLabel" label="考核范围" min-width="155" />
         <el-table-column prop="store" label="门店" />
@@ -34,7 +61,9 @@ import { ElMessage } from 'element-plus'
 import api from '../api'
 const route = useRoute(), router = useRouter()
 const scope = computed(() => route.path === '/reports/achievement' ? route.query : {})
-const currentMonth = 'current'
+const currentMonth = new Date(Date.now()+8*3600000).toISOString().slice(0,7)
+const weekly=ref([]),columns=ref([]),detail=ref(null)
+const tone=status=>status==='已达标'?'success':status==='未达标'?'danger':status==='进行中'?'primary':'info'
 const monthKey = ref(currentMonth)
 const labels = { sales: '销售额', profit: '销售毛利', quantity: '销售数量', management: '完成次数' }
 const source = ref(''), rows = ref([]), loading = ref(false), exporting = ref(false)
@@ -45,16 +74,20 @@ const groups = computed(() => {
     { title: '管理类指标', rows: visible.filter(row => row.metric === 'management') }]
 })
 function params() {
-  return { monthKey: monthKey.value, source: source.value, storeId: scope.value.storeId,
+  return { monthKey: monthKey.value, overview:/^\d{4}-\d{2}$/.test(monthKey.value)?'month':undefined, source: source.value, storeId: scope.value.storeId,
     definitionId:scope.value.definitionId,releaseId: scope.value.releaseId, indicatorId: scope.value.indicatorId }
 }
 let request = 0
 async function load() {
   const id = ++request
+  weekly.value=[]; rows.value=[]; detail.value=null
   loading.value = true
   try {
     const response = await api.getMonthlyIndicatorAchievement(params())
-    if (id === request) rows.value = response.data.rows
+    if (id !== request) return
+    weekly.value=response.data.weekly||[]
+    columns.value=response.data.columns||[]
+    rows.value=response.data.otherPeriods??response.data.rows
   } catch (error) { if (id === request) ElMessage.error(error.response?.data?.message || '加载指标失败') }
   finally { if (id === request) loading.value = false }
 }
@@ -82,4 +115,8 @@ async function exportReport() {
 </script>
 <style scoped>
 .filter-bar { display: flex; gap: 12px; align-items: center; }
+</style>
+
+<style scoped>
+.week-note { color:var(--el-text-color-secondary);font-size:12px; }
 </style>
